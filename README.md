@@ -1,16 +1,42 @@
 # Iced Battler
 
-A small turn-based creature battle game I'm using to learn Rust and iced.
+A small turn-based fantasy battle game I'm using to learn Rust and iced.
 (It started out as the classic number guessing game.)
 
 ## How to play
 
-- Pick a partner: **Emberpup** (Fire), **Tidalfin** (Water), or **Sproutle** (Grass).
-- A random wild creature challenges you.
-- Each turn, choose one of your 4 moves or drink a Potion (+20 HP, 3 per battle).
-- Fire beats Grass, Grass beats Water, Water beats Fire. Moves that match the user's type get a 1.5x bonus.
-- The faster creature acts first. Potions always go first.
-- Moves use up PP. If every move is out of PP, you can only Struggle, which also damages you.
+- You start at **camp** with a random Common weapon and armor.
+- Hit **Fight!** to take on a monster. Each win makes the next monster a little tougher,
+  and stronger monsters (Orc Brute, Cave Troll) start showing up.
+- Each turn, pick an action:
+  - **Attack**: reliable hit with your weapon.
+  - **Power Attack**: 1.6x damage, but only 70% accuracy.
+  - **Defend**: take half damage this turn. Always goes first.
+  - **Potion**: heal 35% of max HP (3 per battle). Always goes first.
+- Winning drops 1 or 2 pieces of loot. Back at camp you can equip, unequip, or drop gear.
+  Each bag item shows how your stats would change if you equipped it.
+- You fully heal between battles. If you lose, you start over with a new hero.
+
+## Gear
+
+The loot comes from my **GearGenerator** project. Its `GeneratedWeapons/*.json` output is copied into
+`assets/gear/` and built into the game. To use a freshly generated batch:
+
+```sh
+cp ~/PycharmProjects/GearGenerator/GeneratedWeapons/*.json assets/gear/
+cargo run
+```
+
+How the stats turn into combat numbers (see `src/gear.rs` and `src/hero.rs`):
+
+| Stat | Effect |
+| --- | --- |
+| Weapon `hands` + `rarity` | Damage: 8 base, x1.5 if two-handed, x1 to x2.5 by rarity |
+| Weapon `attack_speed` | Adds to your speed. Faster side acts first each turn |
+| Weapon `attack_range` | Ranged weapons get a free opening shot at the start of each battle |
+| Armor/helmet `protection` | Reduces damage taken |
+| Armor/helmet `movement` | Dodge chance (2% per point, max 30%) |
+| `rarity` | Rarer items drop less often and are colored by rarity |
 
 ## Run
 

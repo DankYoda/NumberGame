@@ -1,0 +1,164 @@
+use rand::Rng;
+
+use crate::gear::{Armor, Item, Slot, Weapon, CATALOG};
+
+const BASE_HP: u32 = 60;
+const BASE_STRENGTH: u32 = 4;
+const BASE_SPEED: u32 = 8;
+const MAX_DODGE: f32 = 0.30;
+
+/// Combat numbers worked out from whatever gear is equipped.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stats {
+    pub attack: u32,
+    pub speed: u32,
+    pub protection: f32,
+    /// 0.0 to 1.0
+    pub dodge: f32,
+}
+
+impl Stats {
+    pub fn from_gear(weapon: Option<&Weapon>, armor: Option<&Armor>, helmet: Option<&Armor>) -> Self {
+        let movement = armor.map_or(0.0, |a| a.movement) + helmet.map_or(0.0, |h| h.movement);
+        Stats {
+            attack: BASE_STRENGTH + weapon.map_or(0, |w| w.damage()),
+            speed: BASE_SPEED + weapon.map_or(0, |w| (w.attack_speed * 2.0).round() as u32),
+            protection: armor.map_or(0.0, |a| a.protection) + helmet.map_or(0.0, |h| h.protection),
+            dodge: (movement * 0.02).min(MAX_DODGE),
+        }
+    }
+
+    /// Fraction of incoming damage that gets through armor.
+    pub fn damage_taken_multiplier(&self) -> f32 {
+        mitigation(self.protection)
+    }
+}
+
+/// Shared by heroes and monsters: each point of protection blocks a bit more damage.
+pub fn mitigation(protection: f32) -> f32 {
+    100.0 / (100.0 + protection * 8.0)
+}
+
+pub struct Hero {
+    pub max_hp: u32,
+    pub hp: u32,
+    pub weapon: Option<Weapon>,
+    pub armor: Option<Armor>,
+    pub helmet: Option<Armor>,
+    pub bag: Vec<Item>,
+}
+
+impl Hero {
+    pub fn new(rng: &mut impl Rng) -> Self {
+        let (weapon, armor) = CATALOG.starter_kit(rng);
+        Hero { max_hp: BASE_HP, hp: BASE_HP, weapon, armor, helmet: None, bag: Vec::new() }
+    }
+
+    pub fn stats(&self) -> Stats {
+        Stats::from_gear(self.weapon.as_ref(), self.armor.as_ref(), self.helmet.as_ref())
+    }
+
+    /// What the hero's stats would be with `item` equipped instead of the current one.
+    pub fn stats_if_equipped(&self, item: &Item) -> Stats {
+        match item {
+            Item::Weapon(w) => Stats::from_gear(Some(w), self.armor.as_ref(), self.helmet.as_ref()),
+            Item::Armor(a) => Stats::from_gear(self.weapon.as_ref(), Some(a), self.helmet.as_ref()),
+            Item::Helmet(h) => Stats::from_gear(self.weapon.as_ref(), self.armor.as_ref(), Some(h)),
+        }
+    }
+
+    pub fn equipped(&self, slot: Slot) -> Option<Item> {
+        match slot {
+            Slot::Weapon => self.weapon.clone().map(Item::Weapon),
+            Slot::Armor => self.armor.clone().map(Item::Armor),
+            Slot::Helmet => self.helmet.clone().map(Item::Helmet),
+        }
+    }
+
+    /// Equips the bag item at `index`. Whatever was in that slot goes back into the bag.
+    pub fn equip_from_bag(&mut self, index: usize) {
+        if index >= self.bag.len() {
+            return;
+        }
+        let previous = match self.bag.remove(index) {
+            Item::Weapon(w) => self.weapon.replace(w).map(Item::Weapon),
+            Item::Armor(a) => self.armor.replace(a).map(Item::Armor),
+            Item::Helmet(h) => self.helmet.replace(h).map(Item::Helmet),
+        };
+        if let Some(item) = previous {
+            self.bag.insert(index, item);
+        }
+    }
+
+    pub fn unequip(&mut self, slot: Slot) {
+        let removed = match slot {
+            Slot::Weapon => self.weapon.take().map(Item::Weapon),
+            Slot::Armor => self.armor.take().map(Item::Armor),
+            Slot::Helmet => self.helmet.take().map(Item::Helmet),
+        };
+        self.bag.extend(removed);
+    }
+
+    pub fn drop_from_bag(&mut self, index: usize) {
+        if index < self.bag.len() {
+            self.bag.remove(index);
+        }
+    }
+
+    pub fn is_defeated(&self) -> bool {
+        self.hp == 0
+    }
+
+    pub fn take_damage(&mut self, amount: u32) {
+        self.hp = self.hp.saturating_sub(amount);
+    }
+
+    /// Heals up to `amount`, never above max HP. Returns how much was actually restored.
+    pub fn heal(&mut self, amount: u32) -> u32 {
+        let before = self.hp;
+        self.hp = (self.hp + amount).min(self.max_hp);
+        self.hp - before
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gear::Rarity;
+
+    fn sword(name: &str) -> Weapon {
+        Weapon { name: name.into(), kind: "Sword".into(), hands: 1, range: 0.0, attack_speed: 1.0, rarity: Rarity::Common }
+    }
+
+    fn bare_hero() -> Hero {
+        Hero { max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new() }
+    }
+
+    #[test]
+    fn equipping_swaps_old_item_into_bag() {
+        let mut hero = bare_hero();
+        hero.weapon = Some(sword("Old"));
+        hero.bag.push(Item::Weapon(sword("New")));
+
+        hero.equip_from_bag(0);
+
+        assert_eq!(hero.weapon.as_ref().unwrap().name, "New");
+        assert_eq!(hero.bag, vec![Item::Weapon(sword("Old"))]);
+    }
+
+    #[test]
+    fn weapon_raises_attack() {
+        let mut hero = bare_hero();
+        let unarmed = hero.stats().attack;
+        hero.weapon = Some(sword("Blade"));
+        assert!(hero.stats().attack > unarmed);
+    }
+
+    #[test]
+    fn heal_is_capped_at_max_hp() {
+        let mut hero = bare_hero();
+        hero.take_damage(5);
+        assert_eq!(hero.heal(20), 5);
+        assert_eq!(hero.hp, hero.max_hp);
+    }
+}

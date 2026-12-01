@@ -1,114 +1,264 @@
-use iced::widget::{button, column, container, progress_bar, row, space, text, Column, Row};
-use iced::{Center, Element, Fill, Theme};
+use iced::widget::{button, column, container, progress_bar, row, scrollable, space, text, Column};
+use iced::{Center, Color, Element, Fill, Theme};
 
 use crate::battle::{Action, Battle, Outcome};
-use crate::creature::{roster, Creature};
+use crate::gear::{Item, Rarity, Slot};
+use crate::hero::{Hero, Stats};
 
-const LOG_LINES_SHOWN: usize = 8;
+const LOG_LINES_SHOWN: usize = 9;
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    ChooseCreature(usize),
-    UseMove(usize),
-    Struggle,
-    UsePotion,
-    PlayAgain,
+    /// Leave camp and start the next battle.
+    Fight,
+    Act(Action),
+    /// After a win: take the loot back to camp.
+    ReturnToCamp,
+    Equip(usize),
+    Unequip(Slot),
+    Drop(usize),
+    NewGame,
 }
 
-#[derive(Default)]
-pub enum Game {
-    #[default]
-    Choosing,
-    InBattle(Battle),
+pub enum Screen {
+    /// Between battles. `found` is the loot from the battle just won.
+    Camp { found: Vec<Item> },
+    Battle(Battle),
+}
+
+pub struct Game {
+    hero: Hero,
+    wins: u32,
+    screen: Screen,
+}
+
+impl Default for Game {
+    fn default() -> Self {
+        Game { hero: Hero::new(&mut rand::rng()), wins: 0, screen: Screen::Camp { found: Vec::new() } }
+    }
 }
 
 impl Game {
     pub fn update(&mut self, message: Message) {
         match message {
-            Message::ChooseCreature(i) => *self = Game::InBattle(Battle::new(i)),
-            Message::PlayAgain => *self = Game::Choosing,
-            Message::UseMove(i) => self.battle_action(Action::UseMove(i)),
-            Message::Struggle => self.battle_action(Action::Struggle),
-            Message::UsePotion => self.battle_action(Action::Potion),
-        }
-    }
-
-    fn battle_action(&mut self, action: Action) {
-        if let Game::InBattle(battle) = self {
-            battle.take_turn(action);
+            Message::Fight => {
+                self.hero.hp = self.hero.max_hp; // rest at camp
+                self.screen = Screen::Battle(Battle::new(&self.hero, self.wins));
+            }
+            Message::Act(action) => {
+                if let Screen::Battle(battle) = &mut self.screen {
+                    battle.take_turn(&mut self.hero, action);
+                }
+            }
+            Message::ReturnToCamp => {
+                if let Screen::Battle(battle) = &mut self.screen {
+                    if battle.outcome == Some(Outcome::Won) {
+                        let found = std::mem::take(&mut battle.loot);
+                        self.hero.bag.extend(found.iter().cloned());
+                        self.wins += 1;
+                        self.screen = Screen::Camp { found };
+                    }
+                }
+            }
+            Message::Equip(index) => self.hero.equip_from_bag(index),
+            Message::Unequip(slot) => self.hero.unequip(slot),
+            Message::Drop(index) => self.hero.drop_from_bag(index),
+            Message::NewGame => *self = Game::default(),
         }
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let content = match self {
-            Game::Choosing => choose_view(),
-            Game::InBattle(battle) => battle_view(battle),
+        let content = match &self.screen {
+            Screen::Camp { found } => camp_view(&self.hero, self.wins, found),
+            Screen::Battle(battle) => battle_view(&self.hero, battle, self.wins),
         };
-
-        container(content).padding(30).width(Fill).height(Fill).into()
+        container(content).padding(24).width(Fill).height(Fill).into()
     }
 }
 
-fn choose_view() -> Element<'static, Message> {
-    let cards = roster().into_iter().enumerate().map(|(i, c)| {
-        let card = column![
-            text(c.name).size(24),
-            text(c.element.name()).size(16),
-            text(format!("HP {}  ATK {}", c.max_hp, c.attack)).size(14),
-            text(format!("DEF {}  SPD {}", c.defense, c.speed)).size(14),
-        ]
-        .spacing(6)
-        .align_x(Center);
+// ============================================================================
+// Camp
+// ============================================================================
 
-        button(card).padding(16).width(Fill).on_press(Message::ChooseCreature(i)).into()
-    });
-
-    column![
-        text("Choose your partner!").size(32),
-        text("Fire beats Grass, Grass beats Water, Water beats Fire.").size(14),
-        Row::with_children(cards).spacing(16),
+fn camp_view<'a>(hero: &'a Hero, wins: u32, found: &'a [Item]) -> Element<'a, Message> {
+    let header = row![
+        text("Camp").size(30),
+        space::horizontal(),
+        text(format!("Battles won: {wins}")).size(16),
+        button(text("Fight!").size(18)).padding([10, 24]).on_press(Message::Fight),
     ]
-    .spacing(24)
-    .align_x(Center)
-    .width(Fill)
-    .into()
+    .spacing(16)
+    .align_y(Center);
+
+    let mut page = column![header].spacing(18);
+
+    if wins == 0 && found.is_empty() {
+        page = page.push(text("Your adventure begins. Gear up, then head out to fight.").size(14));
+    }
+    if !found.is_empty() {
+        let lines = found.iter().map(|item| item_name(item, 15).into());
+        page = page.push(panel(column![text("Loot found!").size(18), Column::with_children(lines).spacing(4)].spacing(8)));
+    }
+
+    page = page.push(panel(column![text("Hero").size(18), stats_line(hero.max_hp, &hero.stats())].spacing(8)));
+
+    let equipped = [Slot::Weapon, Slot::Armor, Slot::Helmet].map(|slot| {
+        let details: Element<'_, Message> = match hero.equipped(slot) {
+            Some(item) => column![item_name(&item, 15), text(item.summary()).size(12)].spacing(2).into(),
+            None => text("(empty)").size(14).into(),
+        };
+        row![
+            text(slot.name()).size(14).width(70),
+            container(details).width(Fill),
+            button(text("Unequip").size(12)).on_press_maybe(hero.equipped(slot).is_some().then_some(Message::Unequip(slot))),
+        ]
+        .spacing(10)
+        .align_y(Center)
+        .into()
+    });
+    page = page.push(panel(column![text("Equipped").size(18), Column::with_children(equipped).spacing(10)].spacing(8)));
+
+    let current = hero.stats();
+    let bag_rows: Vec<Element<'_, Message>> = hero
+        .bag
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let change = stat_changes(&current, &hero.stats_if_equipped(item));
+            row![
+                column![
+                    item_name(item, 15),
+                    text(format!("{} · {}", item.slot().name(), item.summary())).size(12),
+                    text(change).size(12),
+                ]
+                .spacing(2)
+                .width(Fill),
+                button(text("Equip").size(12)).on_press(Message::Equip(i)),
+                button(text("Drop").size(12)).style(button::danger).on_press(Message::Drop(i)),
+            ]
+            .spacing(8)
+            .align_y(Center)
+            .into()
+        })
+        .collect();
+
+    let bag_title = text(format!("Bag ({})", hero.bag.len())).size(18);
+    let bag = if bag_rows.is_empty() {
+        column![bag_title, text("Empty. Win battles to find loot.").size(14)]
+    } else {
+        column![bag_title, Column::with_children(bag_rows).spacing(12)]
+    };
+    page = page.push(panel(bag.spacing(8)));
+
+    scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
 }
 
-fn battle_view(battle: &Battle) -> Element<'_, Message> {
+/// "ATK +6  SPD -4 ..." for the stats that would change.
+fn stat_changes(current: &Stats, new: &Stats) -> String {
+    let mut parts = Vec::new();
+    let diff = |a: i64, b: i64| if b >= a { format!("+{}", b - a) } else { format!("{}", b - a) };
+    if new.attack != current.attack {
+        parts.push(format!("ATK {}", diff(current.attack as i64, new.attack as i64)));
+    }
+    if new.speed != current.speed {
+        parts.push(format!("SPD {}", diff(current.speed as i64, new.speed as i64)));
+    }
+    if new.protection != current.protection {
+        parts.push(format!("PROT {:+}", new.protection - current.protection));
+    }
+    if new.dodge != current.dodge {
+        let (a, b) = ((current.dodge * 100.0).round() as i64, (new.dodge * 100.0).round() as i64);
+        parts.push(format!("DODGE {}%", diff(a, b)));
+    }
+    if parts.is_empty() {
+        "If equipped: no change".to_string()
+    } else {
+        format!("If equipped: {}", parts.join("  "))
+    }
+}
+
+// ============================================================================
+// Battle
+// ============================================================================
+
+fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a, Message> {
+    let monster = &battle.monster;
+    let monster_panel = combatant_panel(&monster.name, format!("Battle {}", wins + 1), monster.hp, monster.max_hp);
+
+    let weapon = hero.weapon.as_ref().map_or("Unarmed".to_string(), |w| w.name.clone());
+    let hero_panel = combatant_panel("You", weapon, hero.hp, hero.max_hp);
+
     let log_lines = battle.log.iter().rev().take(LOG_LINES_SHOWN).rev().map(|line| text(line).size(14).into());
     let log = container(Column::with_children(log_lines).spacing(2))
         .padding(12)
         .width(Fill)
-        .height(190)
+        .height(210)
         .style(container::bordered_box);
 
     let controls: Element<'_, Message> = match battle.outcome {
-        Some(outcome) => {
-            let headline = match outcome {
-                Outcome::Won => "Victory!",
-                Outcome::Lost => "Defeat...",
+        None => {
+            let action = |label: &'a str, hint: String, msg: Option<Message>| {
+                button(column![text(label).size(16), text(hint).size(11)].spacing(2))
+                    .padding(10)
+                    .width(Fill)
+                    .on_press_maybe(msg)
             };
-            column![text(headline).size(28), button("Play again").padding(10).on_press(Message::PlayAgain)]
-                .spacing(12)
-                .align_x(Center)
-                .width(Fill)
-                .into()
+            let attack = hero.stats().attack;
+            column![
+                row![
+                    action("Attack", format!("~{attack} dmg · 95% hit"), Some(Message::Act(Action::Attack))),
+                    action("Power Attack", format!("~{} dmg · 70% hit", attack * 8 / 5), Some(Message::Act(Action::PowerAttack))),
+                ]
+                .spacing(10),
+                row![
+                    action("Defend", "Half damage this turn".to_string(), Some(Message::Act(Action::Defend))),
+                    action(
+                        "Potion",
+                        format!("{} left", battle.potions),
+                        battle.can_use_potion(hero).then_some(Message::Act(Action::Potion))
+                    ),
+                ]
+                .spacing(10),
+            ]
+            .spacing(10)
+            .into()
         }
-        None => action_buttons(battle),
+        Some(Outcome::Won) => {
+            let loot = battle.loot.iter().map(|item| item_name(item, 15).into());
+            column![
+                text("Victory!").size(28),
+                text("You found:").size(14),
+                Column::with_children(loot).spacing(4).align_x(Center),
+                button("Return to camp").padding(10).on_press(Message::ReturnToCamp),
+            ]
+            .spacing(10)
+            .align_x(Center)
+            .width(Fill)
+            .into()
+        }
+        Some(Outcome::Lost) => column![
+            text("Defeated...").size(28),
+            text(format!("You won {wins} battle(s) before falling.")).size(14),
+            button("Start a new hero").padding(10).on_press(Message::NewGame),
+        ]
+        .spacing(10)
+        .align_x(Center)
+        .width(Fill)
+        .into(),
     };
 
     column![
-        row![space::horizontal(), creature_panel(&battle.enemy)],
-        row![creature_panel(&battle.player), space::horizontal()],
+        row![space::horizontal(), monster_panel],
+        row![hero_panel, space::horizontal()],
         log,
         controls,
     ]
-    .spacing(16)
+    .spacing(14)
     .into()
 }
 
-fn creature_panel(creature: &Creature) -> Element<'_, Message> {
-    let ratio = creature.hp as f32 / creature.max_hp as f32;
+fn combatant_panel<'a>(name: &'a str, subtitle: String, hp: u32, max_hp: u32) -> Element<'a, Message> {
+    let ratio = hp as f32 / max_hp as f32;
     let bar_style: fn(&Theme) -> progress_bar::Style = if ratio > 0.5 {
         progress_bar::success
     } else if ratio > 0.2 {
@@ -117,45 +267,51 @@ fn creature_panel(creature: &Creature) -> Element<'_, Message> {
         progress_bar::danger
     };
 
-    let panel = column![
-        row![text(&creature.name).size(20), space::horizontal(), text(format!("Lv. {}", creature.level)).size(14)]
-            .align_y(Center),
-        text(creature.element.name()).size(12),
-        progress_bar(0.0..=creature.max_hp as f32, creature.hp as f32).girth(10).style(bar_style),
-        text(format!("HP {}/{}", creature.hp, creature.max_hp)).size(14),
+    let content = column![
+        text(name).size(20),
+        text(subtitle).size(12),
+        progress_bar(0.0..=max_hp as f32, hp as f32).girth(10).style(bar_style),
+        text(format!("HP {hp}/{max_hp}")).size(14),
     ]
     .spacing(6);
 
-    container(panel).padding(12).width(300).style(container::rounded_box).into()
+    container(content).padding(12).width(340).style(container::rounded_box).into()
 }
 
-fn action_buttons(battle: &Battle) -> Element<'_, Message> {
-    let player = &battle.player;
+// ============================================================================
+// Shared pieces
+// ============================================================================
 
-    let move_button = |i: usize| -> Element<'_, Message> {
-        let slot = &player.moves[i];
-        let label = column![
-            text(slot.mv.name).size(18),
-            text(format!("{} · {}/{} PP", slot.mv.element.name(), slot.pp, slot.mv.max_pp)).size(12),
-        ]
-        .spacing(2);
-        button(label).padding(10).width(Fill).on_press_maybe((slot.pp > 0).then_some(Message::UseMove(i))).into()
-    };
+fn panel<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    container(content).padding(14).width(Fill).style(container::rounded_box).into()
+}
 
-    // Lay the moves out in a 2-column grid.
-    let indexes: Vec<usize> = (0..player.moves.len()).collect();
-    let rows = indexes
-        .chunks(2)
-        .map(|pair| Row::with_children(pair.iter().map(|&i| move_button(i))).spacing(10).into());
-    let mut grid = Column::with_children(rows).spacing(10);
+fn stats_line<'a>(max_hp: u32, stats: &Stats) -> Element<'a, Message> {
+    text(format!(
+        "HP {max_hp}   ATK {}   SPD {}   PROT {}   DODGE {}%",
+        stats.attack,
+        stats.speed,
+        stats.protection,
+        (stats.dodge * 100.0).round()
+    ))
+    .size(14)
+    .into()
+}
 
-    if player.usable_moves().is_empty() {
-        grid = grid.push(button("Struggle").padding(10).width(Fill).on_press(Message::Struggle));
+/// An item's name, colored by rarity, with the rarity next to it.
+fn item_name<'a>(item: &Item, size: u32) -> Element<'a, Message> {
+    text(format!("{} [{}]", item.name(), item.rarity().name()))
+        .size(size)
+        .color(rarity_color(item.rarity()))
+        .into()
+}
+
+fn rarity_color(rarity: Rarity) -> Color {
+    match rarity {
+        Rarity::Common => Color::from_rgb8(0x9a, 0x9a, 0x9a),
+        Rarity::Uncommon => Color::from_rgb8(0x3f, 0xb9, 0x50),
+        Rarity::Rare => Color::from_rgb8(0x3b, 0x82, 0xf6),
+        Rarity::Legendary => Color::from_rgb8(0xf5, 0x9e, 0x0b),
+        Rarity::Mythic => Color::from_rgb8(0xa8, 0x55, 0xf7),
     }
-
-    let potion = button(text(format!("Potion x{}", battle.potions)))
-        .padding(10)
-        .on_press_maybe(battle.can_use_potion().then_some(Message::UsePotion));
-
-    row![grid, potion].spacing(10).into()
 }

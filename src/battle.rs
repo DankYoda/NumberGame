@@ -1,22 +1,26 @@
 use rand::Rng;
 
-use crate::creature::{roster, Creature};
-use crate::moves::{Move, STRUGGLE};
+use crate::gear::{Item, CATALOG};
+use crate::hero::Hero;
+use crate::monster::Monster;
 
-pub const POTION_HEAL: u32 = 20;
 pub const STARTING_POTIONS: u32 = 3;
-
-#[derive(Debug, Clone, Copy)]
-pub enum Action {
-    UseMove(usize),
-    Struggle,
-    Potion,
-}
+/// Potions restore this fraction of max HP.
+const POTION_HEAL: f32 = 0.35;
+const CRIT_CHANCE: f64 = 0.10;
+/// Chance of a second piece of loot after a win.
+const BONUS_LOOT_CHANCE: f64 = 0.35;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Side {
-    Player,
-    Enemy,
+pub enum Action {
+    /// Reliable hit with your weapon.
+    Attack,
+    /// Big hit that often misses.
+    PowerAttack,
+    /// Take half damage this turn. Always goes first.
+    Defend,
+    /// Heal. Always goes first.
+    Potion,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,45 +30,49 @@ pub enum Outcome {
 }
 
 pub struct Battle {
-    pub player: Creature,
-    pub enemy: Creature,
+    pub monster: Monster,
     pub potions: u32,
     pub turn: u32,
     pub log: Vec<String>,
     pub outcome: Option<Outcome>,
+    /// Gear rolled when the battle is won.
+    pub loot: Vec<Item>,
+    defending: bool,
 }
 
 impl Battle {
-    pub fn new(player_index: usize) -> Self {
+    pub fn new(hero: &Hero, wins: u32) -> Self {
         let mut rng = rand::rng();
-        let roster = roster();
+        let monster = Monster::spawn(wins, &mut rng);
+        let mut battle = Battle {
+            log: vec![format!("A {} appears!", monster.name)],
+            monster,
+            potions: STARTING_POTIONS,
+            turn: 0,
+            outcome: None,
+            loot: Vec::new(),
+            defending: false,
+        };
 
-        // Pick a random opponent that isn't the same creature as the player's.
-        let mut enemy_index = rng.random_range(0..roster.len() - 1);
-        if enemy_index >= player_index {
-            enemy_index += 1;
+        // Ranged weapons get a free shot before the fight starts. Longer range hits harder.
+        if let Some(weapon) = hero.weapon.as_ref().filter(|w| w.is_ranged()) {
+            let power = hero.stats().attack as f32 * (weapon.range / 8.0);
+            let damage = battle.damage_to_monster(power, &mut rng);
+            battle.monster.take_damage(damage);
+            battle.log.push(format!("You loose an opening shot with your {} for {damage} damage!", weapon.kind));
+            battle.check_outcome(hero, &mut rng);
         }
 
-        let player = roster[player_index].clone();
-        let mut enemy = roster[enemy_index].clone();
-        enemy.name = format!("Wild {}", enemy.name);
-
-        let log = vec![
-            format!("A {} appeared!", enemy.name),
-            format!("Go, {}!", player.name),
-        ];
-
-        Self { player, enemy, potions: STARTING_POTIONS, turn: 0, log, outcome: None }
+        battle
     }
 
-    /// Whether the player is allowed to heal right now.
-    pub fn can_use_potion(&self) -> bool {
-        self.potions > 0 && self.player.hp < self.player.max_hp
+    pub fn can_use_potion(&self, hero: &Hero) -> bool {
+        self.potions > 0 && hero.hp < hero.max_hp
     }
 
-    /// Runs one full turn: the player's chosen action plus the enemy's response.
-    pub fn take_turn(&mut self, player_action: Action) {
-        if self.outcome.is_some() || !self.is_valid(player_action) {
+    /// Runs one full turn: the hero's action plus the monster's.
+    pub fn take_turn(&mut self, hero: &mut Hero, action: Action) {
+        if self.outcome.is_some() || (action == Action::Potion && !self.can_use_potion(hero)) {
             return;
         }
 
@@ -72,183 +80,182 @@ impl Battle {
         self.turn += 1;
         self.log.push(format!("--- Turn {} ---", self.turn));
 
-        let enemy_action = self.choose_enemy_action();
-
-        // Items always go first; otherwise the faster creature acts first (ties are a coin flip).
-        let player_first = match player_action {
-            Action::Potion => true,
-            _ => match self.player.speed.cmp(&self.enemy.speed) {
-                std::cmp::Ordering::Greater => true,
-                std::cmp::Ordering::Less => false,
-                std::cmp::Ordering::Equal => rng.random_bool(0.5),
-            },
+        // Defending and potions always go first; otherwise the faster side acts first.
+        let hero_speed = hero.stats().speed;
+        let hero_first = match action {
+            Action::Defend | Action::Potion => true,
+            _ if hero_speed == self.monster.speed => rng.random_bool(0.5),
+            _ => hero_speed > self.monster.speed,
         };
 
-        let order = if player_first {
-            [(Side::Player, player_action), (Side::Enemy, enemy_action)]
+        if hero_first {
+            self.hero_acts(hero, action, &mut rng);
+            if !self.check_outcome(hero, &mut rng) {
+                self.monster_acts(hero, &mut rng);
+                self.check_outcome(hero, &mut rng);
+            }
         } else {
-            [(Side::Enemy, enemy_action), (Side::Player, player_action)]
-        };
-
-        for (side, action) in order {
-            self.perform(side, action, &mut rng);
-
-            if let Some(outcome) = self.check_outcome() {
-                self.outcome = Some(outcome);
-                self.log.push(match outcome {
-                    Outcome::Won => "You won the battle!".to_string(),
-                    Outcome::Lost => "You lost the battle...".to_string(),
-                });
-                break;
+            self.monster_acts(hero, &mut rng);
+            if !self.check_outcome(hero, &mut rng) {
+                self.hero_acts(hero, action, &mut rng);
+                self.check_outcome(hero, &mut rng);
             }
         }
+
+        self.defending = false;
     }
 
-    fn is_valid(&self, action: Action) -> bool {
-        match action {
-            Action::UseMove(i) => self.player.moves.get(i).is_some_and(|slot| slot.pp > 0),
-            Action::Struggle => self.player.usable_moves().is_empty(),
-            Action::Potion => self.can_use_potion(),
-        }
-    }
-
-    fn perform(&mut self, side: Side, action: Action, rng: &mut impl Rng) {
-        // Borrow the two creatures as attacker/defender depending on whose action this is.
-        let (attacker, defender) = match side {
-            Side::Player => (&mut self.player, &mut self.enemy),
-            Side::Enemy => (&mut self.enemy, &mut self.player),
-        };
+    fn hero_acts(&mut self, hero: &mut Hero, action: Action, rng: &mut impl Rng) {
+        let weapon_name = hero.weapon.as_ref().map_or("fists".to_string(), |w| w.kind.to_lowercase());
+        let attack = hero.stats().attack as f32;
 
         match action {
+            Action::Attack => self.hero_strike(format!("You strike with your {weapon_name}."), attack, 95, rng),
+            Action::PowerAttack => {
+                self.hero_strike(format!("You wind up a power attack with your {weapon_name}!"), attack * 1.6, 70, rng)
+            }
+            Action::Defend => {
+                self.defending = true;
+                self.log.push("You raise your guard.".to_string());
+            }
             Action::Potion => {
                 self.potions -= 1;
-                let healed = attacker.heal(POTION_HEAL);
-                self.log.push(format!("{} drank a Potion and restored {healed} HP!", attacker.name));
-            }
-            Action::UseMove(i) => {
-                attacker.moves[i].pp -= 1;
-                let mv = attacker.moves[i].mv;
-                attack(attacker, defender, mv, &mut self.log, rng);
-            }
-            Action::Struggle => {
-                self.log.push(format!("{} has no moves left!", attacker.name));
-                let damage = attack(attacker, defender, STRUGGLE, &mut self.log, rng);
-                let recoil = (damage / 4).max(1);
-                attacker.take_damage(recoil);
-                self.log.push(format!("{} is hit with {recoil} recoil damage!", attacker.name));
-                if attacker.is_fainted() {
-                    self.log.push(format!("{} fainted!", attacker.name));
-                }
+                let healed = hero.heal((hero.max_hp as f32 * POTION_HEAL).round() as u32);
+                self.log.push(format!("You drink a potion and restore {healed} HP."));
             }
         }
     }
 
-    /// Simple AI: usually picks the move with the best expected damage, sometimes picks randomly.
-    fn choose_enemy_action(&self) -> Action {
-        let mut rng = rand::rng();
-        let usable = self.enemy.usable_moves();
-        if usable.is_empty() {
-            return Action::Struggle;
+    fn hero_strike(&mut self, message: String, power: f32, accuracy: u32, rng: &mut impl Rng) {
+        self.log.push(message);
+        if rng.random_range(1..=100) > accuracy {
+            self.log.push("You miss!".to_string());
+            return;
         }
-
-        if rng.random_bool(0.3) {
-            return Action::UseMove(usable[rng.random_range(0..usable.len())]);
+        let critical = rng.random_bool(CRIT_CHANCE);
+        let damage = self.damage_to_monster(if critical { power * 1.5 } else { power }, rng);
+        self.monster.take_damage(damage);
+        if critical {
+            self.log.push("A critical hit!".to_string());
         }
+        self.log.push(format!("The {} takes {damage} damage.", self.monster.name));
+    }
 
-        let expected_damage = |i: &usize| {
-            let mv = self.enemy.moves[*i].mv;
-            let stab = if mv.element == self.enemy.element { 1.5 } else { 1.0 };
-            mv.power as f32 * (mv.accuracy as f32 / 100.0) * stab * mv.element.effectiveness(self.player.element)
+    fn damage_to_monster(&self, power: f32, rng: &mut impl Rng) -> u32 {
+        let roll = rng.random_range(0.85..=1.0);
+        (power * roll * self.monster.damage_taken_multiplier()).round().max(1.0) as u32
+    }
+
+    fn monster_acts(&mut self, hero: &mut Hero, rng: &mut impl Rng) {
+        let stats = hero.stats();
+        // Monsters sometimes go for a big, less accurate hit.
+        let (move_name, power, accuracy) = if rng.random_bool(0.25) {
+            (self.monster.heavy_name, self.monster.attack as f32 * 1.5, 75)
+        } else {
+            (self.monster.attack_name, self.monster.attack as f32, 95)
         };
 
-        let best = usable
-            .iter()
-            .max_by(|a, b| expected_damage(a).total_cmp(&expected_damage(b)))
-            .copied()
-            .unwrap_or(usable[0]);
-        Action::UseMove(best)
-    }
+        self.log.push(format!("The {} uses {move_name}!", self.monster.name));
 
-    fn check_outcome(&self) -> Option<Outcome> {
-        if self.player.is_fainted() {
-            Some(Outcome::Lost)
-        } else if self.enemy.is_fainted() {
-            Some(Outcome::Won)
-        } else {
-            None
+        if rng.random_range(1..=100) > accuracy {
+            self.log.push("It misses!".to_string());
+            return;
         }
-    }
-}
+        if rng.random_bool(stats.dodge as f64) {
+            self.log.push("You dodge out of the way!".to_string());
+            return;
+        }
 
-/// Damage formula, loosely modeled on classic monster-battler games.
-pub fn calculate_damage(attacker: &Creature, defender: &Creature, mv: Move, critical: bool, roll: f32) -> u32 {
-    let level_factor = 2.0 * attacker.level as f32 / 5.0 + 2.0;
-    let base = level_factor * mv.power as f32 * attacker.attack as f32 / defender.defense as f32 / 50.0 + 2.0;
-    let stab = if mv.element == attacker.element { 1.5 } else { 1.0 }; // "same type attack bonus"
-    let effectiveness = mv.element.effectiveness(defender.element);
-    let crit = if critical { 1.5 } else { 1.0 };
-
-    (base * stab * effectiveness * crit * roll).round().max(1.0) as u32
-}
-
-/// Performs an attack, writes what happened to the log, and returns the damage dealt.
-fn attack(attacker: &Creature, defender: &mut Creature, mv: Move, log: &mut Vec<String>, rng: &mut impl Rng) -> u32 {
-    log.push(format!("{} used {}!", attacker.name, mv.name));
-
-    if rng.random_range(1..=100) > mv.accuracy {
-        log.push("But it missed!".to_string());
-        return 0;
+        let mut damage = power * rng.random_range(0.85..=1.0) * stats.damage_taken_multiplier();
+        if self.defending {
+            damage *= 0.5;
+        }
+        let damage = damage.round().max(1.0) as u32;
+        hero.take_damage(damage);
+        self.log.push(if self.defending {
+            format!("Your guard holds. You take {damage} damage.")
+        } else {
+            format!("You take {damage} damage.")
+        });
     }
 
-    let critical = rng.random_bool(1.0 / 16.0);
-    let roll = rng.random_range(0.85..=1.0);
-    let damage = calculate_damage(attacker, defender, mv, critical, roll);
-    defender.take_damage(damage);
-
-    if critical {
-        log.push("A critical hit!".to_string());
+    /// Ends the battle if someone is down. Returns true if it's over.
+    fn check_outcome(&mut self, hero: &Hero, rng: &mut impl Rng) -> bool {
+        if self.outcome.is_some() {
+            return true;
+        }
+        if hero.is_defeated() {
+            self.outcome = Some(Outcome::Lost);
+            self.log.push("You collapse...".to_string());
+        } else if self.monster.is_defeated() {
+            self.outcome = Some(Outcome::Won);
+            self.log.push(format!("The {} is defeated!", self.monster.name));
+            self.loot.push(CATALOG.roll_loot(rng));
+            if rng.random_bool(BONUS_LOOT_CHANCE) {
+                self.loot.push(CATALOG.roll_loot(rng));
+            }
+        }
+        self.outcome.is_some()
     }
-    let effectiveness = mv.element.effectiveness(defender.element);
-    if effectiveness > 1.0 {
-        log.push("It's super effective!".to_string());
-    } else if effectiveness < 1.0 {
-        log.push("It's not very effective...".to_string());
-    }
-    log.push(format!("{} took {damage} damage.", defender.name));
-    if defender.is_fainted() {
-        log.push(format!("{} fainted!", defender.name));
-    }
-
-    damage
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::moves::EMBER;
 
-    #[test]
-    fn super_effective_hits_harder() {
-        let r = roster();
-        let (fire, water, grass) = (&r[0], &r[1], &r[2]);
-        let vs_grass = calculate_damage(fire, grass, EMBER, false, 1.0);
-        let vs_water = calculate_damage(fire, water, EMBER, false, 1.0);
-        assert!(vs_grass > vs_water);
+    fn fight(battle: &mut Battle, hero: &mut Hero) {
+        for _ in 0..500 {
+            if battle.outcome.is_some() {
+                return;
+            }
+            battle.take_turn(hero, Action::Attack);
+        }
     }
 
     #[test]
-    fn battle_ends_when_someone_faints() {
-        let mut battle = Battle::new(0);
-        for _ in 0..200 {
-            if battle.outcome.is_some() {
-                break;
-            }
-            let action = match battle.player.usable_moves().first() {
-                Some(&i) => Action::UseMove(i),
-                None => Action::Struggle,
-            };
-            battle.take_turn(action);
+    fn battle_ends_and_winning_drops_loot() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = Battle::new(&hero, 0);
+        fight(&mut battle, &mut hero);
+
+        match battle.outcome {
+            Some(Outcome::Won) => assert!(!battle.loot.is_empty()),
+            Some(Outcome::Lost) => assert!(battle.loot.is_empty()),
+            None => panic!("battle never ended"),
         }
-        assert!(battle.outcome.is_some());
+    }
+
+    #[test]
+    fn starter_hero_usually_beats_the_first_monster() {
+        let mut rng = rand::rng();
+        let wins = (0..200)
+            .filter(|_| {
+                let mut hero = Hero::new(&mut rng);
+                let mut battle = Battle::new(&hero, 0);
+                fight(&mut battle, &mut hero);
+                battle.outcome == Some(Outcome::Won)
+            })
+            .count();
+        assert!(wins > 150, "starter hero only won {wins}/200");
+    }
+
+    #[test]
+    fn defending_halves_damage_taken() {
+        // Compare average damage over many monster turns with and without guarding.
+        let mut rng = rand::rng();
+        let mut total = [0u32; 2];
+        for (i, defending) in [false, true].into_iter().enumerate() {
+            for _ in 0..300 {
+                let mut hero = Hero::new(&mut rng);
+                hero.max_hp = 10_000;
+                hero.hp = 10_000;
+                let mut battle = Battle::new(&hero, 0);
+                battle.defending = defending;
+                battle.monster_acts(&mut hero, &mut rng);
+                total[i] += 10_000 - hero.hp;
+            }
+        }
+        assert!(total[1] < total[0] * 7 / 10);
     }
 }
