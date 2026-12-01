@@ -3,7 +3,7 @@ use iced::{Center, Color, Element, Fill, Theme};
 
 use crate::battle::{Action, Battle, Outcome};
 use crate::gear::{Item, Rarity, Slot};
-use crate::hero::{Hero, Stats};
+use crate::hero::{Hero, Stats, HP_PER_LEVEL, STRENGTH_PER_LEVEL};
 
 const LOG_LINES_SHOWN: usize = 9;
 
@@ -21,8 +21,8 @@ pub enum Message {
 }
 
 pub enum Screen {
-    /// Between battles. `found` is the loot from the battle just won.
-    Camp { found: Vec<Item> },
+    /// Between battles. `found` and `level_ups` come from the battle just won.
+    Camp { found: Vec<Item>, level_ups: Vec<u32> },
     Battle(Battle),
 }
 
@@ -34,7 +34,7 @@ pub struct Game {
 
 impl Default for Game {
     fn default() -> Self {
-        Game { hero: Hero::new(&mut rand::rng()), wins: 0, screen: Screen::Camp { found: Vec::new() } }
+        Game { hero: Hero::new(&mut rand::rng()), wins: 0, screen: Screen::Camp { found: Vec::new(), level_ups: Vec::new() } }
     }
 }
 
@@ -55,8 +55,9 @@ impl Game {
                     if battle.outcome == Some(Outcome::Won) {
                         let found = std::mem::take(&mut battle.loot);
                         self.hero.bag.extend(found.iter().cloned());
+                        let level_ups = self.hero.gain_xp(battle.monster.xp);
                         self.wins += 1;
-                        self.screen = Screen::Camp { found };
+                        self.screen = Screen::Camp { found, level_ups };
                     }
                 }
             }
@@ -69,7 +70,7 @@ impl Game {
 
     pub fn view(&self) -> Element<'_, Message> {
         let content = match &self.screen {
-            Screen::Camp { found } => camp_view(&self.hero, self.wins, found),
+            Screen::Camp { found, level_ups } => camp_view(&self.hero, self.wins, found, level_ups),
             Screen::Battle(battle) => battle_view(&self.hero, battle, self.wins),
         };
         container(content).padding(24).width(Fill).height(Fill).into()
@@ -80,7 +81,7 @@ impl Game {
 // Camp
 // ============================================================================
 
-fn camp_view<'a>(hero: &'a Hero, wins: u32, found: &'a [Item]) -> Element<'a, Message> {
+fn camp_view<'a>(hero: &'a Hero, wins: u32, found: &'a [Item], level_ups: &[u32]) -> Element<'a, Message> {
     let header = row![
         text("Camp").size(30),
         space::horizontal(),
@@ -92,6 +93,13 @@ fn camp_view<'a>(hero: &'a Hero, wins: u32, found: &'a [Item]) -> Element<'a, Me
 
     let mut page = column![header].spacing(18);
 
+    for level in level_ups {
+        page = page.push(panel(
+            text(format!("Level up! You reached level {level} (+{HP_PER_LEVEL} max HP, +{STRENGTH_PER_LEVEL} ATK)"))
+                .size(16)
+                .color(Color::from_rgb8(0xf5, 0x9e, 0x0b)),
+        ));
+    }
     if wins == 0 && found.is_empty() {
         page = page.push(text("Your adventure begins. Gear up, then head out to fight.").size(14));
     }
@@ -100,7 +108,20 @@ fn camp_view<'a>(hero: &'a Hero, wins: u32, found: &'a [Item]) -> Element<'a, Me
         page = page.push(panel(column![text("Loot found!").size(18), Column::with_children(lines).spacing(4)].spacing(8)));
     }
 
-    page = page.push(panel(column![text("Hero").size(18), stats_line(hero.max_hp, &hero.stats())].spacing(8)));
+    let xp_needed = hero.xp_to_next_level();
+    page = page.push(panel(
+        column![
+            text(format!("Hero · Level {}", hero.level)).size(18),
+            stats_line(hero.max_hp, &hero.stats()),
+            row![
+                progress_bar(0.0..=xp_needed as f32, hero.xp as f32).girth(8).style(progress_bar::primary),
+                text(format!("XP {}/{xp_needed}", hero.xp)).size(12),
+            ]
+            .spacing(10)
+            .align_y(Center),
+        ]
+        .spacing(8),
+    ));
 
     let equipped = [Slot::Weapon, Slot::Armor, Slot::Helmet].map(|slot| {
         let details: Element<'_, Message> = match hero.equipped(slot) {
@@ -183,10 +204,11 @@ fn stat_changes(current: &Stats, new: &Stats) -> String {
 
 fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a, Message> {
     let monster = &battle.monster;
-    let monster_panel = combatant_panel(&monster.name, format!("Battle {}", wins + 1), monster.hp, monster.max_hp);
+    let monster_panel = combatant_panel(monster.name.clone(), format!("Battle {} · {} XP", wins + 1, monster.xp), monster.hp, monster.max_hp);
 
     let weapon = hero.weapon.as_ref().map_or("Unarmed".to_string(), |w| w.name.clone());
-    let hero_panel = combatant_panel("You", weapon, hero.hp, hero.max_hp);
+    let hero_name = format!("You · Lv. {}", hero.level);
+    let hero_panel = combatant_panel(hero_name, weapon, hero.hp, hero.max_hp);
 
     let log_lines = battle.log.iter().rev().take(LOG_LINES_SHOWN).rev().map(|line| text(line).size(14).into());
     let log = container(Column::with_children(log_lines).spacing(2))
@@ -227,7 +249,7 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a,
             let loot = battle.loot.iter().map(|item| item_name(item, 15).into());
             column![
                 text("Victory!").size(28),
-                text("You found:").size(14),
+                text(format!("+{} XP · You found:", battle.monster.xp)).size(14),
                 Column::with_children(loot).spacing(4).align_x(Center),
                 button("Return to camp").padding(10).on_press(Message::ReturnToCamp),
             ]
@@ -257,7 +279,7 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a,
     .into()
 }
 
-fn combatant_panel<'a>(name: &'a str, subtitle: String, hp: u32, max_hp: u32) -> Element<'a, Message> {
+fn combatant_panel<'a>(name: String, subtitle: String, hp: u32, max_hp: u32) -> Element<'a, Message> {
     let ratio = hp as f32 / max_hp as f32;
     let bar_style: fn(&Theme) -> progress_bar::Style = if ratio > 0.5 {
         progress_bar::success

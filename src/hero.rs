@@ -7,6 +7,15 @@ const BASE_STRENGTH: u32 = 4;
 const BASE_SPEED: u32 = 8;
 const MAX_DODGE: f32 = 0.30;
 
+/// Gained every level up.
+pub const HP_PER_LEVEL: u32 = 8;
+pub const STRENGTH_PER_LEVEL: u32 = 2;
+
+/// XP needed to go from `level` to `level + 1`.
+pub fn xp_to_next_level(level: u32) -> u32 {
+    20 * level + 5 * level * level
+}
+
 /// Combat numbers worked out from whatever gear is equipped.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stats {
@@ -18,10 +27,10 @@ pub struct Stats {
 }
 
 impl Stats {
-    pub fn from_gear(weapon: Option<&Weapon>, armor: Option<&Armor>, helmet: Option<&Armor>) -> Self {
+    pub fn from_gear(strength: u32, weapon: Option<&Weapon>, armor: Option<&Armor>, helmet: Option<&Armor>) -> Self {
         let movement = armor.map_or(0.0, |a| a.movement) + helmet.map_or(0.0, |h| h.movement);
         Stats {
-            attack: BASE_STRENGTH + weapon.map_or(0, |w| w.damage()),
+            attack: strength + weapon.map_or(0, |w| w.damage()),
             speed: BASE_SPEED + weapon.map_or(0, |w| (w.attack_speed * 2.0).round() as u32),
             protection: armor.map_or(0.0, |a| a.protection) + helmet.map_or(0.0, |h| h.protection),
             dodge: (movement * 0.02).min(MAX_DODGE),
@@ -40,6 +49,9 @@ pub fn mitigation(protection: f32) -> f32 {
 }
 
 pub struct Hero {
+    pub level: u32,
+    /// XP earned toward the next level.
+    pub xp: u32,
     pub max_hp: u32,
     pub hp: u32,
     pub weapon: Option<Weapon>,
@@ -51,19 +63,41 @@ pub struct Hero {
 impl Hero {
     pub fn new(rng: &mut impl Rng) -> Self {
         let (weapon, armor) = CATALOG.starter_kit(rng);
-        Hero { max_hp: BASE_HP, hp: BASE_HP, weapon, armor, helmet: None, bag: Vec::new() }
+        Hero { level: 1, xp: 0, max_hp: BASE_HP, hp: BASE_HP, weapon, armor, helmet: None, bag: Vec::new() }
+    }
+
+    pub fn strength(&self) -> u32 {
+        BASE_STRENGTH + STRENGTH_PER_LEVEL * (self.level - 1)
     }
 
     pub fn stats(&self) -> Stats {
-        Stats::from_gear(self.weapon.as_ref(), self.armor.as_ref(), self.helmet.as_ref())
+        Stats::from_gear(self.strength(), self.weapon.as_ref(), self.armor.as_ref(), self.helmet.as_ref())
+    }
+
+    pub fn xp_to_next_level(&self) -> u32 {
+        xp_to_next_level(self.level)
+    }
+
+    /// Adds XP, leveling up as many times as it covers. Returns the new levels reached.
+    pub fn gain_xp(&mut self, amount: u32) -> Vec<u32> {
+        self.xp += amount;
+        let mut new_levels = Vec::new();
+        while self.xp >= self.xp_to_next_level() {
+            self.xp -= self.xp_to_next_level();
+            self.level += 1;
+            self.max_hp += HP_PER_LEVEL;
+            self.hp = self.max_hp;
+            new_levels.push(self.level);
+        }
+        new_levels
     }
 
     /// What the hero's stats would be with `item` equipped instead of the current one.
     pub fn stats_if_equipped(&self, item: &Item) -> Stats {
         match item {
-            Item::Weapon(w) => Stats::from_gear(Some(w), self.armor.as_ref(), self.helmet.as_ref()),
-            Item::Armor(a) => Stats::from_gear(self.weapon.as_ref(), Some(a), self.helmet.as_ref()),
-            Item::Helmet(h) => Stats::from_gear(self.weapon.as_ref(), self.armor.as_ref(), Some(h)),
+            Item::Weapon(w) => Stats::from_gear(self.strength(), Some(w), self.armor.as_ref(), self.helmet.as_ref()),
+            Item::Armor(a) => Stats::from_gear(self.strength(), self.weapon.as_ref(), Some(a), self.helmet.as_ref()),
+            Item::Helmet(h) => Stats::from_gear(self.strength(), self.weapon.as_ref(), self.armor.as_ref(), Some(h)),
         }
     }
 
@@ -131,7 +165,7 @@ mod tests {
     }
 
     fn bare_hero() -> Hero {
-        Hero { max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new() }
+        Hero { level: 1, xp: 0, max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new() }
     }
 
     #[test]
@@ -152,6 +186,28 @@ mod tests {
         let unarmed = hero.stats().attack;
         hero.weapon = Some(sword("Blade"));
         assert!(hero.stats().attack > unarmed);
+    }
+
+    #[test]
+    fn gaining_xp_levels_up_and_carries_over() {
+        let mut hero = bare_hero();
+        let needed = hero.xp_to_next_level();
+        let attack_before = hero.stats().attack;
+
+        let levels = hero.gain_xp(needed + 3);
+
+        assert_eq!(levels, vec![2]);
+        assert_eq!(hero.xp, 3);
+        assert_eq!(hero.max_hp, 60 + HP_PER_LEVEL);
+        assert_eq!(hero.stats().attack, attack_before + STRENGTH_PER_LEVEL);
+    }
+
+    #[test]
+    fn big_xp_reward_can_give_several_levels() {
+        let mut hero = bare_hero();
+        let levels = hero.gain_xp(xp_to_next_level(1) + xp_to_next_level(2));
+        assert_eq!(levels, vec![2, 3]);
+        assert_eq!(hero.xp, 0);
     }
 
     #[test]

@@ -17,6 +17,12 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
   Each bag item shows how your stats would change if you equipped it.
 - You fully heal between battles. If you lose, you start over with a new hero.
 
+## XP and levels
+
+- Each monster is worth XP (shown on its panel), and tougher monsters are worth more.
+- Each level takes more XP than the last: 25 XP to reach level 2, then 60 more, then 105, and so on.
+- Every level up gives **+8 max HP** and **+2 ATK**, and fully heals you.
+
 ## Gear
 
 The loot comes from my **GearGenerator** project. Its `GeneratedWeapons/*.json` output is copied into

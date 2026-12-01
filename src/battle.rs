@@ -189,7 +189,7 @@ impl Battle {
             self.log.push("You collapse...".to_string());
         } else if self.monster.is_defeated() {
             self.outcome = Some(Outcome::Won);
-            self.log.push(format!("The {} is defeated!", self.monster.name));
+            self.log.push(format!("The {} is defeated! You gain {} XP.", self.monster.name, self.monster.xp));
             self.loot.push(CATALOG.roll_loot(rng));
             if rng.random_bool(BONUS_LOOT_CHANCE) {
                 self.loot.push(CATALOG.roll_loot(rng));
