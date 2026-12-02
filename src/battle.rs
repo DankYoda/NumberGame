@@ -262,7 +262,9 @@ impl Battle {
 
         match action {
             Action::Attack | Action::PowerAttack => {
-                let power = self.strike_power(hero);
+                let scales = self.monster.strike_multiplier(action == Action::PowerAttack);
+                let power = self.strike_power(hero) * scales;
+                let effectiveness = effectiveness * scales;
                 if self.braced {
                     self.braced = false;
                     self.log.push("You strike from a braced stance!".to_string());

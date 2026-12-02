@@ -431,7 +431,8 @@ fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String]) -> Element<'
         "Arrow keys or WASD to move, space to interact. Walk into a monster to fight it, and watch out: nearby monsters give chase. \
          Roads are safe. Press space to talk to the villager you're facing or look at things, and walk into doors to go inside. Rest at the inn to heal. \
          Follow a road off the edge of the map to reach the next area. Press M for the world map and I for your bag. Press space at a waystone to light it, and travel between lit waystones. \
-         Bog is slow going: monsters get two moves for each step you take through it.",
+         Bog is slow going: monsters get two moves for each step you take through it. \
+         Ice is slippery: step onto it and you slide until something stops you.",
     )
     .size(12);
 

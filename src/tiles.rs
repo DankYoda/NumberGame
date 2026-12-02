@@ -22,6 +22,7 @@ enum Biome {
     Ruins,
     Cavern,
     Marsh,
+    Snow,
 }
 
 impl Biome {
@@ -32,6 +33,7 @@ impl Biome {
             match map.tile(pos) {
                 Tile::Cave => return Biome::Cavern,
                 Tile::Marsh | Tile::Bog => return Biome::Marsh,
+                Tile::Snow | Tile::Ice => return Biome::Snow,
                 Tile::Forest => forest = true,
                 Tile::Ruins => ruins = true,
                 _ => {}
@@ -105,8 +107,8 @@ impl<Message> canvas::Program<Message> for MapView {
 
 /// Screen pixels per tile on the minimap.
 const MINIMAP_TILE: f32 = 4.0;
-/// Screen pixels per tile on the world map.
-const WORLD_MAP_TILE: f32 = 7.0;
+/// Most screen pixels per tile on the world map. It shrinks to fit the window.
+const WORLD_MAP_MAX_TILE: f32 = 9.0;
 /// Room around the world map, and above each zone for its name.
 const WORLD_MAP_MARGIN: f32 = 12.0;
 const WORLD_MAP_LABEL: f32 = 16.0;
@@ -174,11 +176,9 @@ impl WorldMap {
         }
     }
 
+    /// Fills the space it's given; the map scales to fit.
     pub fn view<'a, Message: 'a>(self) -> Element<'a, Message> {
-        let (cols, rows) = Zone::world_size();
-        let width = cols as f32 * WORLD_MAP_TILE + 2.0 * WORLD_MAP_MARGIN;
-        let height = rows as f32 * WORLD_MAP_TILE + 2.0 * WORLD_MAP_MARGIN + WORLD_MAP_LABEL;
-        Canvas::new(self).width(Length::Fixed(width)).height(Length::Fixed(height)).into()
+        Canvas::new(self).width(Length::Fill).height(Length::Fill).into()
     }
 
     fn seen(&self, zone: Zone, pos: Pos) -> bool {
@@ -194,18 +194,36 @@ impl WorldMap {
         self.visited(zone) || Zone::ALL.iter().any(|&from| from.exits().iter().any(|exit| exit.to == zone && self.seen(from, exit.from)))
     }
 
-    /// Top-left corner of a zone's tile on screen.
-    fn at(zone: Zone, pos: Pos) -> Point {
-        let origin = zone.origin();
-        Point::new(
-            WORLD_MAP_MARGIN + (origin.x + pos.x) as f32 * WORLD_MAP_TILE,
-            WORLD_MAP_MARGIN + WORLD_MAP_LABEL + (origin.y + pos.y) as f32 * WORLD_MAP_TILE,
-        )
+}
+
+/// Where the world map's tiles go on screen.
+#[derive(Debug, Clone, Copy)]
+struct MapLayout {
+    /// Screen pixels per tile.
+    tile: f32,
+    /// Where the world's top-left tile goes.
+    corner: Point,
+}
+
+impl MapLayout {
+    /// As big as fits in `size` (up to [`WORLD_MAP_MAX_TILE`] pixels per tile), centered across.
+    fn fit(size: Size) -> Self {
+        let (cols, rows) = Zone::world_size();
+        let room = Size::new(size.width - 2.0 * WORLD_MAP_MARGIN, size.height - 2.0 * WORLD_MAP_MARGIN - WORLD_MAP_LABEL);
+        let tile = (room.width / cols as f32).min(room.height / rows as f32).clamp(1.0, WORLD_MAP_MAX_TILE);
+        let corner = Point::new(((size.width - cols as f32 * tile) / 2.0).max(0.0), WORLD_MAP_MARGIN + WORLD_MAP_LABEL);
+        MapLayout { tile, corner }
     }
 
-    fn center(zone: Zone, pos: Pos) -> Point {
-        let corner = WorldMap::at(zone, pos);
-        Point::new(corner.x + WORLD_MAP_TILE / 2.0, corner.y + WORLD_MAP_TILE / 2.0)
+    /// Top-left corner of a zone's tile on screen.
+    fn at(self, zone: Zone, pos: Pos) -> Point {
+        let origin = zone.origin();
+        Point::new(self.corner.x + (origin.x + pos.x) as f32 * self.tile, self.corner.y + (origin.y + pos.y) as f32 * self.tile)
+    }
+
+    fn center(self, zone: Zone, pos: Pos) -> Point {
+        let corner = self.at(zone, pos);
+        Point::new(corner.x + self.tile / 2.0, corner.y + self.tile / 2.0)
     }
 }
 
@@ -214,14 +232,15 @@ impl<Message> canvas::Program<Message> for WorldMap {
 
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
-        let t = WORLD_MAP_TILE;
+        let layout = MapLayout::fit(bounds.size());
+        let t = layout.tile;
         frame.fill_rectangle(Point::ORIGIN, bounds.size(), WORLD_MAP_BACKGROUND);
 
         // Roads between zones, once the hero has seen where they leave.
         let road = canvas::Stroke { line_dash: canvas::LineDash { segments: &[5.0, 4.0], offset: 0 }, ..canvas::Stroke::default().with_color(map_color(Tile::Road)).with_width(2.0) };
         for zone in Zone::ALL {
             for exit in zone.exits().iter().filter(|exit| self.seen(zone, exit.from)) {
-                frame.stroke(&canvas::Path::line(WorldMap::center(zone, exit.from), WorldMap::center(exit.to, exit.arrive)), road);
+                frame.stroke(&canvas::Path::line(layout.center(zone, exit.from), layout.center(exit.to, exit.arrive)), road);
             }
         }
 
@@ -235,12 +254,12 @@ impl<Message> canvas::Program<Message> for WorldMap {
         };
         for zone in Zone::ALL {
             let map = zone.map();
-            let corner = WorldMap::at(zone, Pos { x: 0, y: 0 });
+            let corner = layout.at(zone, Pos { x: 0, y: 0 });
             let size = Size::new(map.width as f32 * t, map.height as f32 * t);
             let name_at = Point::new(corner.x, corner.y - 3.0);
             if self.visited(zone) {
                 for pos in map.positions().filter(|&pos| self.seen(zone, pos)) {
-                    frame.fill_rectangle(WorldMap::at(zone, pos), Size::new(t, t), map_color(map.tile(pos)));
+                    frame.fill_rectangle(layout.at(zone, pos), Size::new(t, t), map_color(map.tile(pos)));
                 }
                 frame.fill_text(label(zone.name(), name_at, rgb(0xfde68a)));
             } else if self.known(zone) {
@@ -251,20 +270,20 @@ impl<Message> canvas::Program<Message> for WorldMap {
                     content: "?".to_string(),
                     position: Point::new(corner.x + size.width / 2.0, corner.y + size.height / 2.0),
                     color: rgb(0x6b665e),
-                    size: 40.0.into(),
+                    size: (t * 5.0).clamp(16.0, 40.0).into(),
                     align_x: iced::widget::text::Alignment::Center,
                     align_y: iced::alignment::Vertical::Center,
                     ..canvas::Text::default()
                 });
             }
             if self.lit[zone.index()] {
-                let stone = WorldMap::center(zone, zone.waystone());
+                let stone = layout.center(zone, zone.waystone());
                 frame.fill(&canvas::Path::circle(stone, t * 1.4), Color { a: 0.3, ..GLOW });
                 frame.fill(&canvas::Path::circle(stone, t * 0.7), GLOW);
             }
         }
 
-        hero_marker(&mut frame, WorldMap::at(self.zone, self.hero), t);
+        hero_marker(&mut frame, layout.at(self.zone, self.hero), t);
         vec![frame.into_geometry()]
     }
 }
@@ -287,6 +306,8 @@ fn map_color(tile: Tile) -> Color {
         Tile::Marsh => 0x4f6b3a,
         Tile::Bog => 0x4a3f2a,
         Tile::Boardwalk => 0x8a6a42,
+        Tile::Snow => 0xe2e8f0,
+        Tile::Ice => 0x93c5e8,
         Tile::Road => 0xb89462,
         Tile::Bridge => 0x9a6a3a,
         Tile::Cobbles | Tile::Well => 0x8f877b,
@@ -520,6 +541,8 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, pos
         Tile::Marsh => marsh(&mut p),
         Tile::Bog => draw_bog(&mut p),
         Tile::Boardwalk => draw_boardwalk(&mut p),
+        Tile::Snow => snow(&mut p),
+        Tile::Ice => draw_ice(&mut p),
         Tile::Road => draw_road(&mut p),
         Tile::Bridge => draw_bridge(&mut p),
         Tile::Water => draw_water(&mut p),
@@ -709,15 +732,18 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
         Tile::Cave => (rgb(0x3a2e28), rgb(0x2b211c)),
         Tile::Marsh => (rgb(0x4f6b3a), rgb(0x3d5530)),
         Tile::Bog => (rgb(0x4a3f2a), rgb(0x3b3222)),
+        Tile::Snow | Tile::Ice => (rgb(0xe8eef5), rgb(0xc9d6e4)),
         Tile::Water => (rgb(0x93734a), rgb(0x755e3b)),
         Tile::Tree => match biome {
             Biome::Forest => (rgb(0x2f5d22), rgb(0x244a1a)),
             Biome::Ruins => (rgb(0x8a8580), rgb(0x6e6a65)),
             Biome::Marsh => (rgb(0x4f6b3a), rgb(0x3d5530)),
+            Biome::Snow => (rgb(0xe8eef5), rgb(0xc9d6e4)),
             _ => (rgb(0x5b9a35), rgb(0x4a8229)),
         },
         Tile::Mountain => match biome {
             Biome::Cavern => (rgb(0x3a2e28), rgb(0x2b211c)),
+            Biome::Snow => (rgb(0xe8eef5), rgb(0xc9d6e4)),
             _ => (rgb(0x6c6660), rgb(0x4e4944)),
         },
         _ => (rgb(0x93734a), rgb(0x7d613c)),
@@ -906,6 +932,7 @@ fn draw_water(p: &mut Painter) {
             Biome::Forest => rgb(0x2f5d22),
             Biome::Cavern => rgb(0x3a2e28),
             Biome::Marsh => rgb(0x4f6b3a),
+            Biome::Snow => rgb(0xe8eef5),
             _ => rgb(0x5b9a35),
         };
         (land, rgb(0xa68b5b), rgb(0x755e3b))
@@ -1139,6 +1166,11 @@ fn draw_tree(p: &mut Painter) {
             marsh(p);
             p.grid_flipped(&SNAG, SNAG_LEGEND, flipped);
         }
+        // Snow-laden pines up in the peaks.
+        Biome::Snow => {
+            snow(p);
+            p.grid_flipped(&PINE, SNOWY_TREE_LEGEND, flipped);
+        }
         _ => {
             grass(p);
             p.grid_flipped(&OAK, TREE_LEGEND, flipped);
@@ -1161,6 +1193,7 @@ fn draw_mountain(p: &mut Painter) {
             Biome::Forest => forest_floor(p),
             Biome::Ruins => draw_ruins(p),
             Biome::Marsh => marsh(p),
+            Biome::Snow => snow(p),
             _ => grass(p),
         }
     }
@@ -1252,6 +1285,7 @@ fn draw_waystone(p: &mut Painter) {
             Biome::Cavern => draw_cave(p),
             Biome::Meadow => grass(p),
             Biome::Marsh => marsh(p),
+            Biome::Snow => snow(p),
         }
     }
     // Small oval stone dais beneath the waystone.
@@ -1264,6 +1298,45 @@ fn grass(p: &mut Painter) {
     p.fill(rgb(0x5b9a35));
     p.scatter(10, 10, 1, 2, rgb(0x4a8229));
     p.scatter(11, 5, 1, 1, rgb(0x74b84a));
+}
+
+/// Wind-packed snow with soft blue shadows and the odd glint.
+fn snow(p: &mut Painter) {
+    p.fill(rgb(0xe8eef5));
+    p.scatter(50, 6, 3, 1, rgb(0xd3deea));
+    p.scatter(51, 4, 1, 1, rgb(0xc3d3e6));
+    p.scatter(52, 3, 1, 1, rgb(0xffffff));
+}
+
+/// A frozen lake: smooth blue ice with cracks and glints, frosted where it meets the shore.
+fn draw_ice(p: &mut Painter) {
+    p.fill(rgb(0x9cc9e6));
+    p.scatter(53, 2, 4, 1, rgb(0xb7daf0));
+    p.scatter(54, 3, 1, 1, rgb(0xe0f2ff));
+    // A hairline crack running across some tiles.
+    if hash(p.pos, 55).is_multiple_of(3) {
+        let r = hash(p.pos, 56);
+        let (mut x, mut y) = (r % 8, 4 + (r >> 8) % 8);
+        for i in 0..7 {
+            p.rect(x, y, 2, 1, rgb(0x7fb0d6));
+            x = (x + 2).min(14);
+            y = if (r >> (i + 16)) & 1 == 0 { y.saturating_sub(1) } else { (y + 1).min(15) };
+        }
+    }
+    let frost = rgb(0xd6e8f5);
+    let shore = |t: Tile| t != Tile::Ice;
+    if shore(p.neighbor(0, -1)) {
+        p.rect(0, 0, 16, 2, frost);
+    }
+    if shore(p.neighbor(0, 1)) {
+        p.rect(0, 14, 16, 2, frost);
+    }
+    if shore(p.neighbor(-1, 0)) {
+        p.rect(0, 0, 2, 16, frost);
+    }
+    if shore(p.neighbor(1, 0)) {
+        p.rect(14, 0, 2, 16, frost);
+    }
 }
 
 /// Soggy olive grass with reed tufts and little puddles.
@@ -1284,8 +1357,8 @@ fn draw_bog(p: &mut Painter) {
     let sides = [(0, -1), (0, 1), (-1, 0), (1, 0)].map(|(dx, dy)| p.neighbor(dx, dy) == Tile::Marsh);
     for i in 0..16u32 {
         let r = hash(p.pos, 480 + i);
-        let color = if r % 3 == 0 { reed } else { grass };
-        if r % 2 == 0 {
+        let color = if r.is_multiple_of(3) { reed } else { grass };
+        if r.is_multiple_of(2) {
             continue;
         }
         if sides[0] {
@@ -1387,6 +1460,16 @@ const PINE: Grid = [
     ".......tT.......",
     ".......tT.......",
     "......sttTs.....",
+];
+
+/// The pine, with its lit needles buried under snow.
+const SNOWY_TREE_LEGEND: Legend = &[
+    ('G', rgb(0xf8fafc)), // snow on the boughs
+    ('g', rgb(0x2f5d3a)), // needles
+    ('d', rgb(0x1f3d2a)), // shaded needles
+    ('t', rgb(0x5c4033)), // trunk
+    ('T', rgb(0x3f2a20)), // trunk shadow
+    ('s', rgb(0xb8c7d9)), // blue shadow on the snow
 ];
 
 const SNAG_LEGEND: Legend = &[
@@ -1538,7 +1621,7 @@ mod tests {
 
     #[test]
     fn tile_grids_are_16_by_16_and_fully_colored() {
-        for (grid, legend) in [(&OAK, TREE_LEGEND), (&PINE, TREE_LEGEND), (&MOUNTAIN, MOUNTAIN_LEGEND), (&WELL, WELL_LEGEND), (&WAKING_DOOR, WAKING_DOOR_LEGEND), (&WAYSTONE, WAYSTONE_LEGEND), (&SNAG, SNAG_LEGEND)] {
+        for (grid, legend) in [(&OAK, TREE_LEGEND), (&PINE, TREE_LEGEND), (&MOUNTAIN, MOUNTAIN_LEGEND), (&WELL, WELL_LEGEND), (&WAKING_DOOR, WAKING_DOOR_LEGEND), (&WAYSTONE, WAYSTONE_LEGEND), (&SNAG, SNAG_LEGEND), (&PINE, SNOWY_TREE_LEGEND)] {
             for line in grid {
                 assert_eq!(line.chars().count(), SIZE, "{line:?}");
                 for ch in line.chars().filter(|&c| c != TRANSPARENT) {
@@ -1561,6 +1644,17 @@ mod tests {
     }
 
     #[test]
+    fn the_world_map_fits_whatever_room_it_gets() {
+        let (cols, rows) = Zone::world_size();
+        for room in [Size::new(620.0, 640.0), Size::new(900.0, 700.0), Size::new(2000.0, 1400.0)] {
+            let layout = MapLayout::fit(room);
+            let far = Point::new(layout.corner.x + cols as f32 * layout.tile, layout.corner.y + rows as f32 * layout.tile);
+            assert!(layout.corner.x >= 0.0 && far.x <= room.width && far.y <= room.height, "{room:?} -> {layout:?}");
+            assert!(layout.tile <= WORLD_MAP_MAX_TILE);
+        }
+    }
+
+    #[test]
     fn each_zone_detects_its_biome() {
         assert_eq!(Biome::of(Zone::Bramblewick.map()), Biome::Meadow);
         assert_eq!(Biome::of(Zone::Greenhollow.map()), Biome::Meadow);
@@ -1568,6 +1662,7 @@ mod tests {
         assert_eq!(Biome::of(Zone::SunkenRuins.map()), Biome::Ruins);
         assert_eq!(Biome::of(Zone::TrollCaverns.map()), Biome::Cavern);
         assert_eq!(Biome::of(Zone::FenmireMarsh.map()), Biome::Marsh);
+        assert_eq!(Biome::of(Zone::FrostspinePeaks.map()), Biome::Snow);
     }
 
     #[test]

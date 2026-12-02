@@ -12,6 +12,9 @@ const REGEN_FRACTION: f32 = 0.03;
 pub const DRAIN_FRACTION: f32 = 0.5;
 /// Chance the hero's strike passes straight through an ethereal monster.
 pub const ETHEREAL_DODGE: f64 = 0.25;
+/// How much a frost-scaled monster takes from normal strikes, and from power attacks.
+const FROSTSCALE_STRIKE: f32 = 0.75;
+const FROSTSCALE_POWER: f32 = 1.5;
 
 /// What makes each monster fight differently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +33,8 @@ pub enum Quirk {
     Drains,
     /// Some strikes pass straight through it.
     Ethereal,
+    /// Shrugs off normal strikes, but power attacks crack its scales.
+    Frostscaled,
 }
 
 impl Quirk {
@@ -42,6 +47,7 @@ impl Quirk {
             Quirk::Regenerates => "Regenerates HP every turn",
             Quirk::Drains => "Bloodsucker: heals by half the damage it deals",
             Quirk::Ethereal => "Ethereal: a quarter of your blows pass straight through it",
+            Quirk::Frostscaled => "Frost-scaled: normal strikes glance off, but Power Attacks crack its scales",
         }
     }
 }
@@ -72,7 +78,7 @@ struct Template {
     quirk: Quirk,
 }
 
-const BESTIARY: [Template; 7] = [
+const BESTIARY: [Template; 9] = [
     Template { name: "Goblin", hp: 30, attack: 7, armor: 0.0, speed: 12, xp: 10, gold: 12, attack_name: "Stab", heavy_name: "Frenzied Stab", quirk: Quirk::Thief },
     Template { name: "Skeleton", hp: 36, attack: 8, armor: 2.0, speed: 9, xp: 12, gold: 8, attack_name: "Rusty Slash", heavy_name: "Bone Crush", quirk: Quirk::Brittle },
     Template { name: "Dire Wolf", hp: 32, attack: 9, armor: 0.0, speed: 18, xp: 15, gold: 10, attack_name: "Bite", heavy_name: "Savage Maul", quirk: Quirk::Pouncer },
@@ -80,6 +86,8 @@ const BESTIARY: [Template; 7] = [
     Template { name: "Cave Troll", hp: 60, attack: 12, armor: 4.0, speed: 5, xp: 35, gold: 25, attack_name: "Punch", heavy_name: "Boulder Toss", quirk: Quirk::Regenerates },
     Template { name: "Marsh Leech", hp: 40, attack: 9, armor: 1.0, speed: 8, xp: 24, gold: 14, attack_name: "Latch", heavy_name: "Deep Drain", quirk: Quirk::Drains },
     Template { name: "Bog Wraith", hp: 34, attack: 11, armor: 0.0, speed: 14, xp: 28, gold: 18, attack_name: "Chill Touch", heavy_name: "Drowning Wail", quirk: Quirk::Ethereal },
+    Template { name: "Yeti", hp: 70, attack: 13, armor: 2.0, speed: 9, xp: 40, gold: 30, attack_name: "Maul", heavy_name: "Avalanche Slam", quirk: Quirk::Berserker },
+    Template { name: "Ice Wyrm", hp: 56, attack: 14, armor: 5.0, speed: 11, xp: 45, gold: 34, attack_name: "Frost Bite", heavy_name: "Frost Breath", quirk: Quirk::Frostscaled },
 ];
 
 /// Every monster's name, in bestiary order.
@@ -199,6 +207,16 @@ impl Monster {
         }
     }
 
+    /// How hard the hero's strike lands on this monster: frost-scaled monsters shrug off normal
+    /// strikes and crack under power attacks.
+    pub fn strike_multiplier(&self, power_attack: bool) -> f32 {
+        match (self.quirk, power_attack) {
+            (Quirk::Frostscaled, false) => FROSTSCALE_STRIKE,
+            (Quirk::Frostscaled, true) => FROSTSCALE_POWER,
+            _ => 1.0,
+        }
+    }
+
     /// HP regained at the end of a turn, if the monster regenerates.
     pub fn regen_amount(&self) -> u32 {
         if self.quirk == Quirk::Regenerates {
@@ -235,10 +253,19 @@ mod tests {
     #[test]
     fn monsters_get_tougher_with_danger() {
         let mut rng = rand::rng();
-        let all = names();
-        let weakest_late = (0..50).map(|_| Monster::spawn(&all, 10, &mut rng).attack).min().unwrap();
-        let strongest_early = (0..50).map(|_| Monster::spawn(&all, 0, &mut rng).attack).max().unwrap();
-        assert!(weakest_late > strongest_early);
+        for name in names() {
+            let (early, late) = (Monster::spawn(&[name], 0, &mut rng), Monster::spawn(&[name], 10, &mut rng));
+            assert!(late.attack > early.attack && late.max_hp > early.max_hp, "{name}");
+        }
+    }
+
+    #[test]
+    fn frost_scales_reward_power_attacks() {
+        let mut rng = rand::rng();
+        let wyrm = Monster::spawn(&["Ice Wyrm"], 0, &mut rng);
+        assert!(wyrm.strike_multiplier(false) < 1.0 && wyrm.strike_multiplier(true) > 1.0);
+        let yeti = Monster::spawn(&["Yeti"], 0, &mut rng);
+        assert_eq!((yeti.strike_multiplier(false), yeti.strike_multiplier(true)), (1.0, 1.0));
     }
 
     #[test]

@@ -92,6 +92,9 @@ pub enum Tile {
     Marsh,
     /// Deep, sucking mud. Wading through it, the hero is so slow that monsters move twice.
     Bog,
+    Snow,
+    /// Slippery: step onto it and the hero slides until something stops them.
+    Ice,
     Road,
     Bridge,
     Boardwalk,
@@ -116,8 +119,8 @@ pub enum Tile {
 impl Tile {
     /// The zone map legend.
     ///
-    /// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns, `m` marsh, `b` bog: wild ground,
-    /// where monsters roam.
+    /// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns, `m` marsh, `b` bog, `s` snow,
+    /// `i` ice: wild ground, where monsters roam.
     /// `=` road, `H` bridge, `B` boardwalk, `o` cobbles, `g` lawn, `p` flower bed: safe ground.
     /// `I` inn door, `S` shop door: walk in (or press the action button) to go inside.
     /// `h` cottage door, `A` the Waking Door, `O` well, `W` waystone: face them and press the action button.
@@ -131,6 +134,8 @@ impl Tile {
             'c' => Tile::Cave,
             'm' => Tile::Marsh,
             'b' => Tile::Bog,
+            's' => Tile::Snow,
+            'i' => Tile::Ice,
             '=' => Tile::Road,
             'H' => Tile::Bridge,
             'B' => Tile::Boardwalk,
@@ -164,6 +169,8 @@ impl Tile {
                 | Tile::Cave
                 | Tile::Marsh
                 | Tile::Bog
+                | Tile::Snow
+                | Tile::Ice
                 | Tile::Road
                 | Tile::Bridge
                 | Tile::Boardwalk
@@ -175,7 +182,7 @@ impl Tile {
 
     /// Ground where monsters roam. Everywhere else that's walkable is safe.
     pub fn wild(self) -> bool {
-        matches!(self, Tile::Grass | Tile::Flowers | Tile::Forest | Tile::Ruins | Tile::Cave | Tile::Marsh | Tile::Bog)
+        matches!(self, Tile::Grass | Tile::Flowers | Tile::Forest | Tile::Ruins | Tile::Cave | Tile::Marsh | Tile::Bog | Tile::Snow | Tile::Ice)
     }
 
     /// Part of Bramblewick.
@@ -261,11 +268,20 @@ pub enum Zone {
     SunkenRuins,
     TrollCaverns,
     FenmireMarsh,
+    FrostspinePeaks,
 }
 
 impl Zone {
     /// Roughly in the order the hero should take them on.
-    pub const ALL: [Zone; 6] = [Zone::Bramblewick, Zone::Greenhollow, Zone::Darkwood, Zone::SunkenRuins, Zone::TrollCaverns, Zone::FenmireMarsh];
+    pub const ALL: [Zone; 7] = [
+        Zone::Bramblewick,
+        Zone::Greenhollow,
+        Zone::Darkwood,
+        Zone::SunkenRuins,
+        Zone::TrollCaverns,
+        Zone::FenmireMarsh,
+        Zone::FrostspinePeaks,
+    ];
 
     pub fn index(self) -> usize {
         self as usize
@@ -279,6 +295,7 @@ impl Zone {
             Zone::SunkenRuins => "Sunken Ruins",
             Zone::TrollCaverns => "Troll Caverns",
             Zone::FenmireMarsh => "Fenmire Marsh",
+            Zone::FrostspinePeaks => "Frostspine Peaks",
         }
     }
 
@@ -307,6 +324,7 @@ impl Zone {
             Zone::SunkenRuins => zone_file!("sunken-ruins.txt"),
             Zone::TrollCaverns => zone_file!("troll-caverns.txt"),
             Zone::FenmireMarsh => zone_file!("fenmire-marsh.txt"),
+            Zone::FrostspinePeaks => zone_file!("frostspine-peaks.txt"),
         }
     }
 
@@ -320,6 +338,7 @@ impl Zone {
             Zone::SunkenRuins => (36, 42),
             Zone::TrollCaverns => (39, 2),
             Zone::FenmireMarsh => (70, 20),
+            Zone::FrostspinePeaks => (75, 1),
         };
         Pos { x, y }
     }
@@ -346,7 +365,8 @@ impl Zone {
         ];
         const SUNKEN_RUINS: &[Exit] = &[exit(15, 0, Zone::Darkwood, 15, 19), exit(0, 10, Zone::Greenhollow, 33, 11)];
         const TROLL_CAVERNS: &[Exit] = &[exit(12, 15, Zone::Darkwood, 15, 0)];
-        const FENMIRE_MARSH: &[Exit] = &[exit(0, 10, Zone::Darkwood, 29, 10)];
+        const FENMIRE_MARSH: &[Exit] = &[exit(0, 10, Zone::Darkwood, 29, 10), exit(22, 0, Zone::FrostspinePeaks, 17, 17)];
+        const FROSTSPINE_PEAKS: &[Exit] = &[exit(17, 17, Zone::FenmireMarsh, 22, 0)];
         match self {
             Zone::Bramblewick => BRAMBLEWICK,
             Zone::Greenhollow => GREENHOLLOW,
@@ -354,6 +374,7 @@ impl Zone {
             Zone::SunkenRuins => SUNKEN_RUINS,
             Zone::TrollCaverns => TROLL_CAVERNS,
             Zone::FenmireMarsh => FENMIRE_MARSH,
+            Zone::FrostspinePeaks => FROSTSPINE_PEAKS,
         }
     }
 
@@ -383,6 +404,7 @@ impl Zone {
             Zone::SunkenRuins => 4,
             Zone::TrollCaverns => 7,
             Zone::FenmireMarsh => 9,
+            Zone::FrostspinePeaks => 11,
         }
     }
 
@@ -394,6 +416,7 @@ impl Zone {
             Zone::SunkenRuins => "Danger: high",
             Zone::TrollCaverns => "Danger: deadly",
             Zone::FenmireMarsh => "Danger: dire",
+            Zone::FrostspinePeaks => "Danger: extreme",
         }
     }
 
@@ -406,6 +429,7 @@ impl Zone {
             Zone::SunkenRuins => &["Skeleton", "Orc Brute"],
             Zone::TrollCaverns => &["Cave Troll", "Orc Brute"],
             Zone::FenmireMarsh => &["Marsh Leech", "Bog Wraith"],
+            Zone::FrostspinePeaks => &["Yeti", "Ice Wyrm"],
         }
     }
 
@@ -427,6 +451,7 @@ impl Zone {
             Zone::SunkenRuins => 6,
             Zone::TrollCaverns => 3,
             Zone::FenmireMarsh => 6,
+            Zone::FrostspinePeaks => 5,
         }
     }
 }
@@ -489,6 +514,7 @@ impl Villager {
                 "Beneath the peaks north of the Darkwood, the Troll King stirs. I fear you were brought here for him. Grow strong before you go looking.",
                 "The Sunken Ruins were once Castle Velmora, until the river turned. Old bones guard it still.",
                 "East of the Darkwood lies Fenmire, where the Hush pools like fog. Keep to the boardwalks. The bog swallows boots, and wraiths are patient.",
+                "North of the marsh the land climbs into the Frostspine. The lakes up there freeze smooth as glass. Step onto one and you won't stop until something stops you.",
             ],
         }
     }
@@ -667,8 +693,20 @@ impl World {
         }
 
         self.hero = target;
-        self.steps += 1;
         self.look_around();
+        // Ice is slippery: the hero keeps sliding the same way until something stops them.
+        while self.tile(self.hero) == Tile::Ice {
+            let next = self.hero.step(dir);
+            if !self.tile(next).walkable() || self.npc_at(next) {
+                break;
+            }
+            if let Some(i) = self.roamer_at(next) {
+                return Event::Encounter { monster: self.roamers.remove(i).monster, ambush: false };
+            }
+            self.hero = next;
+            self.look_around();
+        }
+        self.steps += 1;
 
         if self.steps.is_multiple_of(RESPAWN_STEPS) && self.roamers.len() < self.zone.population() {
             self.spawn(rng);
@@ -781,7 +819,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::{HashSet, VecDeque};
+    use std::collections::{HashMap, HashSet, VecDeque};
 
     /// Every walkable tile in `zone` you can walk to from `from`.
     fn reachable(zone: Zone, from: Pos) -> HashSet<Pos> {
@@ -1023,6 +1061,88 @@ mod tests {
         world.hero = Pos { x: 2, y: 3 };
         assert!(matches!(world.step(Dir::Right, &mut rng), Event::Moved));
         assert_eq!(world.roamers[0].pos, Pos { x: 3, y: 4 });
+    }
+
+    /// The hero alone in the Frostspine, standing at `at`.
+    fn alone_in_the_frostspine(at: Pos) -> World {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::FrostspinePeaks, Pos { x: 17, y: 17 }, &mut rng);
+        world.roamers.clear();
+        world.hero = at;
+        world
+    }
+
+    #[test]
+    fn stepping_onto_ice_slides_you_to_the_far_shore() {
+        // The lake in rows 9 to 11 runs from x = 19 to x = 24, with snow on both sides.
+        let mut world = alone_in_the_frostspine(Pos { x: 18, y: 11 });
+        assert_eq!(world.tile(Pos { x: 19, y: 11 }), Tile::Ice);
+        assert!(matches!(world.step(Dir::Right, &mut rand::rng()), Event::Moved));
+        assert_eq!(world.hero, Pos { x: 25, y: 11 });
+    }
+
+    #[test]
+    fn sliding_stops_against_rocks_on_the_ice() {
+        // A crag stands at (8, 10) in the middle of the western lake.
+        let mut world = alone_in_the_frostspine(Pos { x: 2, y: 10 });
+        world.step(Dir::Right, &mut rand::rng());
+        assert_eq!(world.hero, Pos { x: 7, y: 10 });
+        assert_eq!(world.tile(world.hero), Tile::Ice);
+    }
+
+    #[test]
+    fn sliding_into_a_monster_starts_a_fight() {
+        let mut rng = rand::rng();
+        let mut world = alone_in_the_frostspine(Pos { x: 18, y: 11 });
+        let yeti = Monster::spawn(&["Yeti"], 0, &mut rng);
+        world.roamers = vec![Roamer { pos: Pos { x: 23, y: 11 }, monster: yeti }];
+        assert!(matches!(world.step(Dir::Right, &mut rng), Event::Encounter { ambush: false, .. }));
+        assert_eq!(world.hero, Pos { x: 22, y: 11 });
+    }
+
+    #[test]
+    fn no_patch_of_ice_can_trap_you() {
+        // Where one step (sliding included) takes you, ignoring monsters.
+        fn slide(map: &ZoneMap, from: Pos, dir: Dir) -> Option<Pos> {
+            let mut pos = from.step(dir);
+            if !map.tile(pos).walkable() {
+                return None;
+            }
+            while map.tile(pos) == Tile::Ice && map.tile(pos.step(dir)).walkable() {
+                pos = pos.step(dir);
+            }
+            Some(pos)
+        }
+        for zone in Zone::ALL {
+            let map = zone.map();
+            let (home, _) = zone.waystone_arrival();
+            // Every spot you can get to from the waystone, and the moves back the other way.
+            let mut reached = HashSet::from([home]);
+            let mut came_from: HashMap<Pos, Vec<Pos>> = HashMap::new();
+            let mut queue = VecDeque::from([home]);
+            while let Some(pos) = queue.pop_front() {
+                for next in Dir::ALL.iter().filter_map(|&dir| slide(map, pos, dir)) {
+                    came_from.entry(next).or_default().push(pos);
+                    if reached.insert(next) {
+                        queue.push_back(next);
+                    }
+                }
+            }
+            // Every spot from which you can get back to the waystone.
+            let mut can_return = HashSet::from([home]);
+            let mut queue = VecDeque::from([home]);
+            while let Some(pos) = queue.pop_front() {
+                for &prev in came_from.get(&pos).into_iter().flatten() {
+                    if can_return.insert(prev) {
+                        queue.push_back(prev);
+                    }
+                }
+            }
+            for pos in &reached {
+                assert!(can_return.contains(pos), "stuck at {pos:?} in {}", zone.name());
+            }
+        }
     }
 
     #[test]

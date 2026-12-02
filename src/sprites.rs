@@ -675,6 +675,8 @@ pub fn monster(name: &str) -> Option<Sprite> {
         "Cave Troll" => (&CAVE_TROLL, TROLL_LEGEND),
         "Marsh Leech" => (&MARSH_LEECH, LEECH_LEGEND),
         "Bog Wraith" => (&BOG_WRAITH, WRAITH_LEGEND),
+        "Yeti" => (&YETI, YETI_LEGEND),
+        "Ice Wyrm" => (&ICE_WYRM, WYRM_LEGEND),
         _ => return None,
     };
     Some(Sprite::blank().paint(grid, legend, Color::BLACK))
@@ -880,6 +882,64 @@ const BOG_WRAITH: Grid = [
     "................",
 ];
 
+const YETI_LEGEND: Legend = &[
+    ('f', rgb(0xe5e7eb)), // shaggy white fur
+    ('F', rgb(0xb6bcc6)), // shaded fur
+    ('k', rgb(0x6b7280)), // grey face
+    ('e', rgb(0x1e3a8a)), // eye
+    ('w', rgb(0xf8fafc)), // fang
+    ('c', rgb(0x374151)), // claws
+];
+
+#[rustfmt::skip]
+const YETI: Grid = [
+    ".....ffffff.....",
+    "....ffffffff....",
+    "...ffkkkkkkff...",
+    "...fkekkkkekf...",
+    "...fkkwkkwkkf...",
+    "..ffFkkkkkkFff..",
+    ".ffffFFFFFFffff.",
+    "ffffffffffffffff",
+    "fff.ffFFFFff.fff",
+    "fff.ffffffff.fff",
+    "cff.ffFFFFff.ffc",
+    ".c..ffffffff..c.",
+    "....fffFFfff....",
+    "....fff..fff....",
+    "...ffff..ffff...",
+    "...cccc..cccc...",
+];
+
+const WYRM_LEGEND: Legend = &[
+    ('b', rgb(0x93c5fd)), // pale scales
+    ('B', rgb(0x60a5fa)), // scales
+    ('d', rgb(0x1e40af)), // dark belly scales
+    ('e', rgb(0xfde047)), // eye
+    ('k', rgb(0x0f172a)), // maw
+    ('w', rgb(0xf0f9ff)), // frost spines
+];
+
+#[rustfmt::skip]
+const ICE_WYRM: Grid = [
+    "..........ww....",
+    ".........wbbw...",
+    "........bbbbbb..",
+    ".......bbebbbbk.",
+    ".......bbbbbbkkw",
+    "......bbbBBbbb..",
+    ".w...bbbBB......",
+    "wbw.bbbBB.......",
+    ".bbbbbBB...w....",
+    "..bbBBBbbbwbw...",
+    "...BBdbbbbbbbw..",
+    "....ddBBBBBbbb..",
+    ".....dddBBBBbb..",
+    "........dddbb...",
+    "..........ddb...",
+    "...........dd...",
+];
+
 // ============================================================================
 // Villagers
 // ============================================================================
@@ -1014,6 +1074,8 @@ mod tests {
             ("cave troll", &CAVE_TROLL, TROLL_LEGEND),
             ("marsh leech", &MARSH_LEECH, LEECH_LEGEND),
             ("bog wraith", &BOG_WRAITH, WRAITH_LEGEND),
+            ("yeti", &YETI, YETI_LEGEND),
+            ("ice wyrm", &ICE_WYRM, WYRM_LEGEND),
             ("badger", &BADGER, BADGER_LEGEND),
             ("hare", &HARE, HARE_LEGEND),
             ("owl", &OWL, OWL_LEGEND),
