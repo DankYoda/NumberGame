@@ -5,17 +5,28 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 
 ## How to play
 
-- You start at **camp** with a random Common weapon and armor.
-- Hit **Fight!** to take on a monster. Each win makes the next monster a little tougher,
-  and stronger monsters (Orc Brute, Cave Troll) start showing up.
-- Each turn, pick an action:
+- You start at **camp** (the tent) with a random Common weapon and armor.
+- Walk the world map with the **arrow keys or WASD**. Monsters roam each region: walk into one to
+  fight it. Monsters that spot you (within 4 steps) give chase, and if one catches you, it ambushes you.
+- **Roads, the bridge and camp are safe**: monsters never set foot on them.
+- Your HP carries over between fights. Step back onto the tent to rest (full heal), change gear and shop.
+- Each region is harder than the last, and new monsters wander in over time to replace the ones you beat:
+
+| Region | Monsters | Toughness |
+| --- | --- | --- |
+| Greenhollow Meadow (around camp) | Goblin, Skeleton | base |
+| Darkwood (across the bridge, north) | Dire Wolf, Goblin | +20% |
+| Sunken Ruins (south down the road) | Skeleton, Orc Brute | +40% |
+| Troll Caverns (northeast, through the mountains) | Cave Troll, Orc Brute | +70% |
+
+- Each turn in battle, pick an action:
   - **Attack**: reliable hit with your weapon.
   - **Power Attack**: 1.6x damage, but only 70% accuracy.
   - **Defend**: take half damage this turn. Always goes first.
   - **Potion**: heal 35% of max HP (3 per battle). Always goes first.
-- Winning drops 1 or 2 pieces of loot plus some gold. Back at camp you can equip, unequip, or sell gear.
+- Winning drops 1 or 2 pieces of loot plus some gold. At camp you can equip, unequip, or sell gear.
   Each bag item shows how your stats would change if you equipped it.
-- You fully heal between battles. If you lose, you start over with a new hero.
+- If you lose, you start over with a new hero.
 
 ## Gold and the shop
 

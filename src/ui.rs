@@ -1,5 +1,6 @@
 use iced::widget::{button, column, container, progress_bar, row, scrollable, space, text, Column};
 use iced::time::{self, Duration, Instant};
+use iced::keyboard::{self, key::Named, Key};
 use iced::widget::stack;
 use iced::{Center, Color, Element, Fill, Subscription, Theme};
 
@@ -13,19 +14,23 @@ use crate::monster::Intent;
 use crate::popups::Popups;
 use crate::shop::{sell_price, Supply, MAX_CARRY, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
 use crate::sprites::{self, Sprite, SIZE};
+use crate::tiles::MapView;
+use crate::world::{Dir, Event, World};
 
 const LOG_LINES_SHOWN: usize = 9;
+const WORLD_LOG_LINES_SHOWN: usize = 4;
 /// Screen pixels per sprite pixel.
 const SPRITE_SCALE: f32 = 5.0;
 const COMBATANT_WIDTH: f32 = 380.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    /// Leave camp and start the next battle.
-    Fight,
+    /// Take a step on the world map.
+    Move(Dir),
+    LeaveCamp,
     Act(Action),
-    /// After a win: take the loot back to camp.
-    ReturnToCamp,
+    /// After a win: collect the rewards and head back out into the world.
+    Continue,
     Equip(usize),
     Unequip(Slot),
     /// Sell a bag item to the shop.
@@ -37,14 +42,19 @@ pub enum Message {
 }
 
 pub enum Screen {
-    /// Between battles. `found`, `gold_found` and `level_ups` come from the battle just won.
-    Camp { found: Vec<Item>, gold_found: u32, level_ups: Vec<u32> },
+    /// Walking around the map.
+    World,
+    /// Resting, gearing up and shopping.
+    Camp,
     Battle(Battle),
 }
 
 pub struct Game {
     hero: Hero,
     wins: u32,
+    world: World,
+    /// What's happened out in the world lately: fights won, level ups, and so on.
+    world_log: Vec<String>,
     screen: Screen,
     /// Hit flashes and floating damage numbers.
     popups: Popups,
@@ -56,7 +66,11 @@ impl Default for Game {
         Game {
             hero: Hero::new(&mut rand::rng()),
             wins: 0,
-            screen: Screen::Camp { found: Vec::new(), gold_found: 0, level_ups: Vec::new() },
+            world: World::new(&mut rand::rng()),
+            world_log: vec![
+                "Your adventure begins at camp. The meadow is quiet, but the lands beyond are not.".to_string(),
+            ],
+            screen: Screen::World,
             popups: Popups::default(),
             now: Instant::now(),
         }
@@ -66,10 +80,33 @@ impl Default for Game {
 impl Game {
     pub fn update(&mut self, message: Message) {
         match message {
-            Message::Fight => {
-                self.hero.hp = self.hero.max_hp; // rest at camp
-                let pack = std::mem::take(&mut self.hero.pack);
-                self.screen = Screen::Battle(Battle::new(&self.hero, self.wins, pack));
+            Message::Move(dir) => {
+                if !matches!(self.screen, Screen::World) {
+                    return;
+                }
+                match self.world.step(dir, &mut rand::rng()) {
+                    Event::Blocked | Event::Moved => {}
+                    Event::ReachedCamp => {
+                        self.hero.hp = self.hero.max_hp;
+                        self.screen = Screen::Camp;
+                    }
+                    Event::Encounter { monster, ambush } => {
+                        let opener = if ambush {
+                            format!("The {} ambushes you!", monster.name)
+                        } else {
+                            format!("You charge at the {}!", monster.name)
+                        };
+                        let pack = std::mem::take(&mut self.hero.pack);
+                        let mut battle = Battle::new(&self.hero, monster, pack);
+                        battle.log.insert(0, opener);
+                        self.screen = Screen::Battle(battle);
+                    }
+                }
+            }
+            Message::LeaveCamp => {
+                if matches!(self.screen, Screen::Camp) {
+                    self.screen = Screen::World;
+                }
             }
             Message::Act(action) => {
                 if let Screen::Battle(battle) = &mut self.screen {
@@ -78,16 +115,26 @@ impl Game {
                     self.popups.add_hits(&battle.hits, self.now);
                 }
             }
-            Message::ReturnToCamp => {
+            Message::Continue => {
                 if let Screen::Battle(battle) = &mut self.screen {
                     if battle.outcome == Some(Outcome::Won) {
                         let found = std::mem::take(&mut battle.loot);
-                        self.hero.bag.extend(found.iter().cloned());
-                        let level_ups = self.hero.gain_xp(battle.monster.xp);
+                        let names: Vec<String> = found.iter().map(|item| item.name().to_string()).collect();
+                        self.world_log.push(format!(
+                            "Defeated the {}: +{} XP, +{} gold. Found {}.",
+                            battle.monster.name,
+                            battle.monster.xp,
+                            battle.gold,
+                            names.join(" and ")
+                        ));
+                        self.hero.bag.extend(found);
+                        for level in self.hero.gain_xp(battle.monster.xp) {
+                            self.world_log.push(format!("Level up! You reached level {level} (+{HP_PER_LEVEL} max HP, +{STRENGTH_PER_LEVEL} ATK)."));
+                        }
                         self.hero.gold += battle.gold;
-                        self.hero.pack = battle.pack; // unused supplies come home
+                        self.hero.pack = std::mem::take(&mut battle.pack); // unused supplies come along
                         self.wins += 1;
-                        self.screen = Screen::Camp { found, gold_found: battle.gold, level_ups };
+                        self.screen = Screen::World;
                         self.popups.clear();
                     }
                 }
@@ -107,16 +154,23 @@ impl Game {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        if self.popups.is_active() {
+        let animation = if self.popups.is_active() {
             time::every(Duration::from_millis(30)).map(Message::Tick)
         } else {
             Subscription::none()
-        }
+        };
+        let movement = if matches!(self.screen, Screen::World) {
+            keyboard::listen().filter_map(movement_key)
+        } else {
+            Subscription::none()
+        };
+        Subscription::batch([animation, movement])
     }
 
     pub fn view(&self) -> Element<'_, Message> {
         let content = match &self.screen {
-            Screen::Camp { found, gold_found, level_ups } => camp_view(&self.hero, self.wins, found, *gold_found, level_ups),
+            Screen::World => world_view(&self.hero, &self.world, &self.world_log),
+            Screen::Camp => camp_view(&self.hero, self.wins),
             Screen::Battle(battle) => battle_view(&self.hero, battle, self.wins, &self.popups, self.now),
         };
         container(content).padding(24).width(Fill).height(Fill).into()
@@ -124,39 +178,90 @@ impl Game {
 }
 
 // ============================================================================
+// World
+// ============================================================================
+
+/// Arrow keys and WASD walk around the map.
+fn movement_key(event: keyboard::Event) -> Option<Message> {
+    let keyboard::Event::KeyPressed { key, .. } = event else {
+        return None;
+    };
+    let dir = match key.as_ref() {
+        Key::Named(Named::ArrowUp) | Key::Character("w" | "W") => Dir::Up,
+        Key::Named(Named::ArrowDown) | Key::Character("s" | "S") => Dir::Down,
+        Key::Named(Named::ArrowLeft) | Key::Character("a" | "A") => Dir::Left,
+        Key::Named(Named::ArrowRight) | Key::Character("d" | "D") => Dir::Right,
+        _ => return None,
+    };
+    Some(Message::Move(dir))
+}
+
+fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String]) -> Element<'a, Message> {
+    let danger: Element<'_, Message> = match world.region() {
+        Some(region) => {
+            let color = match region.danger() {
+                0 => Color::from_rgb8(0x3f, 0xb9, 0x50),
+                1..=3 => Color::from_rgb8(0xf5, 0xc5, 0x18),
+                4..=6 => Color::from_rgb8(0xf9, 0x73, 0x16),
+                _ => Color::from_rgb8(0xef, 0x44, 0x44),
+            };
+            text(region.danger_label()).size(14).color(color).into()
+        }
+        None => text("Safe").size(14).color(Color::from_rgb8(0x9a, 0x9a, 0x9a)).into(),
+    };
+    let ratio = hero.hp as f32 / hero.max_hp as f32;
+    let hp_style: fn(&Theme) -> progress_bar::Style = if ratio > 0.5 {
+        progress_bar::success
+    } else if ratio > 0.2 {
+        progress_bar::warning
+    } else {
+        progress_bar::danger
+    };
+    let header = row![
+        column![text(world.place_name()).size(26), danger].spacing(2),
+        space::horizontal(),
+        column![
+            text(format!("Lv. {} · HP {}/{}", hero.level, hero.hp, hero.max_hp)).size(14),
+            progress_bar(0.0..=hero.max_hp as f32, hero.hp as f32).girth(8).length(160).style(hp_style),
+        ]
+        .spacing(4)
+        .align_x(iced::Right),
+        gold_text(hero.gold, 16),
+    ]
+    .spacing(18)
+    .align_y(Center);
+
+    let map = container(MapView::new(world, sprites::hero(hero)).view()).width(Fill).center_x(Fill);
+
+    let lines = log.iter().rev().take(WORLD_LOG_LINES_SHOWN).rev().map(|line| text(line).size(13).into());
+    let log = container(Column::with_children(lines).spacing(2)).padding(10).width(Fill).style(container::bordered_box);
+
+    let hint = text(
+        "Arrow keys or WASD to move. Walk into a monster to fight it, and watch out: nearby monsters give chase. \
+         Roads are safe. Return to the tent to heal, change gear and shop.",
+    )
+    .size(12);
+
+    column![header, map, log, hint].spacing(12).into()
+}
+
+// ============================================================================
 // Camp
 // ============================================================================
 
-fn camp_view<'a>(hero: &'a Hero, wins: u32, found: &'a [Item], gold_found: u32, level_ups: &[u32]) -> Element<'a, Message> {
+fn camp_view<'a>(hero: &'a Hero, wins: u32) -> Element<'a, Message> {
     let header = row![
         text("Camp").size(30),
         space::horizontal(),
         gold_text(hero.gold, 16),
         text(format!("Battles won: {wins}")).size(16),
-        button(text("Fight!").size(18)).padding([10, 24]).on_press(Message::Fight),
+        button(text("Leave camp").size(18)).padding([10, 24]).on_press(Message::LeaveCamp),
     ]
     .spacing(16)
     .align_y(Center);
 
     let mut page = column![header].spacing(18);
-
-    for level in level_ups {
-        page = page.push(panel(
-            text(format!("Level up! You reached level {level} (+{HP_PER_LEVEL} max HP, +{STRENGTH_PER_LEVEL} ATK)"))
-                .size(16)
-                .color(Color::from_rgb8(0xf5, 0x9e, 0x0b)),
-        ));
-    }
-    if wins == 0 && found.is_empty() {
-        page = page.push(text("Your adventure begins. Gear up, then head out to fight.").size(14));
-    }
-    if !found.is_empty() || gold_found > 0 {
-        let mut lines: Vec<Element<'_, Message>> = found.iter().map(|item| item_name(item, 15)).collect();
-        if gold_found > 0 {
-            lines.push(text(format!("+{gold_found} gold")).size(15).color(GOLD).into());
-        }
-        page = page.push(panel(column![text("Loot found!").size(18), Column::with_children(lines).spacing(4)].spacing(8)));
-    }
+    page = page.push(text("You rest by the fire and recover all your HP.").size(14));
 
     let xp_needed = hero.xp_to_next_level();
     page = page.push(panel(row![
@@ -413,7 +518,7 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32, popups: &Popup
                 text("Victory!").size(28),
                 text(format!("+{} XP · +{} gold · You found:", battle.monster.xp, battle.gold)).size(14),
                 Column::with_children(loot).spacing(4).align_x(Center),
-                button("Return to camp").padding(10).on_press(Message::ReturnToCamp),
+                button("Continue").padding(10).on_press(Message::Continue),
             ]
             .spacing(10)
             .align_x(Center)

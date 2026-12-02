@@ -6,7 +6,9 @@ mod popups;
 mod shop;
 mod status;
 mod sprites;
+mod tiles;
 mod ui;
+mod world;
 
 use ui::Game;
 

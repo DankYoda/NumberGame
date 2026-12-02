@@ -14,13 +14,13 @@ use crate::hero::Hero;
 use crate::ui::rarity_color;
 
 pub const SIZE: usize = 16;
-const TRANSPARENT: char = '.';
+pub(crate) const TRANSPARENT: char = '.';
 const TRIM: char = '*';
 
-type Grid = [&'static str; SIZE];
-type Legend = &'static [(char, Color)];
+pub(crate) type Grid = [&'static str; SIZE];
+pub(crate) type Legend = &'static [(char, Color)];
 
-const fn rgb(hex: u32) -> Color {
+pub(crate) const fn rgb(hex: u32) -> Color {
     Color::from_rgb8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
@@ -64,6 +64,17 @@ impl Sprite {
         self
     }
 
+    /// Paints the sprite onto `frame` with its top-left corner at `origin`, `px` screen pixels per sprite pixel.
+    pub fn draw(&self, frame: &mut canvas::Frame, origin: Point, px: f32) {
+        for (y, row) in self.pixels.iter().enumerate() {
+            for (x, pixel) in row.iter().enumerate() {
+                if let Some(color) = pixel {
+                    frame.fill_rectangle(Point::new(origin.x + x as f32 * px, origin.y + y as f32 * px), Size::new(px, px), *color);
+                }
+            }
+        }
+    }
+
     /// A widget that draws this sprite, `scale` screen pixels per sprite pixel.
     pub fn view<'a, Message: 'a>(self, scale: f32) -> Element<'a, Message> {
         let side = Length::Fixed(SIZE as f32 * scale);
@@ -85,13 +96,7 @@ impl<Message> canvas::Program<Message> for Sprite {
         let mut frame = canvas::Frame::new(renderer, bounds.size());
         // Whole screen pixels per sprite pixel keep the edges crisp.
         let px = (bounds.width.min(bounds.height) / SIZE as f32).floor().max(1.0);
-        for (y, row) in self.pixels.iter().enumerate() {
-            for (x, pixel) in row.iter().enumerate() {
-                if let Some(color) = pixel {
-                    frame.fill_rectangle(Point::new(x as f32 * px, y as f32 * px), Size::new(px, px), *color);
-                }
-            }
-        }
+        self.draw(&mut frame, Point::ORIGIN, px);
         vec![frame.into_geometry()]
     }
 }

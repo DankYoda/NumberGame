@@ -110,9 +110,8 @@ pub struct Battle {
 }
 
 impl Battle {
-    pub fn new(hero: &Hero, wins: u32, pack: Pack) -> Self {
+    pub fn new(hero: &Hero, monster: Monster, pack: Pack) -> Self {
         let mut rng = rand::rng();
-        let monster = Monster::spawn(wins, &mut rng);
         let intent = monster.choose_intent(STARTING_POTIONS + pack.potions, START_DISTANCE, &mut rng);
         let mut battle = Battle {
             log: vec![format!("A {} appears!", monster.name)],
@@ -564,6 +563,12 @@ fn pct(multiplier: f32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::Region;
+
+    /// One of the monsters roaming the starting meadow.
+    fn meadow_monster() -> Monster {
+        Monster::spawn(Region::Meadow.monsters(), Region::Meadow.danger(), &mut rand::rng())
+    }
 
     fn fight(battle: &mut Battle, hero: &mut Hero) {
         for _ in 0..500 {
@@ -579,7 +584,7 @@ mod tests {
     fn battle_ends_and_winning_drops_loot() {
         let mut rng = rand::rng();
         let mut hero = Hero::new(&mut rng);
-        let mut battle = Battle::new(&hero, 0, Pack::default());
+        let mut battle = Battle::new(&hero, meadow_monster(), Pack::default());
         fight(&mut battle, &mut hero);
 
         match battle.outcome {
@@ -595,7 +600,7 @@ mod tests {
         let wins = (0..200)
             .filter(|_| {
                 let mut hero = Hero::new(&mut rng);
-                let mut battle = Battle::new(&hero, 0, Pack::default());
+                let mut battle = Battle::new(&hero, meadow_monster(), Pack::default());
                 fight(&mut battle, &mut hero);
                 battle.outcome == Some(Outcome::Won)
             })
@@ -613,7 +618,7 @@ mod tests {
                 let mut hero = Hero::new(&mut rng);
                 hero.max_hp = 10_000;
                 hero.hp = 10_000;
-                let mut battle = Battle::new(&hero, 0, Pack::default());
+                let mut battle = Battle::new(&hero, meadow_monster(), Pack::default());
                 battle.distance = 0;
                 battle.intent = Intent::Light;
                 battle.defending = defending;
@@ -628,7 +633,7 @@ mod tests {
     fn sturdy_battle(hero: &mut Hero) -> Battle {
         hero.max_hp = 10_000;
         hero.hp = 10_000;
-        let mut battle = Battle::new(hero, 0, Pack::default());
+        let mut battle = Battle::new(hero, meadow_monster(), Pack::default());
         battle.monster.max_hp = 10_000;
         battle.monster.hp = 10_000;
         battle.distance = 0;

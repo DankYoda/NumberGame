@@ -53,8 +53,6 @@ struct Template {
     attack: u32,
     armor: f32,
     speed: u32,
-    /// The monster only shows up after this many wins.
-    min_wins: u32,
     /// XP for beating it (before scaling).
     xp: u32,
     /// Gold for beating it (before scaling).
@@ -65,17 +63,17 @@ struct Template {
 }
 
 const BESTIARY: [Template; 5] = [
-    Template { name: "Goblin", hp: 30, attack: 7, armor: 0.0, speed: 12, min_wins: 0, xp: 10, gold: 12, attack_name: "Stab", heavy_name: "Frenzied Stab", quirk: Quirk::Thief },
-    Template { name: "Skeleton", hp: 36, attack: 8, armor: 2.0, speed: 9, min_wins: 0, xp: 12, gold: 8, attack_name: "Rusty Slash", heavy_name: "Bone Crush", quirk: Quirk::Brittle },
-    Template { name: "Dire Wolf", hp: 32, attack: 9, armor: 0.0, speed: 18, min_wins: 1, xp: 15, gold: 10, attack_name: "Bite", heavy_name: "Savage Maul", quirk: Quirk::Pouncer },
-    Template { name: "Orc Brute", hp: 50, attack: 11, armor: 3.0, speed: 7, min_wins: 2, xp: 22, gold: 16, attack_name: "Club", heavy_name: "Overhead Smash", quirk: Quirk::Berserker },
-    Template { name: "Cave Troll", hp: 60, attack: 12, armor: 4.0, speed: 5, min_wins: 4, xp: 35, gold: 25, attack_name: "Punch", heavy_name: "Boulder Toss", quirk: Quirk::Regenerates },
+    Template { name: "Goblin", hp: 30, attack: 7, armor: 0.0, speed: 12, xp: 10, gold: 12, attack_name: "Stab", heavy_name: "Frenzied Stab", quirk: Quirk::Thief },
+    Template { name: "Skeleton", hp: 36, attack: 8, armor: 2.0, speed: 9, xp: 12, gold: 8, attack_name: "Rusty Slash", heavy_name: "Bone Crush", quirk: Quirk::Brittle },
+    Template { name: "Dire Wolf", hp: 32, attack: 9, armor: 0.0, speed: 18, xp: 15, gold: 10, attack_name: "Bite", heavy_name: "Savage Maul", quirk: Quirk::Pouncer },
+    Template { name: "Orc Brute", hp: 50, attack: 11, armor: 3.0, speed: 7, xp: 22, gold: 16, attack_name: "Club", heavy_name: "Overhead Smash", quirk: Quirk::Berserker },
+    Template { name: "Cave Troll", hp: 60, attack: 12, armor: 4.0, speed: 5, xp: 35, gold: 25, attack_name: "Punch", heavy_name: "Boulder Toss", quirk: Quirk::Regenerates },
 ];
 
 /// Every monster's name, in bestiary order.
 #[cfg(test)]
-pub fn names() -> impl Iterator<Item = &'static str> {
-    BESTIARY.iter().map(|t| t.name)
+pub fn names() -> Vec<&'static str> {
+    BESTIARY.iter().map(|t| t.name).collect()
 }
 
 pub struct Monster {
@@ -98,11 +96,11 @@ pub struct Monster {
 }
 
 impl Monster {
-    /// A random monster that's allowed at this point, a little tougher for every win so far.
-    pub fn spawn(wins: u32, rng: &mut impl Rng) -> Self {
-        let pool: Vec<&Template> = BESTIARY.iter().filter(|t| t.min_wins <= wins).collect();
-        let t = pool[rng.random_range(0..pool.len())];
-        let scale = 1.0 + 0.1 * wins as f32;
+    /// A random monster from `pool` (bestiary names), 10% tougher for every point of `danger`.
+    pub fn spawn(pool: &[&str], danger: u32, rng: &mut impl Rng) -> Self {
+        let name = pool[rng.random_range(0..pool.len())];
+        let t = BESTIARY.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("no monster named {name}"));
+        let scale = 1.0 + 0.1 * danger as f32;
         let hp = (t.hp as f32 * scale).round() as u32;
 
         Monster {
@@ -223,17 +221,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn monsters_get_tougher_with_wins() {
+    fn monsters_get_tougher_with_danger() {
         let mut rng = rand::rng();
-        let weakest_late = (0..50).map(|_| Monster::spawn(10, &mut rng).attack).min().unwrap();
-        let strongest_early = (0..50).map(|_| Monster::spawn(0, &mut rng).attack).max().unwrap();
+        let all = names();
+        let weakest_late = (0..50).map(|_| Monster::spawn(&all, 10, &mut rng).attack).min().unwrap();
+        let strongest_early = (0..50).map(|_| Monster::spawn(&all, 0, &mut rng).attack).max().unwrap();
         assert!(weakest_late > strongest_early);
     }
 
     #[test]
     fn thieves_only_steal_when_there_is_something_to_take() {
         let mut rng = rand::rng();
-        let goblin = (0..100).map(|_| Monster::spawn(0, &mut rng)).find(|m| m.quirk == Quirk::Thief).unwrap();
+        let goblin = Monster::spawn(&["Goblin"], 0, &mut rng);
+        assert_eq!(goblin.quirk, Quirk::Thief);
         assert!((0..200).all(|_| goblin.choose_intent(0, 0, &mut rng) != Intent::Steal));
         assert!((0..200).any(|_| goblin.choose_intent(3, 0, &mut rng) == Intent::Steal));
     }
