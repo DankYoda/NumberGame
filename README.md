@@ -11,18 +11,26 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
   know the lore), and walk into doors to go inside:
   - **The Sleeping Stag** (inn): rest to fully heal, and equip or unequip gear.
   - **The Copper Kettle** (shop): buy supplies and sell spare gear.
-- Walk the world map with the **arrow keys or WASD**. Monsters roam each region: walk into one to
+- Walk the world map with the **arrow keys or WASD**. Monsters roam the wilds: walk into one to
   fight it. Monsters that spot you (within 4 steps) give chase, and if one catches you, it ambushes you.
 - **Roads, the bridge and the village are safe**: monsters never set foot on them.
 - Your HP carries over between fights. Rest at the inn to heal.
-- Each region is harder than the last, and new monsters wander in over time to replace the ones you beat:
+- Eldmere is split into areas. Follow a road off the edge of the screen to walk into the next one.
+  Each area is harder than the last, and new monsters wander in over time to replace the ones you beat:
 
-| Region | Monsters | Toughness |
+| Area | Monsters | Toughness |
 | --- | --- | --- |
-| Greenhollow Meadow (around the village) | Goblin, Skeleton | base |
-| Darkwood (across the bridge, north) | Dire Wolf, Goblin | +20% |
-| Sunken Ruins (south down the road) | Skeleton, Orc Brute | +40% |
-| Troll Caverns (northeast, through the mountains) | Cave Troll, Orc Brute | +70% |
+| Bramblewick (the village) | none | safe |
+| Greenhollow Meadow (south gate) | Goblin, Skeleton | base |
+| Darkwood (east, across the Old Bridge) | Dire Wolf, Goblin | +20% |
+| Sunken Ruins (south of the Darkwood, or east along the meadow road) | Skeleton, Orc Brute | +40% |
+| Troll Caverns (north of the Darkwood, through the mountains) | Cave Troll, Orc Brute | +70% |
+
+- Every area has a **waystone**. Face it and press **space** to light it. From any lit waystone you can
+  travel to any other lit one.
+- The **minimap** in the corner shows the parts of the area you've seen. Press **M** for the world map:
+  every area you've explored, roads you've spotted into new areas, and your lit waystones.
+- `cargo run -- --export-map [file.png]` saves a picture of every area, laid out as on the world map.
 
 - Each turn in battle, pick an action:
   - **Attack**: reliable hit with your weapon.

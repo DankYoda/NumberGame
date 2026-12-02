@@ -14,8 +14,8 @@ use crate::monster::Intent;
 use crate::popups::Popups;
 use crate::shop::{sell_price, Supply, MAX_CARRY, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
 use crate::sprites::{self, Sprite, SIZE};
-use crate::tiles::MapView;
-use crate::world::{Building, Dir, Event, World};
+use crate::tiles::{MapView, Minimap, WorldMap};
+use crate::world::{Building, Dir, Event, World, Zone};
 
 const LOG_LINES_SHOWN: usize = 9;
 const WORLD_LOG_LINES_SHOWN: usize = 4;
@@ -31,6 +31,14 @@ pub enum Message {
     Interact,
     /// Step back out of the inn or shop.
     Leave,
+    /// Look at the world map.
+    OpenMap,
+    CloseMap,
+    /// Move the waystone choice on the world map up or down.
+    MapCursor(Dir),
+    /// Travel to the chosen waystone.
+    TravelSelected,
+    Travel(Zone),
     Act(Action),
     /// After a win: collect the rewards and head back out into the world.
     Continue,
@@ -49,6 +57,9 @@ pub enum Screen {
     World,
     /// Inside the inn or the shop.
     Inside(Building),
+    /// Looking at the world map. `travel` is true when the hero is at a waystone and can travel;
+    /// `cursor` is which lit waystone is chosen.
+    Map { travel: bool, cursor: usize },
     Battle(Battle),
 }
 
@@ -102,6 +113,43 @@ impl Game {
                     self.screen = Screen::World;
                 }
             }
+            Message::OpenMap => {
+                if matches!(self.screen, Screen::World) {
+                    self.open_map();
+                }
+            }
+            Message::CloseMap => {
+                if matches!(self.screen, Screen::Map { .. }) {
+                    self.screen = Screen::World;
+                }
+            }
+            Message::MapCursor(dir) => {
+                if let Screen::Map { travel: true, cursor } = &mut self.screen {
+                    let count = self.world.lit_waystones().len();
+                    *cursor = match dir {
+                        Dir::Up | Dir::Left => (*cursor + count - 1) % count,
+                        Dir::Down | Dir::Right => (*cursor + 1) % count,
+                    };
+                }
+            }
+            Message::TravelSelected => {
+                if let Screen::Map { travel: true, cursor } = self.screen {
+                    if let Some(&zone) = self.world.lit_waystones().get(cursor) {
+                        self.update(Message::Travel(zone));
+                    }
+                }
+            }
+            Message::Travel(zone) => {
+                if !matches!(self.screen, Screen::Map { travel: true, .. }) {
+                    return;
+                }
+                if zone == self.world.zone {
+                    self.screen = Screen::World;
+                } else if self.world.travel(zone, &mut rand::rng()) {
+                    self.world_log.push(format!("The waystone's light folds around you, and you step out in {}.", zone.name()));
+                    self.screen = Screen::World;
+                }
+            }
             Message::Act(action) => {
                 if let Screen::Battle(battle) = &mut self.screen {
                     battle.take_turn(&mut self.hero, action);
@@ -152,6 +200,21 @@ impl Game {
         match event {
             Event::Blocked | Event::Moved => {}
             Event::Talk(line) => self.world_log.push(line),
+            Event::Arrived(zone) => {
+                let line = match zone {
+                    Zone::Bramblewick => "You're back in Bramblewick.".to_string(),
+                    _ => format!("You enter {}. {}.", zone.name(), zone.danger_label()),
+                };
+                self.world_log.push(line);
+            }
+            Event::Waystone { newly_lit } => {
+                if newly_lit {
+                    self.world_log.push(
+                        "You touch the waystone and its runes flare blue. From any lit waystone, you can now travel here.".to_string(),
+                    );
+                }
+                self.open_map();
+            }
             Event::Enter(building) => {
                 if building == Building::Inn {
                     self.hero.hp = self.hero.max_hp;
@@ -172,16 +235,23 @@ impl Game {
         }
     }
 
+    /// Shows the world map, ready to travel if the hero is at a waystone.
+    fn open_map(&mut self) {
+        let travel = self.world.at_waystone();
+        let cursor = self.world.lit_waystones().iter().position(|&zone| zone == self.world.zone).unwrap_or(0);
+        self.screen = Screen::Map { travel, cursor };
+    }
+
     pub fn subscription(&self) -> Subscription<Message> {
         let animation = if self.popups.is_active() {
             time::every(Duration::from_millis(30)).map(Message::Tick)
         } else {
             Subscription::none()
         };
-        let movement = if matches!(self.screen, Screen::World) {
-            keyboard::listen().filter_map(movement_key)
-        } else {
-            Subscription::none()
+        let movement = match self.screen {
+            Screen::World => keyboard::listen().filter_map(movement_key),
+            Screen::Map { .. } => keyboard::listen().filter_map(map_key),
+            _ => Subscription::none(),
         };
         Subscription::batch([animation, movement])
     }
@@ -189,6 +259,7 @@ impl Game {
     pub fn view(&self) -> Element<'_, Message> {
         let content = match &self.screen {
             Screen::World => world_view(&self.hero, &self.world, &self.world_log),
+            Screen::Map { travel, cursor } => map_view(&self.world, *travel, *cursor),
             Screen::Inside(Building::Inn) => inn_view(&self.hero, self.wins),
             Screen::Inside(Building::Shop) => shop_view(&self.hero),
             Screen::Battle(battle) => battle_view(&self.hero, battle, self.wins, &self.popups, self.now),
@@ -201,7 +272,7 @@ impl Game {
 // World
 // ============================================================================
 
-/// Arrow keys and WASD walk around the map; space is the action button.
+/// Arrow keys and WASD walk around the map; space is the action button; M shows the world map.
 fn movement_key(event: keyboard::Event) -> Option<Message> {
     let keyboard::Event::KeyPressed { key, .. } = event else {
         return None;
@@ -212,21 +283,36 @@ fn movement_key(event: keyboard::Event) -> Option<Message> {
         Key::Named(Named::ArrowLeft) | Key::Character("a" | "A") => Dir::Left,
         Key::Named(Named::ArrowRight) | Key::Character("d" | "D") => Dir::Right,
         Key::Named(Named::Space) => return Some(Message::Interact),
+        Key::Character("m" | "M") => return Some(Message::OpenMap),
         _ => return None,
     };
     Some(Message::Move(dir))
 }
 
+/// On the world map: M or Escape closes it; up and down choose a waystone; space or enter travels.
+fn map_key(event: keyboard::Event) -> Option<Message> {
+    let keyboard::Event::KeyPressed { key, .. } = event else {
+        return None;
+    };
+    match key.as_ref() {
+        Key::Character("m" | "M") | Key::Named(Named::Escape) => Some(Message::CloseMap),
+        Key::Named(Named::ArrowUp) | Key::Character("w" | "W") => Some(Message::MapCursor(Dir::Up)),
+        Key::Named(Named::ArrowDown) | Key::Character("s" | "S") => Some(Message::MapCursor(Dir::Down)),
+        Key::Named(Named::Space | Named::Enter) => Some(Message::TravelSelected),
+        _ => None,
+    }
+}
+
 fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String]) -> Element<'a, Message> {
-    let danger: Element<'_, Message> = match world.region() {
-        Some(region) => {
-            let color = match region.danger() {
+    let danger: Element<'_, Message> = match world.wilds() {
+        Some(zone) => {
+            let color = match zone.danger() {
                 0 => Color::from_rgb8(0x3f, 0xb9, 0x50),
                 1..=3 => Color::from_rgb8(0xf5, 0xc5, 0x18),
                 4..=6 => Color::from_rgb8(0xf9, 0x73, 0x16),
                 _ => Color::from_rgb8(0xef, 0x44, 0x44),
             };
-            text(region.danger_label()).size(14).color(color).into()
+            text(zone.danger_label()).size(14).color(color).into()
         }
         None => text("Safe").size(14).color(Color::from_rgb8(0x9a, 0x9a, 0x9a)).into(),
     };
@@ -252,18 +338,60 @@ fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String]) -> Element<'
     .spacing(18)
     .align_y(Center);
 
-    let map = container(MapView::new(world, sprites::hero_facing(hero, world.facing)).view()).width(Fill).center_x(Fill);
+    let minimap = container(Minimap::new(world).view()).padding(4).style(|_| container::Style {
+        background: Some(Color { a: 0.75, ..Color::from_rgb8(0x14, 0x12, 0x10) }.into()),
+        border: iced::Border { color: Color::from_rgb8(0x57, 0x52, 0x4c), width: 2.0, radius: 6.0.into() },
+        ..container::Style::default()
+    });
+    let map = stack![
+        MapView::new(world, sprites::hero_facing(hero, world.facing)).view(),
+        container(minimap).padding(8).width(Fill).align_right(Fill),
+    ];
+    let map = container(map).width(Fill).center_x(Fill);
 
     let lines = log.iter().rev().take(WORLD_LOG_LINES_SHOWN).rev().map(|line| text(line).size(13).into());
     let log = container(Column::with_children(lines).spacing(2)).padding(10).width(Fill).style(container::bordered_box);
 
     let hint = text(
         "Arrow keys or WASD to move, space to interact. Walk into a monster to fight it, and watch out: nearby monsters give chase. \
-         Roads are safe. Press space to talk to the villager you're facing or look at things, and walk into doors to go inside. Rest at the inn to heal.",
+         Roads are safe. Press space to talk to the villager you're facing or look at things, and walk into doors to go inside. Rest at the inn to heal. \
+         Follow a road off the edge of the map to reach the next area. Press M for the world map. Press space at a waystone to light it, and travel between lit waystones.",
     )
     .size(12);
 
     column![header, map, log, hint].spacing(12).into()
+}
+
+// ============================================================================
+// World map
+// ============================================================================
+
+fn map_view<'a>(world: &World, travel: bool, cursor: usize) -> Element<'a, Message> {
+    let header = row![
+        text("Map of Eldmere").size(26),
+        space::horizontal(),
+        button(text("Close (M)").size(16)).padding([8, 20]).on_press(Message::CloseMap),
+    ]
+    .align_y(Center);
+
+    let lit = world.lit_waystones();
+    let stones = Zone::ALL.map(|zone| -> Element<'a, Message> {
+        let Some(index) = lit.iter().position(|&z| z == zone) else {
+            return text("(not yet found)").size(14).color(Color::from_rgb8(0x8a, 0x84, 0x7a)).into();
+        };
+        let note = if zone == world.zone { "you are here" } else { zone.danger_label() };
+        let label = row![text(zone.name()).size(15), space::horizontal(), text(note).size(12)].align_y(Center).spacing(10);
+        let style = if travel && index == cursor { button::primary } else { button::secondary };
+        button(label).width(Fill).padding([6, 10]).style(style).on_press_maybe(travel.then_some(Message::Travel(zone))).into()
+    });
+    let how = if travel {
+        "Choose a waystone with the arrow keys and press space, or click one."
+    } else {
+        "To travel, stand at a waystone and press space. You can only travel to waystones you've lit."
+    };
+    let side = column![text("Waystones").size(18), Column::with_children(stones).spacing(6), text(how).size(12)].spacing(10).width(260);
+
+    column![header, row![WorldMap::new(world).view(), side].spacing(18)].spacing(14).into()
 }
 
 // ============================================================================

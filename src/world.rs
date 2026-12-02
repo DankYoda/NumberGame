@@ -1,67 +1,37 @@
-//! The overworld of Eldmere: a tile map the hero walks around, with monsters roaming each region.
+//! The overworld of Eldmere: zones the hero walks between, with monsters roaming each one.
 //!
 //! The hero wakes in the village of Bramblewick, having stumbled through the Waking Door from
 //! another world. Its folk are talking beasts, and they have troubles: since the Great Stag Aurelion
 //! fell silent, a gloom called the Hush has crept over the land.
 //!
-//! Every region has its own monsters and danger level. Monsters stay inside their home region,
-//! wander around, and chase the hero when they get close. Walking into one (or getting caught)
-//! starts a battle. Roads, the bridge and the village belong to no region, so they're always safe.
+//! The world is split into zones, each a small tile map in `assets/zones/`. Where a road runs off
+//! the edge of one zone, walking off it leads into the next. Every zone has its own monsters and
+//! danger level. Only the zone the hero is in is alive: its monsters wander, and chase the hero when
+//! they get close. Walking into one (or getting caught) starts a battle. Leave and come back, and a
+//! fresh set has moved in. Roads, bridges, waystones and the village are always safe.
+//!
+//! Every zone has a waystone. Face one and press the action button to light it; from any lit
+//! waystone the hero can travel to any other. The world also remembers every tile that has been on
+//! screen, for the minimap and the world map.
+
+use std::sync::LazyLock;
 
 use rand::Rng;
 
 use crate::monster::Monster;
 
-pub const WIDTH: usize = 44;
-pub const HEIGHT: usize = 30;
+/// Tiles shown across and down around the hero. Odd, so the hero can stand in the middle.
+pub const VIEW_COLS: i32 = 17;
+pub const VIEW_ROWS: i32 = 11;
 
 /// Monsters within this many steps of the hero come after them.
 const CHASE_RANGE: u32 = 4;
 /// Chance an idle monster takes a random step.
 const WANDER_CHANCE: f64 = 0.4;
-/// Every this many hero steps, one region that's short of monsters gets a new one.
+/// Every this many hero steps, if the zone is short of monsters, a new one turns up.
 const RESPAWN_STEPS: u32 = 10;
 /// New monsters appear at least this far from the hero.
 const SPAWN_DISTANCE: u32 = 7;
-
-/// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns: where monsters roam.
-/// `=` road, `H` bridge, `o` cobbles, `g` lawn, `p` flower bed: safe ground.
-/// `I` inn door, `S` shop door: walk in (or press the action button) to go inside.
-/// `h` cottage door, `A` the Waking Door, `O` well: face them and press the action button to look.
-/// `T` tree, `~` water, `^` mountain, `#` ruin wall, `F` fence, `R` roof, `w` house wall: blocked.
-#[rustfmt::skip]
-const MAP: [&str; HEIGHT] = [
-    "^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
-    "^TT.T,..,...T.,....~~.TffffTTTfff^^^^^^^^^^^",
-    "^TT..T..T.,........~~.ffTffTfTfff^^ccccc^c^^",
-    "^T.,.,.....T.......~~.Tffffffffff^^c^ccccc^^",
-    "^TT.......,T,...T..~~.ffffffffTff^^ccccccc^^",
-    "^T................,~~.fffTffffffT^^cccc^cc^^",
-    "^TFFFFFFFoFFFFFFFF.~~.fTffTfffTff^^ccccccc^^",
-    "^TFpRRRggoggRRRRgF.~~.fTfTffffffT^^^^c^^^^^^",
-    "^TFgwIwggoggwSwwgF.~~.ffffTTfffff^^^^c^^^^^^",
-    "^TFggogggogggogggF.~~.fff=============fffTT^",
-    "^TFggooooooooooggF..~~Tff=fffffTTfffffffTff^",
-    "^TFggoggoOoggogggF,.~~fff=TffffffffffTfTTfT^",
-    "^TFgRRRgooogRRRgpF..~~fff=fffTfffffffffffff^",
-    "^TFgwhwgoAogwhwggo==HH====fffffffTTfTfTfffT^",
-    "^TFggoggoooggogggF..~~^^T=^T^^^^^^^TT^T^T^T^",
-    "^TFggooooooooooggF..~~ffT=fTfTffTfTfTTTTfTf^",
-    "^TFpggggggpgggggpF..~~.::=:::::::::::::::::^",
-    "^TFFFFFFFFFFFFFFFF..~~.::=:::::::::::::::::^",
-    "^T..........,..T....~~.:#:###:###:###:####:^",
-    "^T.........,,....,..~~.:#::::::::::::::::#:^",
-    "^TT.....T.........,~~..:#::::::::::::::::#:^",
-    "^T......T...T,.....~~..::::::##::::::::::::^",
-    "^TT,~~~~.......,...~~..::::::::::::::::::::^",
-    "^T..~~~~...........~~..:#:::::::::##:::::#:^",
-    "^TT.~~~~...........~~..:#:::#::::::#:::::#:^",
-    "^TT,,..........,...~~..:#::::::::::::::::#:^",
-    "^TT..,...T......,..~~..:#:###:###:###:####:^",
-    "^TT....,...,,,.....~~..::::::::::::::::::::^",
-    "^T........,....,...~~..::::::::::::::::::::^",
-    "^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Pos {
@@ -100,6 +70,15 @@ impl Dir {
             Dir::Right => (1, 0),
         }
     }
+
+    fn opposite(self) -> Dir {
+        match self {
+            Dir::Up => Dir::Down,
+            Dir::Down => Dir::Up,
+            Dir::Left => Dir::Right,
+            Dir::Right => Dir::Left,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +98,7 @@ pub enum Tile {
     CottageDoor,
     WakingDoor,
     Well,
+    Waystone,
     Tree,
     Water,
     Mountain,
@@ -129,8 +109,15 @@ pub enum Tile {
 }
 
 impl Tile {
-    fn from_char(ch: char) -> Tile {
-        match ch {
+    /// The zone map legend.
+    ///
+    /// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns: wild ground, where monsters roam.
+    /// `=` road, `H` bridge, `o` cobbles, `g` lawn, `p` flower bed: safe ground.
+    /// `I` inn door, `S` shop door: walk in (or press the action button) to go inside.
+    /// `h` cottage door, `A` the Waking Door, `O` well, `W` waystone: face them and press the action button.
+    /// `T` tree, `~` water, `^` mountain, `#` ruin wall, `F` fence, `R` roof, `w` house wall: blocked.
+    fn from_char(ch: char) -> Option<Tile> {
+        Some(match ch {
             '.' => Tile::Grass,
             ',' => Tile::Flowers,
             'f' => Tile::Forest,
@@ -146,14 +133,16 @@ impl Tile {
             'h' => Tile::CottageDoor,
             'A' => Tile::WakingDoor,
             'O' => Tile::Well,
+            'W' => Tile::Waystone,
             'T' => Tile::Tree,
             '~' => Tile::Water,
+            '^' => Tile::Mountain,
             '#' => Tile::Wall,
             'F' => Tile::Fence,
             'R' => Tile::Roof,
             'w' => Tile::HouseWall,
-            _ => Tile::Mountain,
-        }
+            _ => return None,
+        })
     }
 
     pub fn walkable(self) -> bool {
@@ -163,80 +152,237 @@ impl Tile {
         )
     }
 
+    /// Ground where monsters roam. Everywhere else that's walkable is safe.
+    pub fn wild(self) -> bool {
+        matches!(self, Tile::Grass | Tile::Flowers | Tile::Forest | Tile::Ruins | Tile::Cave)
+    }
+
     /// Part of Bramblewick.
+    #[cfg(test)]
     fn in_village(self) -> bool {
         matches!(
             self,
             Tile::Cobbles | Tile::Lawn | Tile::FlowerBed | Tile::InnDoor | Tile::ShopDoor | Tile::CottageDoor | Tile::WakingDoor | Tile::Well
         )
     }
+}
 
-    /// The region whose monsters roam this tile. `None` for safe ground and obstacles.
-    pub fn region(self) -> Option<Region> {
-        match self {
-            Tile::Grass | Tile::Flowers => Some(Region::Meadow),
-            Tile::Forest => Some(Region::Forest),
-            Tile::Ruins => Some(Region::Ruins),
-            Tile::Cave => Some(Region::Caverns),
-            _ => None,
+/// One zone's tiles.
+pub struct ZoneMap {
+    pub width: i32,
+    pub height: i32,
+    tiles: Vec<Tile>,
+}
+
+impl ZoneMap {
+    fn parse(file: &str, text: &str) -> ZoneMap {
+        let rows: Vec<&str> = text.lines().filter(|row| !row.is_empty()).collect();
+        let width = rows.first().map_or(0, |row| row.chars().count());
+        let mut tiles = Vec::with_capacity(width * rows.len());
+        for (y, row) in rows.iter().enumerate() {
+            assert_eq!(row.chars().count(), width, "{file}: row {y} isn't as wide as the first row");
+            for (x, ch) in row.chars().enumerate() {
+                tiles.push(Tile::from_char(ch).unwrap_or_else(|| panic!("{file}: unknown tile {ch:?} at ({x}, {y})")));
+            }
+        }
+        ZoneMap { width: width as i32, height: rows.len() as i32, tiles }
+    }
+
+    pub fn contains(&self, pos: Pos) -> bool {
+        (0..self.width).contains(&pos.x) && (0..self.height).contains(&pos.y)
+    }
+
+    /// The tile at `pos`. Off the edge of the map counts as mountains.
+    pub fn tile(&self, pos: Pos) -> Tile {
+        if self.contains(pos) {
+            self.tiles[self.index(pos)]
+        } else {
+            Tile::Mountain
+        }
+    }
+
+    /// Where `pos` is in a list of one thing per tile, like [`World::explored`].
+    pub fn index(&self, pos: Pos) -> usize {
+        (pos.y * self.width + pos.x) as usize
+    }
+
+    pub fn positions(&self) -> impl Iterator<Item = Pos> + use<> {
+        let (width, height) = (self.width, self.height);
+        (0..height).flat_map(move |y| (0..width).map(move |x| Pos { x, y }))
+    }
+
+    fn find(&self, tile: Tile) -> Option<Pos> {
+        self.positions().find(|&pos| self.tile(pos) == tile)
+    }
+
+    /// The top-left tile on screen when the hero stands at `hero`: they're kept in the middle, but
+    /// the view stops scrolling at the edges of the map.
+    pub fn view_corner(&self, hero: Pos) -> Pos {
+        Pos {
+            x: (hero.x - VIEW_COLS / 2).clamp(0, (self.width - VIEW_COLS).max(0)),
+            y: (hero.y - VIEW_ROWS / 2).clamp(0, (self.height - VIEW_ROWS).max(0)),
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Region {
-    Meadow,
-    Forest,
-    Ruins,
-    Caverns,
+/// A way out of a zone: walking off the map from `from` leads to `arrive` in zone `to`.
+pub struct Exit {
+    pub from: Pos,
+    pub to: Zone,
+    pub arrive: Pos,
 }
 
-impl Region {
-    pub const ALL: [Region; 4] = [Region::Meadow, Region::Forest, Region::Ruins, Region::Caverns];
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Zone {
+    Bramblewick,
+    Greenhollow,
+    Darkwood,
+    SunkenRuins,
+    TrollCaverns,
+}
+
+impl Zone {
+    /// Roughly in the order the hero should take them on.
+    pub const ALL: [Zone; 5] = [Zone::Bramblewick, Zone::Greenhollow, Zone::Darkwood, Zone::SunkenRuins, Zone::TrollCaverns];
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
 
     pub fn name(self) -> &'static str {
         match self {
-            Region::Meadow => "Greenhollow Meadow",
-            Region::Forest => "Darkwood",
-            Region::Ruins => "Sunken Ruins",
-            Region::Caverns => "Troll Caverns",
+            Zone::Bramblewick => "Bramblewick",
+            Zone::Greenhollow => "Greenhollow Meadow",
+            Zone::Darkwood => "Darkwood",
+            Zone::SunkenRuins => "Sunken Ruins",
+            Zone::TrollCaverns => "Troll Caverns",
         }
+    }
+
+    pub fn map(self) -> &'static ZoneMap {
+        static MAPS: LazyLock<Vec<ZoneMap>> = LazyLock::new(|| {
+            Zone::ALL
+                .map(|zone| {
+                    let (file, text) = zone.source();
+                    ZoneMap::parse(file, text)
+                })
+                .into()
+        });
+        &MAPS[self.index()]
+    }
+
+    fn source(self) -> (&'static str, &'static str) {
+        macro_rules! zone_file {
+            ($file:literal) => {
+                ($file, include_str!(concat!("../assets/zones/", $file)))
+            };
+        }
+        match self {
+            Zone::Bramblewick => zone_file!("bramblewick.txt"),
+            Zone::Greenhollow => zone_file!("greenhollow.txt"),
+            Zone::Darkwood => zone_file!("darkwood.txt"),
+            Zone::SunkenRuins => zone_file!("sunken-ruins.txt"),
+            Zone::TrollCaverns => zone_file!("troll-caverns.txt"),
+        }
+    }
+
+    /// Where the zone's top-left tile sits on the world map. Zones are laid out so the roads
+    /// between them line up.
+    pub fn origin(self) -> Pos {
+        let (x, y) = match self {
+            Zone::Bramblewick => (0, 20),
+            Zone::Greenhollow => (0, 40),
+            Zone::Darkwood => (36, 20),
+            Zone::SunkenRuins => (36, 42),
+            Zone::TrollCaverns => (39, 2),
+        };
+        Pos { x, y }
+    }
+
+    /// Width and height of the world map, in tiles.
+    pub fn world_size() -> (i32, i32) {
+        Zone::ALL.iter().fold((0, 0), |(w, h), zone| {
+            let (origin, map) = (zone.origin(), zone.map());
+            (w.max(origin.x + map.width), h.max(origin.y + map.height))
+        })
+    }
+
+    pub fn exits(self) -> &'static [Exit] {
+        const fn exit(x: i32, y: i32, to: Zone, arrive_x: i32, arrive_y: i32) -> Exit {
+            Exit { from: Pos { x, y }, to, arrive: Pos { x: arrive_x, y: arrive_y } }
+        }
+        const BRAMBLEWICK: &[Exit] = &[exit(25, 9, Zone::Darkwood, 0, 9), exit(10, 17, Zone::Greenhollow, 10, 0)];
+        const GREENHOLLOW: &[Exit] = &[exit(10, 0, Zone::Bramblewick, 10, 17), exit(33, 11, Zone::SunkenRuins, 0, 10)];
+        const DARKWOOD: &[Exit] = &[
+            exit(0, 9, Zone::Bramblewick, 25, 9),
+            exit(15, 0, Zone::TrollCaverns, 12, 15),
+            exit(15, 19, Zone::SunkenRuins, 15, 0),
+        ];
+        const SUNKEN_RUINS: &[Exit] = &[exit(15, 0, Zone::Darkwood, 15, 19), exit(0, 10, Zone::Greenhollow, 33, 11)];
+        const TROLL_CAVERNS: &[Exit] = &[exit(12, 15, Zone::Darkwood, 15, 0)];
+        match self {
+            Zone::Bramblewick => BRAMBLEWICK,
+            Zone::Greenhollow => GREENHOLLOW,
+            Zone::Darkwood => DARKWOOD,
+            Zone::SunkenRuins => SUNKEN_RUINS,
+            Zone::TrollCaverns => TROLL_CAVERNS,
+        }
+    }
+
+    /// Where the zone's waystone stands.
+    pub fn waystone(self) -> Pos {
+        self.map().find(Tile::Waystone).unwrap_or_else(|| panic!("{} has a waystone", self.name()))
+    }
+
+    /// Where a traveller steps out of the waystone's light, and which way they face: onto safe
+    /// ground beside it if there is any, looking at the stone.
+    fn waystone_arrival(self) -> (Pos, Dir) {
+        let (map, stone) = (self.map(), self.waystone());
+        let beside = [Dir::Down, Dir::Left, Dir::Right, Dir::Up].map(|dir| (stone.step(dir), dir.opposite()));
+        beside
+            .iter()
+            .find(|(pos, _)| map.tile(*pos).walkable() && !map.tile(*pos).wild())
+            .or_else(|| beside.iter().find(|(pos, _)| map.tile(*pos).walkable()))
+            .copied()
+            .unwrap_or_else(|| panic!("there's room beside the waystone in {}", self.name()))
     }
 
     /// Monsters here are 10% tougher per point.
     pub fn danger(self) -> u32 {
         match self {
-            Region::Meadow => 0,
-            Region::Forest => 2,
-            Region::Ruins => 4,
-            Region::Caverns => 7,
+            Zone::Bramblewick | Zone::Greenhollow => 0,
+            Zone::Darkwood => 2,
+            Zone::SunkenRuins => 4,
+            Zone::TrollCaverns => 7,
         }
     }
 
     pub fn danger_label(self) -> &'static str {
         match self {
-            Region::Meadow => "Danger: low",
-            Region::Forest => "Danger: moderate",
-            Region::Ruins => "Danger: high",
-            Region::Caverns => "Danger: deadly",
+            Zone::Bramblewick => "Safe",
+            Zone::Greenhollow => "Danger: low",
+            Zone::Darkwood => "Danger: moderate",
+            Zone::SunkenRuins => "Danger: high",
+            Zone::TrollCaverns => "Danger: deadly",
         }
     }
 
     /// Bestiary names of the monsters that live here.
     pub fn monsters(self) -> &'static [&'static str] {
         match self {
-            Region::Meadow => &["Goblin", "Skeleton"],
-            Region::Forest => &["Dire Wolf", "Goblin"],
-            Region::Ruins => &["Skeleton", "Orc Brute"],
-            Region::Caverns => &["Cave Troll", "Orc Brute"],
+            Zone::Bramblewick => &[],
+            Zone::Greenhollow => &["Goblin", "Skeleton"],
+            Zone::Darkwood => &["Dire Wolf", "Goblin"],
+            Zone::SunkenRuins => &["Skeleton", "Orc Brute"],
+            Zone::TrollCaverns => &["Cave Troll", "Orc Brute"],
         }
     }
 
-    /// A monster that always lives here. Whenever the region gets a new monster and this one
-    /// isn't around, it's this one.
+    /// A monster that always lives here. Whenever the zone gets a new monster and this one isn't
+    /// around, it's this one.
     fn guardian(self) -> Option<&'static str> {
         match self {
-            Region::Caverns => Some("Cave Troll"),
+            Zone::TrollCaverns => Some("Cave Troll"),
             _ => None,
         }
     }
@@ -244,10 +390,11 @@ impl Region {
     /// How many monsters roam here at once.
     fn population(self) -> usize {
         match self {
-            Region::Meadow => 5,
-            Region::Forest => 6,
-            Region::Ruins => 6,
-            Region::Caverns => 3,
+            Zone::Bramblewick => 0,
+            Zone::Greenhollow => 6,
+            Zone::Darkwood => 6,
+            Zone::SunkenRuins => 6,
+            Zone::TrollCaverns => 3,
         }
     }
 }
@@ -302,29 +449,30 @@ impl Villager {
                 "Don't go east into the Darkwood unless you mean it! The wolves there have forgotten how to talk. They only bite now.",
                 "The wolves used to be beasts like us, you know. Then the Hush came. They stopped speaking, and then they stopped remembering.",
                 "Keep to the road if you're tired. Nothing wild will set paw on it. Old magic, that.",
+                "See the old stone by the well? There's one like it in every corner of Eldmere. Wake them up and they'll carry you between each other.",
             ],
             Villager::Owl => &[
                 "Hoo. So the Door has opened again. It has not opened since the Great Stag Aurelion walked these lands.",
                 "Aurelion has been silent for a hundred winters. Without him the Hush spreads: goblins in the meadow, dead things in the Sunken Ruins.",
-                "Beneath the northeastern peaks the Troll King stirs. I fear you were brought here for him. Grow strong before you go looking.",
+                "Beneath the peaks north of the Darkwood, the Troll King stirs. I fear you were brought here for him. Grow strong before you go looking.",
                 "The Sunken Ruins were once Castle Velmora, until the river turned. Old bones guard it still.",
             ],
         }
     }
 }
 
-/// A villager standing in Bramblewick.
+/// A villager standing somewhere.
 pub struct Npc {
+    pub zone: Zone,
     pub pos: Pos,
     pub villager: Villager,
     /// Which of their lines comes next.
     said: usize,
 }
 
-/// A monster out on the map.
+/// A monster roaming the hero's zone.
 pub struct Roamer {
     pub pos: Pos,
-    pub home: Region,
     pub monster: Monster,
 }
 
@@ -333,96 +481,144 @@ pub enum Event {
     /// Something's in the way (or there's nothing to interact with). No time passes.
     Blocked,
     Moved,
+    /// The hero walked off the edge of one zone and into another.
+    Arrived(Zone),
     Enter(Building),
     /// Someone (or something) has something to say.
     Talk(String),
+    /// The hero is at a waystone and can travel. `newly_lit` is true the first time.
+    Waystone { newly_lit: bool },
     /// A battle starts. `ambush` is true when the monster caught the hero, not the other way around.
     Encounter { monster: Monster, ambush: bool },
 }
 
 pub struct World {
+    pub zone: Zone,
     pub hero: Pos,
     /// The way the hero last tried to move. The action button interacts with whatever is there.
     pub facing: Dir,
+    /// The monsters in the hero's zone.
     pub roamers: Vec<Roamer>,
     pub npcs: Vec<Npc>,
+    /// Which zones' waystones have been lit, by [`Zone::index`].
+    lit: [bool; Zone::ALL.len()],
+    /// For each zone (by [`Zone::index`]), which of its tiles have been on screen.
+    explored: Vec<Vec<bool>>,
     steps: u32,
 }
 
 impl World {
     pub fn new(rng: &mut impl Rng) -> Self {
-        let npcs = [(Villager::Badger, Pos { x: 4, y: 11 }), (Villager::Hare, Pos { x: 15, y: 14 }), (Villager::Owl, Pos { x: 12, y: 11 })]
-            .map(|(villager, pos)| Npc { pos, villager, said: 0 })
+        let npcs = [(Villager::Badger, Pos { x: 4, y: 7 }), (Villager::Hare, Pos { x: 15, y: 10 }), (Villager::Owl, Pos { x: 12, y: 7 })]
+            .map(|(villager, pos)| Npc { zone: Zone::Bramblewick, pos, villager, said: 0 })
             .into();
-        let mut world = World { hero: World::start(), facing: Dir::Up, roamers: Vec::new(), npcs, steps: 0 };
-        for region in Region::ALL {
-            for _ in 0..region.population() {
-                world.spawn_in(region, rng);
-            }
-        }
+        let explored = Zone::ALL.iter().map(|zone| vec![false; zone.map().tiles.len()]).collect();
+        let mut world = World {
+            zone: Zone::Bramblewick,
+            hero: World::start(),
+            facing: Dir::Up,
+            roamers: Vec::new(),
+            npcs,
+            lit: Default::default(),
+            explored,
+            steps: 0,
+        };
+        world.populate(rng);
+        world.look_around();
         world
     }
 
-    /// The tile at `pos`. Off the edge of the map counts as mountains.
-    pub fn tile(pos: Pos) -> Tile {
-        if pos.x < 0 || pos.y < 0 {
-            return Tile::Mountain;
-        }
-        MAP.get(pos.y as usize)
-            .and_then(|row| row.as_bytes().get(pos.x as usize))
-            .map_or(Tile::Mountain, |&b| Tile::from_char(b as char))
+    /// Where the hero wakes: in Bramblewick, just in front of the Waking Door.
+    pub fn start() -> Pos {
+        let door = Zone::Bramblewick.map().find(Tile::WakingDoor).expect("Bramblewick has the Waking Door");
+        door.step(Dir::Down)
     }
 
-    /// Where the hero wakes: just in front of the Waking Door.
-    pub fn start() -> Pos {
-        let door = all_positions().find(|&pos| World::tile(pos) == Tile::WakingDoor).expect("the map has the Waking Door");
-        door.step(Dir::Down)
+    pub fn map(&self) -> &'static ZoneMap {
+        self.zone.map()
+    }
+
+    /// The tile at `pos` in the hero's zone.
+    pub fn tile(&self, pos: Pos) -> Tile {
+        self.map().tile(pos)
     }
 
     /// Name of the place the hero is standing.
     pub fn place_name(&self) -> &'static str {
-        match World::tile(self.hero) {
-            tile if tile.in_village() => "Bramblewick",
+        match self.tile(self.hero) {
             Tile::Bridge => "Old Bridge",
-            Tile::Road => "The Road",
-            tile => tile.region().map_or("The Wilds", Region::name),
+            _ => self.zone.name(),
         }
     }
 
-    pub fn region(&self) -> Option<Region> {
-        World::tile(self.hero).region()
+    /// The zone, if the hero is standing where monsters roam.
+    pub fn wilds(&self) -> Option<Zone> {
+        (self.tile(self.hero).wild() && self.zone.population() > 0).then_some(self.zone)
     }
 
-    /// Interacts with whatever the hero is facing: talks to a villager, goes through a door, or
-    /// takes a look at something. No time passes.
+    /// Which of a zone's tiles have been on screen, in [`ZoneMap::index`] order.
+    pub fn explored(&self, zone: Zone) -> &[bool] {
+        &self.explored[zone.index()]
+    }
+
+    pub fn is_lit(&self, zone: Zone) -> bool {
+        self.lit[zone.index()]
+    }
+
+    /// The zones with lit waystones, in [`Zone::ALL`] order.
+    pub fn lit_waystones(&self) -> Vec<Zone> {
+        Zone::ALL.into_iter().filter(|&zone| self.is_lit(zone)).collect()
+    }
+
+    /// Whether the hero is facing a waystone, and so can travel.
+    pub fn at_waystone(&self) -> bool {
+        self.tile(self.hero.step(self.facing)) == Tile::Waystone
+    }
+
+    /// Interacts with whatever the hero is facing: talks to a villager, goes through a door, lights
+    /// a waystone, or takes a look at something. No time passes.
     pub fn interact(&mut self) -> Event {
         let target = self.hero.step(self.facing);
-        if let Some(npc) = self.npcs.iter_mut().find(|npc| npc.pos == target) {
+        let zone = self.zone;
+        if let Some(npc) = self.npcs.iter_mut().find(|npc| npc.zone == zone && npc.pos == target) {
             let lines = npc.villager.lines();
             let line = lines[npc.said % lines.len()];
             npc.said += 1;
             return Event::Talk(format!("{}: \"{line}\"", npc.villager.name()));
         }
         let say = |line: &str| Event::Talk(line.to_string());
-        match World::tile(target) {
+        match self.tile(target) {
             Tile::InnDoor => Event::Enter(Building::Inn),
             Tile::ShopDoor => Event::Enter(Building::Shop),
             Tile::CottageDoor => say("The cottage door is latched. From inside comes the smell of baking and the sound of someone humming."),
             Tile::WakingDoor => say("The Waking Door: an old stone arch standing on its own. Through it you see only the square, but the air inside it shimmers faintly, like a memory of home."),
             Tile::Well => say("The village well. Someone has carved a stag's antlers into the stone rim."),
+            Tile::Waystone => {
+                let newly_lit = !self.is_lit(zone);
+                self.lit[zone.index()] = true;
+                Event::Waystone { newly_lit }
+            }
             _ => Event::Blocked,
         }
     }
 
     /// Turns the hero to face `dir` and moves them one step, then lets every monster move.
-    /// Villagers and other things just block the way; use [`World::interact`] on them.
+    /// Villagers and other things just block the way; use [`World::interact`] on them. Stepping
+    /// off the map where a road leaves it takes the hero into the next zone.
     pub fn step(&mut self, dir: Dir, rng: &mut impl Rng) -> Event {
         self.facing = dir;
         let target = self.hero.step(dir);
-        if self.npcs.iter().any(|npc| npc.pos == target) {
+        if !self.map().contains(target) {
+            let Some(exit) = self.zone.exits().iter().find(|exit| exit.from == self.hero) else {
+                return Event::Blocked;
+            };
+            self.enter(exit.to, exit.arrive, rng);
+            return Event::Arrived(exit.to);
+        }
+        if self.npc_at(target) {
             return Event::Blocked;
         }
-        match World::tile(target) {
+        match self.tile(target) {
             // Shop and inn doors open as you walk into them.
             Tile::InnDoor | Tile::ShopDoor => return self.interact(),
             tile if !tile.walkable() => return Event::Blocked,
@@ -434,9 +630,10 @@ impl World {
 
         self.hero = target;
         self.steps += 1;
+        self.look_around();
 
-        if self.steps.is_multiple_of(RESPAWN_STEPS) {
-            self.respawn(rng);
+        if self.steps.is_multiple_of(RESPAWN_STEPS) && self.roamers.len() < self.zone.population() {
+            self.spawn(rng);
         }
         match self.move_roamers(rng) {
             Some(i) => Event::Encounter { monster: self.roamers.remove(i).monster, ambush: true },
@@ -444,12 +641,45 @@ impl World {
         }
     }
 
+    /// Travels by waystone to another zone whose waystone is lit. Only works while the hero is
+    /// facing a waystone. Returns whether the hero went anywhere.
+    pub fn travel(&mut self, to: Zone, rng: &mut impl Rng) -> bool {
+        if !self.at_waystone() || !self.is_lit(to) || to == self.zone {
+            return false;
+        }
+        let (pos, facing) = to.waystone_arrival();
+        self.enter(to, pos, rng);
+        self.facing = facing;
+        true
+    }
+
+    /// Puts the hero at `pos` in `zone`, with a fresh set of the zone's monsters.
+    fn enter(&mut self, zone: Zone, pos: Pos, rng: &mut impl Rng) {
+        self.zone = zone;
+        self.hero = pos;
+        self.roamers.clear();
+        self.populate(rng);
+        self.look_around();
+    }
+
+    /// Remembers every tile that's on screen.
+    fn look_around(&mut self) {
+        let map = self.map();
+        let corner = map.view_corner(self.hero);
+        let explored = &mut self.explored[self.zone.index()];
+        for y in corner.y..(corner.y + VIEW_ROWS).min(map.height) {
+            for x in corner.x..(corner.x + VIEW_COLS).min(map.width) {
+                explored[map.index(Pos { x, y })] = true;
+            }
+        }
+    }
+
     /// Each monster chases the hero if close, otherwise maybe wanders. Returns the index of a
     /// monster that caught the hero.
     fn move_roamers(&mut self, rng: &mut impl Rng) -> Option<usize> {
         for i in 0..self.roamers.len() {
-            let Roamer { pos, home, .. } = self.roamers[i];
-            let can_enter = |world: &World, to: Pos| World::tile(to).region() == Some(home) && world.roamer_at(to).is_none();
+            let pos = self.roamers[i].pos;
+            let can_enter = |world: &World, to: Pos| world.tile(to).wild() && world.roamer_at(to).is_none();
 
             let next = if pos.distance(self.hero) <= CHASE_RANGE {
                 // Take whichever step gets closest, as long as it actually gets closer.
@@ -471,42 +701,42 @@ impl World {
         None
     }
 
-    /// Tops up one region that's lost monsters.
-    fn respawn(&mut self, rng: &mut impl Rng) {
-        let short: Vec<Region> = Region::ALL
-            .into_iter()
-            .filter(|&r| self.roamers.iter().filter(|m| m.home == r).count() < r.population())
-            .collect();
-        if !short.is_empty() {
-            self.spawn_in(short[rng.random_range(0..short.len())], rng);
+    /// Fills the hero's zone with its monsters.
+    fn populate(&mut self, rng: &mut impl Rng) {
+        for _ in 0..self.zone.population() {
+            self.spawn(rng);
         }
     }
 
-    /// Adds a monster somewhere in `region`, out of the hero's sight. Does nothing if there's no room.
-    fn spawn_in(&mut self, region: Region, rng: &mut impl Rng) {
-        let spots: Vec<Pos> = all_positions()
-            .filter(|&pos| World::tile(pos).region() == Some(region))
+    /// Adds a monster somewhere wild in the hero's zone, out of their sight. Does nothing if
+    /// there's no room.
+    fn spawn(&mut self, rng: &mut impl Rng) {
+        let zone = self.zone;
+        let spots: Vec<Pos> = self
+            .map()
+            .positions()
+            .filter(|&pos| self.tile(pos).wild())
             .filter(|&pos| pos.distance(self.hero) >= SPAWN_DISTANCE && self.roamer_at(pos).is_none())
             .collect();
-        if spots.is_empty() {
+        if spots.is_empty() || zone.monsters().is_empty() {
             return;
         }
         let pos = spots[rng.random_range(0..spots.len())];
-        let missing_guardian = region.guardian().filter(|&name| !self.roamers.iter().any(|m| m.home == region && m.monster.name == name));
+        let missing_guardian = zone.guardian().filter(|&name| !self.roamers.iter().any(|m| m.monster.name == name));
         let monster = match missing_guardian {
-            Some(name) => Monster::spawn(&[name], region.danger(), rng),
-            None => Monster::spawn(region.monsters(), region.danger(), rng),
+            Some(name) => Monster::spawn(&[name], zone.danger(), rng),
+            None => Monster::spawn(zone.monsters(), zone.danger(), rng),
         };
-        self.roamers.push(Roamer { pos, home: region, monster });
+        self.roamers.push(Roamer { pos, monster });
     }
 
     fn roamer_at(&self, pos: Pos) -> Option<usize> {
         self.roamers.iter().position(|m| m.pos == pos)
     }
-}
 
-fn all_positions() -> impl Iterator<Item = Pos> {
-    (0..HEIGHT as i32).flat_map(|y| (0..WIDTH as i32).map(move |x| Pos { x, y }))
+    fn npc_at(&self, pos: Pos) -> bool {
+        self.npcs.iter().any(|npc| npc.zone == self.zone && npc.pos == pos)
+    }
 }
 
 #[cfg(test)]
@@ -514,71 +744,131 @@ mod tests {
     use super::*;
     use std::collections::{HashSet, VecDeque};
 
-    #[test]
-    fn map_rows_are_all_the_same_width() {
-        for (y, row) in MAP.iter().enumerate() {
-            assert_eq!(row.len(), WIDTH, "row {y}");
-        }
-    }
-
-    #[test]
-    fn every_open_tile_can_be_reached_from_the_start() {
-        let mut seen = HashSet::from([World::start()]);
-        let mut queue = VecDeque::from([World::start()]);
+    /// Every walkable tile in `zone` you can walk to from `from`.
+    fn reachable(zone: Zone, from: Pos) -> HashSet<Pos> {
+        let map = zone.map();
+        let mut seen = HashSet::from([from]);
+        let mut queue = VecDeque::from([from]);
         while let Some(pos) = queue.pop_front() {
             for dir in Dir::ALL {
                 let next = pos.step(dir);
-                if World::tile(next).walkable() && seen.insert(next) {
+                if map.tile(next).walkable() && seen.insert(next) {
                     queue.push_back(next);
                 }
             }
         }
-        for pos in all_positions().filter(|&p| World::tile(p).walkable()) {
-            assert!(seen.contains(&pos), "can't reach {pos:?} ({:?})", World::tile(pos));
+        seen
+    }
+
+    #[test]
+    fn every_zone_is_at_least_a_screen_big() {
+        for zone in Zone::ALL {
+            let map = zone.map();
+            assert!(map.width >= VIEW_COLS && map.height >= VIEW_ROWS, "{} is too small", zone.name());
         }
     }
 
     #[test]
-    fn every_region_starts_with_monsters() {
-        let world = World::new(&mut rand::rng());
-        for region in Region::ALL {
-            assert!(world.roamers.iter().any(|m| m.home == region), "no monsters in {}", region.name());
+    fn every_open_tile_can_be_reached_from_the_waystone() {
+        for zone in Zone::ALL {
+            let (arrival, _) = zone.waystone_arrival();
+            let seen = reachable(zone, arrival);
+            let map = zone.map();
+            for pos in map.positions().filter(|&p| map.tile(p).walkable()) {
+                assert!(seen.contains(&pos), "can't reach {pos:?} in {}", zone.name());
+            }
         }
-        assert!(world.roamers.iter().all(|m| m.pos.distance(world.hero) >= SPAWN_DISTANCE));
     }
 
-    /// The hero standing on `hero`, with one goblin at `monster`.
+    #[test]
+    fn exits_sit_on_roads_at_the_edge_and_lead_both_ways() {
+        for zone in Zone::ALL {
+            let map = zone.map();
+            for exit in zone.exits() {
+                let from = exit.from;
+                assert!(map.tile(from).walkable() && !map.tile(from).wild(), "{} exit {from:?} isn't on safe ground", zone.name());
+                assert!(Dir::ALL.iter().any(|&d| !map.contains(from.step(d))), "{} exit {from:?} isn't on the edge", zone.name());
+                let back = exit.to.exits().iter().find(|e| e.to == zone).unwrap_or_else(|| panic!("no way back from {} to {}", exit.to.name(), zone.name()));
+                assert_eq!((back.from, back.arrive), (exit.arrive, exit.from), "{} <-> {}", zone.name(), exit.to.name());
+            }
+        }
+    }
+
+    #[test]
+    fn every_road_off_the_map_is_an_exit() {
+        for zone in Zone::ALL {
+            let map = zone.map();
+            for pos in map.positions().filter(|&p| map.tile(p).walkable()) {
+                let on_edge = Dir::ALL.iter().any(|&d| !map.contains(pos.step(d)));
+                if on_edge {
+                    assert!(zone.exits().iter().any(|e| e.from == pos), "{} has a dead end off the map at {pos:?}", zone.name());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn zones_dont_overlap_on_the_world_map() {
+        let mut taken = HashSet::new();
+        for zone in Zone::ALL {
+            let origin = zone.origin();
+            for pos in zone.map().positions() {
+                assert!(taken.insert((origin.x + pos.x, origin.y + pos.y)), "{} overlaps another zone", zone.name());
+            }
+        }
+    }
+
+    #[test]
+    fn every_zone_starts_with_its_monsters_out_of_sight() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        assert!(world.roamers.is_empty(), "Bramblewick should be safe");
+        for zone in Zone::ALL.into_iter().filter(|&z| z.population() > 0) {
+            let (pos, _) = zone.waystone_arrival();
+            world.enter(zone, pos, &mut rng);
+            assert_eq!(world.roamers.len(), zone.population(), "{}", zone.name());
+            assert!(world.roamers.iter().all(|m| m.pos.distance(world.hero) >= SPAWN_DISTANCE));
+        }
+    }
+
+    /// The hero standing on `hero` in Greenhollow, with one goblin at `monster`.
     fn world_with_one_monster(hero: Pos, monster: Pos) -> World {
+        let mut world = World::new(&mut rand::rng());
         let goblin = Monster::spawn(&["Goblin"], 0, &mut rand::rng());
-        let home = World::tile(monster).region().expect("monster spot is in a region");
-        World { hero, facing: Dir::Up, roamers: vec![Roamer { pos: monster, home, monster: goblin }], npcs: Vec::new(), steps: 1 }
+        assert!(Zone::Greenhollow.map().tile(monster).wild(), "monster spot is wild");
+        world.zone = Zone::Greenhollow;
+        world.hero = hero;
+        world.roamers = vec![Roamer { pos: monster, monster: goblin }];
+        world.steps = 1;
+        world
     }
 
     #[test]
     fn walking_into_a_monster_starts_a_fight() {
-        let mut world = world_with_one_monster(Pos { x: 5, y: 5 }, Pos { x: 6, y: 5 });
+        let mut world = world_with_one_monster(Pos { x: 5, y: 3 }, Pos { x: 6, y: 3 });
         assert!(matches!(world.step(Dir::Right, &mut rand::rng()), Event::Encounter { ambush: false, .. }));
         assert!(world.roamers.is_empty());
-        assert_eq!(world.hero, Pos { x: 5, y: 5 });
+        assert_eq!(world.hero, Pos { x: 5, y: 3 });
     }
 
     #[test]
     fn nearby_monsters_chase_and_ambush() {
-        let mut rng = rand::rng();
         // Open meadow: the hero steps right, next to the goblin, and it pounces on them.
-        let mut world = world_with_one_monster(Pos { x: 3, y: 5 }, Pos { x: 5, y: 5 });
-        assert!(matches!(world.step(Dir::Right, &mut rng), Event::Encounter { ambush: true, .. }));
+        let mut world = world_with_one_monster(Pos { x: 3, y: 3 }, Pos { x: 5, y: 3 });
+        assert!(matches!(world.step(Dir::Right, &mut rand::rng()), Event::Encounter { ambush: true, .. }));
     }
 
     fn has_a_troll(world: &World) -> bool {
-        world.roamers.iter().any(|m| m.home == Region::Caverns && m.monster.name == "Cave Troll")
+        world.roamers.iter().any(|m| m.monster.name == "Cave Troll")
     }
 
     #[test]
     fn a_cave_troll_always_lives_in_the_caverns() {
         let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
         for _ in 0..50 {
-            assert!(has_a_troll(&World::new(&mut rng)));
+            world.enter(Zone::TrollCaverns, Pos { x: 12, y: 15 }, &mut rng);
+            assert!(has_a_troll(&world));
         }
     }
 
@@ -586,37 +876,108 @@ mod tests {
     fn a_slain_cave_troll_comes_back() {
         let mut rng = rand::rng();
         let mut world = World::new(&mut rng);
+        world.enter(Zone::TrollCaverns, Pos { x: 12, y: 15 }, &mut rng);
         world.roamers.retain(|m| m.monster.name != "Cave Troll");
-        world.spawn_in(Region::Caverns, &mut rng);
+        world.spawn(&mut rng);
         assert!(has_a_troll(&world));
     }
 
     #[test]
-    fn monsters_never_leave_their_region() {
+    fn monsters_never_leave_the_wilds() {
         let mut rng = rand::rng();
         let mut world = World::new(&mut rng);
-        for _ in 0..300 {
-            world.move_roamers(&mut rng);
-            for m in &world.roamers {
-                assert_eq!(World::tile(m.pos).region(), Some(m.home));
+        for zone in [Zone::Greenhollow, Zone::Darkwood, Zone::SunkenRuins, Zone::TrollCaverns] {
+            world.enter(zone, zone.waystone_arrival().0, &mut rng);
+            for _ in 0..200 {
+                world.move_roamers(&mut rng);
+                assert!(world.roamers.iter().all(|m| world.tile(m.pos).wild()), "{}", zone.name());
             }
         }
     }
 
     #[test]
     fn roads_and_the_village_are_safe() {
-        assert_eq!(World::tile(World::start()).region(), None);
-        assert!(all_positions().filter(|&p| World::tile(p).in_village()).all(|p| World::tile(p).region().is_none()));
-        assert!(all_positions().any(|p| World::tile(p) == Tile::Road));
-        assert_eq!(Tile::Road.region(), None);
-        assert_eq!(Tile::Bridge.region(), None);
+        let world = World::new(&mut rand::rng());
+        assert_eq!(world.wilds(), None);
+        let village = Zone::Bramblewick.map();
+        assert!(village.positions().filter(|&p| village.tile(p).in_village()).all(|p| !village.tile(p).wild()));
+        assert!(!Tile::Road.wild() && !Tile::Bridge.wild());
+        assert_eq!(Zone::Bramblewick.population(), 0);
+    }
+
+    #[test]
+    fn walking_off_a_road_at_the_edge_leads_to_the_next_zone() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.hero = Pos { x: 25, y: 9 };
+        assert!(matches!(world.step(Dir::Right, &mut rng), Event::Arrived(Zone::Darkwood)));
+        assert_eq!((world.zone, world.hero), (Zone::Darkwood, Pos { x: 0, y: 9 }));
+        assert!(!world.roamers.is_empty());
+        assert!(matches!(world.step(Dir::Left, &mut rng), Event::Arrived(Zone::Bramblewick)));
+        assert_eq!(world.hero, Pos { x: 25, y: 9 });
+        assert!(world.roamers.is_empty());
+    }
+
+    #[test]
+    fn walking_around_explores_what_comes_into_view() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        let village = Zone::Bramblewick.map();
+        let seen = |world: &World, pos| world.explored(Zone::Bramblewick)[village.index(pos)];
+        assert!(seen(&world, world.hero));
+        assert!(!world.explored(Zone::Darkwood).contains(&true));
+        let far_corner = Pos { x: 2, y: 17 };
+        assert!(!seen(&world, far_corner), "the bottom-left corner starts off screen");
+        world.hero = Pos { x: 10, y: 16 };
+        world.step(Dir::Up, &mut rng);
+        world.step(Dir::Down, &mut rng);
+        assert!(seen(&world, far_corner));
+    }
+
+    #[test]
+    fn waystones_light_up_and_carry_you_between_each_other() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        let (pos, facing) = Zone::Bramblewick.waystone_arrival();
+        world.hero = pos;
+        world.facing = facing;
+        assert!(!world.travel(Zone::Darkwood, &mut rng), "Darkwood's waystone isn't lit yet");
+        assert!(matches!(world.interact(), Event::Waystone { newly_lit: true }));
+        assert!(matches!(world.interact(), Event::Waystone { newly_lit: false }));
+
+        // Walk to Darkwood and light its stone.
+        world.enter(Zone::Darkwood, Pos { x: 0, y: 9 }, &mut rng);
+        let (pos, facing) = Zone::Darkwood.waystone_arrival();
+        world.hero = pos;
+        world.facing = facing;
+        world.roamers.clear();
+        world.interact();
+        assert_eq!(world.lit_waystones(), vec![Zone::Bramblewick, Zone::Darkwood]);
+
+        assert!(world.travel(Zone::Bramblewick, &mut rng));
+        assert_eq!((world.zone, world.hero), (Zone::Bramblewick, Zone::Bramblewick.waystone_arrival().0));
+        assert!(world.at_waystone());
+
+        // Away from a waystone, there's no travelling.
+        world.facing = Dir::Down;
+        assert!(!world.travel(Zone::Darkwood, &mut rng));
+    }
+
+    #[test]
+    fn waystone_arrivals_are_safe() {
+        for zone in Zone::ALL {
+            let (pos, facing) = zone.waystone_arrival();
+            let tile = zone.map().tile(pos);
+            assert!(tile.walkable() && !tile.wild(), "{} arrival is on {tile:?}", zone.name());
+            assert_eq!(pos.step(facing), zone.waystone());
+        }
     }
 
     #[test]
     fn villagers_stand_on_open_village_ground() {
         let world = World::new(&mut rand::rng());
         for npc in &world.npcs {
-            let tile = World::tile(npc.pos);
+            let tile = npc.zone.map().tile(npc.pos);
             assert!(tile.walkable() && tile.in_village(), "{} is on {tile:?}", npc.villager.name());
         }
     }
@@ -643,7 +1004,7 @@ mod tests {
     #[test]
     fn doors_lead_inside() {
         let mut world = World::new(&mut rand::rng());
-        let inn = all_positions().find(|&p| World::tile(p) == Tile::InnDoor).unwrap();
+        let inn = world.map().find(Tile::InnDoor).unwrap();
         world.hero = inn.step(Dir::Down);
         assert!(matches!(world.step(Dir::Up, &mut rand::rng()), Event::Enter(Building::Inn)));
         assert_eq!(world.hero, inn.step(Dir::Down));
@@ -652,16 +1013,16 @@ mod tests {
 
     #[test]
     fn nothing_to_interact_with_in_open_ground() {
-        let mut world = world_with_one_monster(Pos { x: 5, y: 5 }, Pos { x: 10, y: 5 });
+        let mut world = world_with_one_monster(Pos { x: 5, y: 3 }, Pos { x: 12, y: 5 });
         world.facing = Dir::Down;
         assert!(matches!(world.interact(), Event::Blocked));
     }
 
     #[test]
     fn walls_block_the_hero() {
-        let mut world = world_with_one_monster(Pos { x: 2, y: 5 }, Pos { x: 10, y: 5 });
-        // (1, 5) is a tree.
+        let mut world = world_with_one_monster(Pos { x: 1, y: 5 }, Pos { x: 12, y: 5 });
+        // (0, 5) is a tree.
         assert!(matches!(world.step(Dir::Left, &mut rand::rng()), Event::Blocked));
-        assert_eq!(world.hero, Pos { x: 2, y: 5 });
+        assert_eq!(world.hero, Pos { x: 1, y: 5 });
     }
 }

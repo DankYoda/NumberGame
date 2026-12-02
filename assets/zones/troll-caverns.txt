@@ -1,0 +1,16 @@
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+^^^cccc^^^^^^^^^^ccccc^^^^
+^^cccccc^^^^^^^^ccccccc^^^
+^^ccc^ccc^^^^^^cccc^cccc^^
+^^cccccccc^^^^ccccccccc^^^
+^^^cccccccccccccc^^ccc^^^^
+^^^^^ccc^^cccccccccccc^^^^
+^^^^^^c^^^^cccc^^^cccc^^^^
+^^^ccccc^^^^cc^^^^^^cc^^^^
+^^cccccccc^^cc^^^^cccccc^^
+^^ccc^ccccccccc^^^cccccc^^
+^^^ccccc^^^ccc^^^^^cccc^^^
+^^^^^^^^^^^c=c^^^^^^^^^^^^
+^^^^^^^^^^^^=W^^^^^^^^^^^^
+^^^^^^^^^^^^=^^^^^^^^^^^^^
+^^^^^^^^^^^^=^^^^^^^^^^^^^

@@ -563,11 +563,11 @@ fn pct(multiplier: f32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::Region;
+    use crate::world::Zone;
 
     /// One of the monsters roaming the starting meadow.
     fn meadow_monster() -> Monster {
-        Monster::spawn(Region::Meadow.monsters(), Region::Meadow.danger(), &mut rand::rng())
+        Monster::spawn(Zone::Greenhollow.monsters(), Zone::Greenhollow.danger(), &mut rand::rng())
     }
 
     fn fight(battle: &mut Battle, hero: &mut Hero) {
