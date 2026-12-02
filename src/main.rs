@@ -21,7 +21,7 @@ fn main() -> iced::Result {
         let mut rng = rand::rng();
         let hero = hero::Hero::new(&mut rng);
         let world = world::World::new(&mut rng);
-        match tiles::export_png(&world, sprites::hero(&hero), &path, 2) {
+        match tiles::export_png(&world, sprites::hero_facing(&hero, world.facing), &path, 2) {
             Ok(()) => println!("Saved the world map to {}", path.display()),
             Err(e) => eprintln!("Couldn't save {}: {e}", path.display()),
         }

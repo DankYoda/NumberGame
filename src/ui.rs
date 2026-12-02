@@ -27,6 +27,8 @@ const COMBATANT_WIDTH: f32 = 380.0;
 pub enum Message {
     /// Take a step on the world map.
     Move(Dir),
+    /// Press the action button: interact with whatever the hero is facing.
+    Interact,
     /// Step back out of the inn or shop.
     Leave,
     Act(Action),
@@ -86,26 +88,13 @@ impl Game {
                 if !matches!(self.screen, Screen::World) {
                     return;
                 }
-                match self.world.step(dir, &mut rand::rng()) {
-                    Event::Blocked | Event::Moved => {}
-                    Event::Talk(line) => self.world_log.push(line),
-                    Event::Enter(building) => {
-                        if building == Building::Inn {
-                            self.hero.hp = self.hero.max_hp;
-                        }
-                        self.screen = Screen::Inside(building);
-                    }
-                    Event::Encounter { monster, ambush } => {
-                        let opener = if ambush {
-                            format!("The {} ambushes you!", monster.name)
-                        } else {
-                            format!("You charge at the {}!", monster.name)
-                        };
-                        let pack = std::mem::take(&mut self.hero.pack);
-                        let mut battle = Battle::new(&self.hero, monster, pack);
-                        battle.log.insert(0, opener);
-                        self.screen = Screen::Battle(battle);
-                    }
+                let event = self.world.step(dir, &mut rand::rng());
+                self.handle_world_event(event);
+            }
+            Message::Interact => {
+                if matches!(self.screen, Screen::World) {
+                    let event = self.world.interact();
+                    self.handle_world_event(event);
                 }
             }
             Message::Leave => {
@@ -158,6 +147,31 @@ impl Game {
         }
     }
 
+    /// Reacts to whatever happened out on the map.
+    fn handle_world_event(&mut self, event: Event) {
+        match event {
+            Event::Blocked | Event::Moved => {}
+            Event::Talk(line) => self.world_log.push(line),
+            Event::Enter(building) => {
+                if building == Building::Inn {
+                    self.hero.hp = self.hero.max_hp;
+                }
+                self.screen = Screen::Inside(building);
+            }
+            Event::Encounter { monster, ambush } => {
+                let opener = if ambush {
+                    format!("The {} ambushes you!", monster.name)
+                } else {
+                    format!("You charge at the {}!", monster.name)
+                };
+                let pack = std::mem::take(&mut self.hero.pack);
+                let mut battle = Battle::new(&self.hero, monster, pack);
+                battle.log.insert(0, opener);
+                self.screen = Screen::Battle(battle);
+            }
+        }
+    }
+
     pub fn subscription(&self) -> Subscription<Message> {
         let animation = if self.popups.is_active() {
             time::every(Duration::from_millis(30)).map(Message::Tick)
@@ -187,7 +201,7 @@ impl Game {
 // World
 // ============================================================================
 
-/// Arrow keys and WASD walk around the map.
+/// Arrow keys and WASD walk around the map; space is the action button.
 fn movement_key(event: keyboard::Event) -> Option<Message> {
     let keyboard::Event::KeyPressed { key, .. } = event else {
         return None;
@@ -197,6 +211,7 @@ fn movement_key(event: keyboard::Event) -> Option<Message> {
         Key::Named(Named::ArrowDown) | Key::Character("s" | "S") => Dir::Down,
         Key::Named(Named::ArrowLeft) | Key::Character("a" | "A") => Dir::Left,
         Key::Named(Named::ArrowRight) | Key::Character("d" | "D") => Dir::Right,
+        Key::Named(Named::Space) => return Some(Message::Interact),
         _ => return None,
     };
     Some(Message::Move(dir))
@@ -237,14 +252,14 @@ fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String]) -> Element<'
     .spacing(18)
     .align_y(Center);
 
-    let map = container(MapView::new(world, sprites::hero(hero)).view()).width(Fill).center_x(Fill);
+    let map = container(MapView::new(world, sprites::hero_facing(hero, world.facing)).view()).width(Fill).center_x(Fill);
 
     let lines = log.iter().rev().take(WORLD_LOG_LINES_SHOWN).rev().map(|line| text(line).size(13).into());
     let log = container(Column::with_children(lines).spacing(2)).padding(10).width(Fill).style(container::bordered_box);
 
     let hint = text(
-        "Arrow keys or WASD to move. Walk into a monster to fight it, and watch out: nearby monsters give chase. \
-         Roads are safe. Walk into villagers to talk, and into doors to go inside. Rest at the inn to heal.",
+        "Arrow keys or WASD to move, space to interact. Walk into a monster to fight it, and watch out: nearby monsters give chase. \
+         Roads are safe. Press space to talk to the villager you're facing or look at things, and walk into doors to go inside. Rest at the inn to heal.",
     )
     .size(12);
 

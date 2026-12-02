@@ -26,7 +26,8 @@ const SPAWN_DISTANCE: u32 = 7;
 
 /// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns: where monsters roam.
 /// `=` road, `H` bridge, `o` cobbles, `g` lawn, `p` flower bed: safe ground.
-/// `I` inn door, `S` shop door, `h` cottage door, `A` the Waking Door, `O` well: things to walk into.
+/// `I` inn door, `S` shop door: walk in (or press the action button) to go inside.
+/// `h` cottage door, `A` the Waking Door, `O` well: face them and press the action button to look.
 /// `T` tree, `~` water, `^` mountain, `#` ruin wall, `F` fence, `R` roof, `w` house wall: blocked.
 #[rustfmt::skip]
 const MAP: [&str; HEIGHT] = [
@@ -318,9 +319,9 @@ pub struct Roamer {
     pub monster: Monster,
 }
 
-/// What happened when the hero tried to take a step.
+/// What happened when the hero tried to take a step or interact with something.
 pub enum Event {
-    /// Something's in the way. No time passes.
+    /// Something's in the way (or there's nothing to interact with). No time passes.
     Blocked,
     Moved,
     Enter(Building),
@@ -332,6 +333,8 @@ pub enum Event {
 
 pub struct World {
     pub hero: Pos,
+    /// The way the hero last tried to move. The action button interacts with whatever is there.
+    pub facing: Dir,
     pub roamers: Vec<Roamer>,
     pub npcs: Vec<Npc>,
     steps: u32,
@@ -342,7 +345,7 @@ impl World {
         let npcs = [(Villager::Badger, Pos { x: 4, y: 11 }), (Villager::Hare, Pos { x: 15, y: 14 }), (Villager::Owl, Pos { x: 12, y: 11 })]
             .map(|(villager, pos)| Npc { pos, villager, said: 0 })
             .into();
-        let mut world = World { hero: World::start(), roamers: Vec::new(), npcs, steps: 0 };
+        let mut world = World { hero: World::start(), facing: Dir::Up, roamers: Vec::new(), npcs, steps: 0 };
         for region in Region::ALL {
             for _ in 0..region.population() {
                 world.spawn_in(region, rng);
@@ -381,9 +384,10 @@ impl World {
         World::tile(self.hero).region()
     }
 
-    /// Moves the hero one step, then lets every monster move.
-    pub fn step(&mut self, dir: Dir, rng: &mut impl Rng) -> Event {
-        let target = self.hero.step(dir);
+    /// Interacts with whatever the hero is facing: talks to a villager, goes through a door, or
+    /// takes a look at something. No time passes.
+    pub fn interact(&mut self) -> Event {
+        let target = self.hero.step(self.facing);
         if let Some(npc) = self.npcs.iter_mut().find(|npc| npc.pos == target) {
             let lines = npc.villager.lines();
             let line = lines[npc.said % lines.len()];
@@ -392,13 +396,26 @@ impl World {
         }
         let say = |line: &str| Event::Talk(line.to_string());
         match World::tile(target) {
-            Tile::InnDoor => return Event::Enter(Building::Inn),
-            Tile::ShopDoor => return Event::Enter(Building::Shop),
-            Tile::CottageDoor => return say("The cottage door is latched. From inside comes the smell of baking and the sound of someone humming."),
-            Tile::WakingDoor => {
-                return say("The Waking Door: an old stone arch standing on its own. Through it you see only the square, but the air inside it shimmers faintly, like a memory of home.")
-            }
-            Tile::Well => return say("The village well. Someone has carved a stag's antlers into the stone rim."),
+            Tile::InnDoor => Event::Enter(Building::Inn),
+            Tile::ShopDoor => Event::Enter(Building::Shop),
+            Tile::CottageDoor => say("The cottage door is latched. From inside comes the smell of baking and the sound of someone humming."),
+            Tile::WakingDoor => say("The Waking Door: an old stone arch standing on its own. Through it you see only the square, but the air inside it shimmers faintly, like a memory of home."),
+            Tile::Well => say("The village well. Someone has carved a stag's antlers into the stone rim."),
+            _ => Event::Blocked,
+        }
+    }
+
+    /// Turns the hero to face `dir` and moves them one step, then lets every monster move.
+    /// Villagers and other things just block the way; use [`World::interact`] on them.
+    pub fn step(&mut self, dir: Dir, rng: &mut impl Rng) -> Event {
+        self.facing = dir;
+        let target = self.hero.step(dir);
+        if self.npcs.iter().any(|npc| npc.pos == target) {
+            return Event::Blocked;
+        }
+        match World::tile(target) {
+            // Shop and inn doors open as you walk into them.
+            Tile::InnDoor | Tile::ShopDoor => return self.interact(),
             tile if !tile.walkable() => return Event::Blocked,
             _ => {}
         }
@@ -521,7 +538,7 @@ mod tests {
     fn world_with_one_monster(hero: Pos, monster: Pos) -> World {
         let goblin = Monster::spawn(&["Goblin"], 0, &mut rand::rng());
         let home = World::tile(monster).region().expect("monster spot is in a region");
-        World { hero, roamers: vec![Roamer { pos: monster, home, monster: goblin }], npcs: Vec::new(), steps: 1 }
+        World { hero, facing: Dir::Up, roamers: vec![Roamer { pos: monster, home, monster: goblin }], npcs: Vec::new(), steps: 1 }
     }
 
     #[test]
@@ -573,11 +590,14 @@ mod tests {
     #[test]
     fn villagers_take_turns_through_their_lines() {
         let mut world = World::new(&mut rand::rng());
-        let npc = &world.npcs[0];
-        world.hero = npc.pos.step(Dir::Left);
+        let (npc_pos, villager) = (world.npcs[0].pos, world.npcs[0].villager);
+        world.hero = npc_pos.step(Dir::Left);
+        // Walking into them just turns the hero to face them.
+        assert!(matches!(world.step(Dir::Right, &mut rand::rng()), Event::Blocked));
+        assert_eq!(world.facing, Dir::Right);
         let mut heard = Vec::new();
-        for _ in 0..npc.villager.lines().len() + 1 {
-            match world.step(Dir::Right, &mut rand::rng()) {
+        for _ in 0..villager.lines().len() + 1 {
+            match world.interact() {
                 Event::Talk(line) => heard.push(line),
                 _ => panic!("expected the villager to talk"),
             }
@@ -593,6 +613,14 @@ mod tests {
         world.hero = inn.step(Dir::Down);
         assert!(matches!(world.step(Dir::Up, &mut rand::rng()), Event::Enter(Building::Inn)));
         assert_eq!(world.hero, inn.step(Dir::Down));
+        assert!(matches!(world.interact(), Event::Enter(Building::Inn)));
+    }
+
+    #[test]
+    fn nothing_to_interact_with_in_open_ground() {
+        let mut world = world_with_one_monster(Pos { x: 5, y: 5 }, Pos { x: 10, y: 5 });
+        world.facing = Dir::Down;
+        assert!(matches!(world.interact(), Event::Blocked));
     }
 
     #[test]

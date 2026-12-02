@@ -3,7 +3,8 @@
 //! Each grid is 16 rows of 16 characters. A `.` is transparent, `*` is the
 //! "trim" color (the item's rarity color for gear), and every other character
 //! is looked up in the layer's legend. The hero is built by stacking layers:
-//! body, then armor, helmet, and weapon, so equipped gear shows on the sprite.
+//! body, then armor, helmet, and weapon, so equipped gear shows on the sprite. On the map the
+//! hero turns to face the way they're going: the side view (mirrored for left), front, or back.
 
 use iced::mouse;
 use iced::widget::canvas::{self, Canvas};
@@ -12,7 +13,7 @@ use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
 use crate::gear::{Armor, Weapon};
 use crate::hero::Hero;
 use crate::ui::rarity_color;
-use crate::world::Villager;
+use crate::world::{Dir, Villager};
 
 pub const SIZE: usize = 16;
 pub(crate) const TRANSPARENT: char = '.';
@@ -67,6 +68,14 @@ impl Sprite {
         self
     }
 
+    /// The sprite mirrored left to right.
+    pub fn flipped(mut self) -> Self {
+        for row in &mut self.pixels {
+            row.reverse();
+        }
+        self
+    }
+
     /// Blends every pixel toward `color` by `amount` (0.0 to 1.0).
     pub fn tint(mut self, color: Color, amount: f32) -> Self {
         let mix = |a: f32, b: f32| a + (b - a) * amount;
@@ -117,18 +126,59 @@ impl<Message> canvas::Program<Message> for Sprite {
 // Hero
 // ============================================================================
 
+/// Which way the hero is drawn from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum View {
+    /// Facing right.
+    Side,
+    /// Facing the viewer.
+    Front,
+    /// Facing away.
+    Back,
+}
+
+/// The hero in profile, facing right: how they stand in battle.
 pub fn hero(hero: &Hero) -> Sprite {
-    let mut sprite = Sprite::blank().paint(&HERO_BODY, HERO_LEGEND, Color::BLACK);
+    hero_view(hero, View::Side)
+}
+
+/// The hero turned to face `dir`, for the map.
+pub fn hero_facing(hero: &Hero, dir: Dir) -> Sprite {
+    match dir {
+        Dir::Right => hero_view(hero, View::Side),
+        Dir::Left => hero_view(hero, View::Side).flipped(),
+        Dir::Down => hero_view(hero, View::Front),
+        Dir::Up => hero_view(hero, View::Back),
+    }
+}
+
+fn hero_view(hero: &Hero, view: View) -> Sprite {
+    let body = match view {
+        View::Side => &HERO_BODY,
+        View::Front => &HERO_FRONT,
+        View::Back => &HERO_BACK,
+    };
+    let mut sprite = Sprite::blank();
+    // Seen from behind, the weapon is held in front of the hero, so the body covers it.
+    let weapon = hero.weapon.as_ref().map(|weapon| (weapon_layer(weapon), rarity_color(weapon.rarity)));
+    if view == View::Back {
+        if let Some((grid, trim)) = weapon {
+            sprite = sprite.paint(grid, WEAPON_LEGEND, trim);
+        }
+    }
+    sprite = sprite.paint(body, HERO_LEGEND, Color::BLACK);
     if let Some(armor) = &hero.armor {
         let (grid, legend) = armor_layer(armor);
         sprite = sprite.paint(grid, legend, rarity_color(armor.rarity));
     }
     if let Some(helmet) = &hero.helmet {
-        let (grid, legend) = helmet_layer(helmet);
+        let (grid, legend) = helmet_layer(helmet, view);
         sprite = sprite.paint(grid, legend, rarity_color(helmet.rarity));
     }
-    if let Some(weapon) = &hero.weapon {
-        sprite = sprite.paint(weapon_layer(weapon), WEAPON_LEGEND, rarity_color(weapon.rarity));
+    if view != View::Back {
+        if let Some((grid, trim)) = weapon {
+            sprite = sprite.paint(grid, WEAPON_LEGEND, trim);
+        }
     }
     sprite
 }
@@ -141,11 +191,15 @@ fn armor_layer(armor: &Armor) -> (&'static Grid, Legend) {
     }
 }
 
-fn helmet_layer(helmet: &Armor) -> (&'static Grid, Legend) {
-    match helmet.class.to_lowercase().as_str() {
-        "light" => (&HELMET_LIGHT, LEATHER),
-        "heavy" => (&HELMET_HEAVY, PLATE),
-        _ => (&HELMET_MEDIUM, CHAIN),
+fn helmet_layer(helmet: &Armor, view: View) -> (&'static Grid, Legend) {
+    match (helmet.class.to_lowercase().as_str(), view) {
+        ("light", _) => (&HELMET_LIGHT, LEATHER),
+        ("heavy", View::Side) => (&HELMET_HEAVY, PLATE),
+        ("heavy", View::Front) => (&HELMET_HEAVY_FRONT, PLATE),
+        ("heavy", View::Back) => (&HELMET_HEAVY_BACK, PLATE),
+        (_, View::Side) => (&HELMET_MEDIUM, CHAIN),
+        (_, View::Front) => (&HELMET_MEDIUM_FRONT, CHAIN),
+        (_, View::Back) => (&HELMET_MEDIUM_BACK, CHAIN),
     }
 }
 
@@ -180,6 +234,46 @@ const HERO_BODY: Grid = [
     "....hssses......",
     "....hsssss......",
     ".....ssss.......",
+    "......ss........",
+    "....cccccc......",
+    "...sccccccs.....",
+    "...sccccccs.....",
+    "....bbbbbb......",
+    "....pppppp......",
+    "....pp..pp......",
+    "....pp..pp......",
+    "...kkk..kkk.....",
+];
+
+#[rustfmt::skip]
+const HERO_FRONT: Grid = [
+    "................",
+    "................",
+    ".....hhhh.......",
+    "....hhhhhh......",
+    "....hssssh......",
+    "....hesseh......",
+    ".....ssss.......",
+    "......ss........",
+    "....cccccc......",
+    "...sccccccs.....",
+    "...sccccccs.....",
+    "....bbbbbb......",
+    "....pppppp......",
+    "....pp..pp......",
+    "....pp..pp......",
+    "...kkk..kkk.....",
+];
+
+#[rustfmt::skip]
+const HERO_BACK: Grid = [
+    "................",
+    "................",
+    ".....hhhh.......",
+    "....hhhhhh......",
+    "....hhhhhh......",
+    "....hhhhhh......",
+    ".....hhhh.......",
     "......ss........",
     "....cccccc......",
     "...sccccccs.....",
@@ -302,6 +396,86 @@ const HELMET_HEAVY: Grid = [
     "....aaaaaa......",
     "....aaaaaa......",
     "....aaaadd......",
+    "....a****a......",
+    ".....aaaa.......",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+
+#[rustfmt::skip]
+const HELMET_MEDIUM_FRONT: Grid = [
+    "................",
+    ".....aaaa.......",
+    "....aaaaaa......",
+    "....******......",
+    "....a....a......",
+    "....a....a......",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+
+#[rustfmt::skip]
+const HELMET_MEDIUM_BACK: Grid = [
+    "................",
+    ".....aaaa.......",
+    "....aaaaaa......",
+    "....******......",
+    "....aaaaaa......",
+    "....aaaaaa......",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+
+#[rustfmt::skip]
+const HELMET_HEAVY_FRONT: Grid = [
+    "................",
+    ".....aaaa.......",
+    "....aaaaaa......",
+    "....aaaaaa......",
+    "....adddda......",
+    "....a****a......",
+    ".....aaaa.......",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+
+#[rustfmt::skip]
+const HELMET_HEAVY_BACK: Grid = [
+    "................",
+    ".....aaaa.......",
+    "....aaaaaa......",
+    "....aaaaaa......",
+    "....aaaaaa......",
     "....a****a......",
     ".....aaaa.......",
     "................",
@@ -730,6 +904,12 @@ mod tests {
     fn all_layers() -> Vec<(&'static str, &'static Grid, Legend)> {
         vec![
             ("hero body", &HERO_BODY, HERO_LEGEND),
+            ("hero front", &HERO_FRONT, HERO_LEGEND),
+            ("hero back", &HERO_BACK, HERO_LEGEND),
+            ("medium helmet front", &HELMET_MEDIUM_FRONT, CHAIN),
+            ("medium helmet back", &HELMET_MEDIUM_BACK, CHAIN),
+            ("heavy helmet front", &HELMET_HEAVY_FRONT, PLATE),
+            ("heavy helmet back", &HELMET_HEAVY_BACK, PLATE),
             ("light armor", &ARMOR_LIGHT, LEATHER),
             ("medium armor", &ARMOR_MEDIUM, CHAIN),
             ("heavy armor", &ARMOR_HEAVY, PLATE),
@@ -765,6 +945,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_hero_looks_different_facing_each_way() {
+        let hero = Hero::new(&mut rand::rng());
+        let sprites = Dir::ALL.map(|dir| hero_facing(&hero, dir));
+        for (i, a) in sprites.iter().enumerate() {
+            for b in &sprites[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        assert_eq!(hero_facing(&hero, Dir::Left), hero_facing(&hero, Dir::Right).flipped());
+        assert_eq!(hero_facing(&hero, Dir::Right), self::hero(&hero));
     }
 
     #[test]
