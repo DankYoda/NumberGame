@@ -95,6 +95,8 @@ pub enum Tile {
     Snow,
     /// Slippery: step onto it and the hero slides until something stops them.
     Ice,
+    /// Scorching: every step across it burns the hero a little.
+    Ash,
     Road,
     Bridge,
     Boardwalk,
@@ -111,6 +113,7 @@ pub enum Tile {
     Water,
     Mountain,
     Wall,
+    Lava,
     Fence,
     Roof,
     HouseWall,
@@ -120,11 +123,11 @@ impl Tile {
     /// The zone map legend.
     ///
     /// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns, `m` marsh, `b` bog, `s` snow,
-    /// `i` ice: wild ground, where monsters roam.
+    /// `i` ice, `a` ash: wild ground, where monsters roam.
     /// `=` road, `H` bridge, `B` boardwalk, `o` cobbles, `g` lawn, `p` flower bed: safe ground.
     /// `I` inn door, `S` shop door: walk in (or press the action button) to go inside.
     /// `h` cottage door, `A` the Waking Door, `O` well, `W` waystone: face them and press the action button.
-    /// `T` tree, `~` water, `^` mountain, `#` ruin wall, `F` fence, `R` roof, `w` house wall: blocked.
+    /// `T` tree, `~` water, `^` mountain, `#` ruin wall, `L` lava, `F` fence, `R` roof, `w` house wall: blocked.
     fn from_char(ch: char) -> Option<Tile> {
         Some(match ch {
             '.' => Tile::Grass,
@@ -136,6 +139,7 @@ impl Tile {
             'b' => Tile::Bog,
             's' => Tile::Snow,
             'i' => Tile::Ice,
+            'a' => Tile::Ash,
             '=' => Tile::Road,
             'H' => Tile::Bridge,
             'B' => Tile::Boardwalk,
@@ -152,6 +156,7 @@ impl Tile {
             '~' => Tile::Water,
             '^' => Tile::Mountain,
             '#' => Tile::Wall,
+            'L' => Tile::Lava,
             'F' => Tile::Fence,
             'R' => Tile::Roof,
             'w' => Tile::HouseWall,
@@ -171,6 +176,7 @@ impl Tile {
                 | Tile::Bog
                 | Tile::Snow
                 | Tile::Ice
+                | Tile::Ash
                 | Tile::Road
                 | Tile::Bridge
                 | Tile::Boardwalk
@@ -182,7 +188,7 @@ impl Tile {
 
     /// Ground where monsters roam. Everywhere else that's walkable is safe.
     pub fn wild(self) -> bool {
-        matches!(self, Tile::Grass | Tile::Flowers | Tile::Forest | Tile::Ruins | Tile::Cave | Tile::Marsh | Tile::Bog | Tile::Snow | Tile::Ice)
+        matches!(self, Tile::Grass | Tile::Flowers | Tile::Forest | Tile::Ruins | Tile::Cave | Tile::Marsh | Tile::Bog | Tile::Snow | Tile::Ice | Tile::Ash)
     }
 
     /// Part of Bramblewick.
@@ -269,11 +275,12 @@ pub enum Zone {
     TrollCaverns,
     FenmireMarsh,
     FrostspinePeaks,
+    AshenWastes,
 }
 
 impl Zone {
     /// Roughly in the order the hero should take them on.
-    pub const ALL: [Zone; 7] = [
+    pub const ALL: [Zone; 8] = [
         Zone::Bramblewick,
         Zone::Greenhollow,
         Zone::Darkwood,
@@ -281,6 +288,7 @@ impl Zone {
         Zone::TrollCaverns,
         Zone::FenmireMarsh,
         Zone::FrostspinePeaks,
+        Zone::AshenWastes,
     ];
 
     pub fn index(self) -> usize {
@@ -296,6 +304,7 @@ impl Zone {
             Zone::TrollCaverns => "Troll Caverns",
             Zone::FenmireMarsh => "Fenmire Marsh",
             Zone::FrostspinePeaks => "Frostspine Peaks",
+            Zone::AshenWastes => "Ashen Wastes",
         }
     }
 
@@ -325,6 +334,7 @@ impl Zone {
             Zone::TrollCaverns => zone_file!("troll-caverns.txt"),
             Zone::FenmireMarsh => zone_file!("fenmire-marsh.txt"),
             Zone::FrostspinePeaks => zone_file!("frostspine-peaks.txt"),
+            Zone::AshenWastes => zone_file!("ashen-wastes.txt"),
         }
     }
 
@@ -339,6 +349,7 @@ impl Zone {
             Zone::TrollCaverns => (39, 2),
             Zone::FenmireMarsh => (70, 20),
             Zone::FrostspinePeaks => (75, 1),
+            Zone::AshenWastes => (75, 43),
         };
         Pos { x, y }
     }
@@ -365,8 +376,11 @@ impl Zone {
         ];
         const SUNKEN_RUINS: &[Exit] = &[exit(15, 0, Zone::Darkwood, 15, 19), exit(0, 10, Zone::Greenhollow, 33, 11)];
         const TROLL_CAVERNS: &[Exit] = &[exit(12, 15, Zone::Darkwood, 15, 0)];
-        const FENMIRE_MARSH: &[Exit] = &[exit(0, 10, Zone::Darkwood, 29, 10), exit(22, 0, Zone::FrostspinePeaks, 17, 17)];
+        const FENMIRE_MARSH: &[Exit] = &[exit(0, 10, Zone::Darkwood, 29, 10), exit(22, 0, Zone::FrostspinePeaks, 17, 17),
+            exit(31, 21, Zone::AshenWastes, 26, 0),
+        ];
         const FROSTSPINE_PEAKS: &[Exit] = &[exit(17, 17, Zone::FenmireMarsh, 22, 0)];
+        const ASHEN_WASTES: &[Exit] = &[exit(26, 0, Zone::FenmireMarsh, 31, 21)];
         match self {
             Zone::Bramblewick => BRAMBLEWICK,
             Zone::Greenhollow => GREENHOLLOW,
@@ -375,6 +389,7 @@ impl Zone {
             Zone::TrollCaverns => TROLL_CAVERNS,
             Zone::FenmireMarsh => FENMIRE_MARSH,
             Zone::FrostspinePeaks => FROSTSPINE_PEAKS,
+            Zone::AshenWastes => ASHEN_WASTES,
         }
     }
 
@@ -405,6 +420,7 @@ impl Zone {
             Zone::TrollCaverns => 7,
             Zone::FenmireMarsh => 9,
             Zone::FrostspinePeaks => 11,
+            Zone::AshenWastes => 13,
         }
     }
 
@@ -417,6 +433,7 @@ impl Zone {
             Zone::TrollCaverns => "Danger: deadly",
             Zone::FenmireMarsh => "Danger: dire",
             Zone::FrostspinePeaks => "Danger: extreme",
+            Zone::AshenWastes => "Danger: infernal",
         }
     }
 
@@ -430,6 +447,7 @@ impl Zone {
             Zone::TrollCaverns => &["Cave Troll", "Orc Brute"],
             Zone::FenmireMarsh => &["Marsh Leech", "Bog Wraith"],
             Zone::FrostspinePeaks => &["Yeti", "Ice Wyrm"],
+            Zone::AshenWastes => &["Fire Imp", "Salamander"],
         }
     }
 
@@ -452,6 +470,7 @@ impl Zone {
             Zone::TrollCaverns => 3,
             Zone::FenmireMarsh => 6,
             Zone::FrostspinePeaks => 5,
+            Zone::AshenWastes => 6,
         }
     }
 }
@@ -515,6 +534,7 @@ impl Villager {
                 "The Sunken Ruins were once Castle Velmora, until the river turned. Old bones guard it still.",
                 "East of the Darkwood lies Fenmire, where the Hush pools like fog. Keep to the boardwalks. The bog swallows boots, and wraiths are patient.",
                 "North of the marsh the land climbs into the Frostspine. The lakes up there freeze smooth as glass. Step onto one and you won't stop until something stops you.",
+                "South of the marsh, the ground itself burns. They call it the Ashen Wastes. Keep to the cinder road, or the heat will flay you thin.",
             ],
         }
     }
@@ -632,6 +652,11 @@ impl World {
     /// Whether the hero is wading through bog, so monsters get two moves for each of their steps.
     pub fn mired(&self) -> bool {
         self.tile(self.hero) == Tile::Bog
+    }
+
+    /// Whether the hero is standing on scorching ash, which burns them with every step.
+    pub fn scorching(&self) -> bool {
+        self.tile(self.hero) == Tile::Ash
     }
 
     /// Whether the hero is facing a waystone, and so can travel.
@@ -1143,6 +1168,19 @@ mod tests {
                 assert!(can_return.contains(pos), "stuck at {pos:?} in {}", zone.name());
             }
         }
+    }
+
+    #[test]
+    fn ash_scorches_but_the_cinder_road_is_cool() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::AshenWastes, Pos { x: 26, y: 0 }, &mut rng);
+        assert!(!world.scorching());
+        world.roamers.clear();
+        world.hero = Pos { x: 27, y: 6 };
+        assert_eq!(world.tile(world.hero), Tile::Ash);
+        assert!(world.scorching());
+        assert!(!Tile::Lava.walkable());
     }
 
     #[test]

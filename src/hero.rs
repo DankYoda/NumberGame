@@ -11,6 +11,8 @@ const MAX_DODGE: f32 = 0.30;
 /// Gained every level up.
 pub const HP_PER_LEVEL: u32 = 8;
 pub const STRENGTH_PER_LEVEL: u32 = 2;
+/// Fraction of max HP the heat of the Ashen Wastes burns away with each step across open ash.
+pub const HEAT_BURN: f32 = 0.02;
 
 /// XP needed to go from `level` to `level + 1`.
 pub fn xp_to_next_level(level: u32) -> u32 {
@@ -167,6 +169,15 @@ impl Hero {
         self.hp = self.hp.saturating_sub(amount);
     }
 
+    /// Burns away a little HP for a step across scorching ash. The heat wears you down but never
+    /// finishes you off: it stops at 1 HP. Returns how much was lost.
+    pub fn scorch(&mut self) -> u32 {
+        let burn = ((self.max_hp as f32 * HEAT_BURN).round() as u32).max(1);
+        let lost = burn.min(self.hp.saturating_sub(1));
+        self.hp -= lost;
+        lost
+    }
+
     /// Heals up to `amount`, never above max HP. Returns how much was actually restored.
     pub fn heal(&mut self, amount: u32) -> u32 {
         let before = self.hp;
@@ -179,6 +190,19 @@ impl Hero {
 mod tests {
     use super::*;
     use crate::gear::Rarity;
+
+    #[test]
+    fn heat_wears_you_down_but_never_kills() {
+        let mut hero = Hero::new(&mut rand::rng());
+        hero.max_hp = 200;
+        hero.hp = 200;
+        assert_eq!(hero.scorch(), 4);
+        assert_eq!(hero.hp, 196);
+        hero.hp = 3;
+        assert_eq!(hero.scorch(), 2);
+        assert_eq!(hero.scorch(), 0);
+        assert_eq!(hero.hp, 1);
+    }
 
     fn sword(name: &str) -> Weapon {
         Weapon { name: name.into(), kind: "Sword".into(), hands: 1, range: 0.0, attack_speed: 1.0, rarity: Rarity::Common }

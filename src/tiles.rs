@@ -23,6 +23,7 @@ enum Biome {
     Cavern,
     Marsh,
     Snow,
+    Ash,
 }
 
 impl Biome {
@@ -34,6 +35,7 @@ impl Biome {
                 Tile::Cave => return Biome::Cavern,
                 Tile::Marsh | Tile::Bog => return Biome::Marsh,
                 Tile::Snow | Tile::Ice => return Biome::Snow,
+                Tile::Ash | Tile::Lava => return Biome::Ash,
                 Tile::Forest => forest = true,
                 Tile::Ruins => ruins = true,
                 _ => {}
@@ -308,6 +310,8 @@ fn map_color(tile: Tile) -> Color {
         Tile::Boardwalk => 0x8a6a42,
         Tile::Snow => 0xe2e8f0,
         Tile::Ice => 0x93c5e8,
+        Tile::Ash => 0x5f5955,
+        Tile::Lava => 0xea580c,
         Tile::Road => 0xb89462,
         Tile::Bridge => 0x9a6a3a,
         Tile::Cobbles | Tile::Well => 0x8f877b,
@@ -543,6 +547,8 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, pos
         Tile::Boardwalk => draw_boardwalk(&mut p),
         Tile::Snow => snow(&mut p),
         Tile::Ice => draw_ice(&mut p),
+        Tile::Ash => ash(&mut p),
+        Tile::Lava => draw_lava(&mut p),
         Tile::Road => draw_road(&mut p),
         Tile::Bridge => draw_bridge(&mut p),
         Tile::Water => draw_water(&mut p),
@@ -733,17 +739,21 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
         Tile::Marsh => (rgb(0x4f6b3a), rgb(0x3d5530)),
         Tile::Bog => (rgb(0x4a3f2a), rgb(0x3b3222)),
         Tile::Snow | Tile::Ice => (rgb(0xe8eef5), rgb(0xc9d6e4)),
+        Tile::Ash => (rgb(0x5f5955), rgb(0x47423f)),
+        Tile::Lava => (rgb(0x7f1d1d), rgb(0xea580c)),
         Tile::Water => (rgb(0x93734a), rgb(0x755e3b)),
         Tile::Tree => match biome {
             Biome::Forest => (rgb(0x2f5d22), rgb(0x244a1a)),
             Biome::Ruins => (rgb(0x8a8580), rgb(0x6e6a65)),
             Biome::Marsh => (rgb(0x4f6b3a), rgb(0x3d5530)),
             Biome::Snow => (rgb(0xe8eef5), rgb(0xc9d6e4)),
+            Biome::Ash => (rgb(0x5f5955), rgb(0x47423f)),
             _ => (rgb(0x5b9a35), rgb(0x4a8229)),
         },
         Tile::Mountain => match biome {
             Biome::Cavern => (rgb(0x3a2e28), rgb(0x2b211c)),
             Biome::Snow => (rgb(0xe8eef5), rgb(0xc9d6e4)),
+            Biome::Ash => (rgb(0x5f5955), rgb(0x47423f)),
             _ => (rgb(0x6c6660), rgb(0x4e4944)),
         },
         _ => (rgb(0x93734a), rgb(0x7d613c)),
@@ -933,6 +943,7 @@ fn draw_water(p: &mut Painter) {
             Biome::Cavern => rgb(0x3a2e28),
             Biome::Marsh => rgb(0x4f6b3a),
             Biome::Snow => rgb(0xe8eef5),
+            Biome::Ash => rgb(0x5f5955),
             _ => rgb(0x5b9a35),
         };
         (land, rgb(0xa68b5b), rgb(0x755e3b))
@@ -1171,6 +1182,11 @@ fn draw_tree(p: &mut Painter) {
             snow(p);
             p.grid_flipped(&PINE, SNOWY_TREE_LEGEND, flipped);
         }
+        // Burnt-out snags, still smouldering.
+        Biome::Ash => {
+            ash(p);
+            p.grid_flipped(&SNAG, CHARRED_LEGEND, flipped);
+        }
         _ => {
             grass(p);
             p.grid_flipped(&OAK, TREE_LEGEND, flipped);
@@ -1194,11 +1210,14 @@ fn draw_mountain(p: &mut Painter) {
             Biome::Ruins => draw_ruins(p),
             Biome::Marsh => marsh(p),
             Biome::Snow => snow(p),
+            Biome::Ash => ash(p),
             _ => grass(p),
         }
     }
     let flipped = hash(p.pos, 83) % 2 == 0;
-    p.grid_flipped(&MOUNTAIN, MOUNTAIN_LEGEND, flipped);
+    // Basalt with glowing embers in the wastes; snow-capped rock everywhere else.
+    let legend = if p.biome == Biome::Ash { BASALT_LEGEND } else { MOUNTAIN_LEGEND };
+    p.grid_flipped(&MOUNTAIN, legend, flipped);
     if p.neighbor(0, 1) != Tile::Mountain {
         p.scatter(88, 4, 2, 1, rgb(0x57524c));
     }
@@ -1286,6 +1305,7 @@ fn draw_waystone(p: &mut Painter) {
             Biome::Meadow => grass(p),
             Biome::Marsh => marsh(p),
             Biome::Snow => snow(p),
+            Biome::Ash => ash(p),
         }
     }
     // Small oval stone dais beneath the waystone.
@@ -1298,6 +1318,42 @@ fn grass(p: &mut Painter) {
     p.fill(rgb(0x5b9a35));
     p.scatter(10, 10, 1, 2, rgb(0x4a8229));
     p.scatter(11, 5, 1, 1, rgb(0x74b84a));
+}
+
+/// Grey ash over cinders, with the odd ember still glowing.
+fn ash(p: &mut Painter) {
+    p.fill(rgb(0x5f5955));
+    p.scatter(60, 8, 1, 1, rgb(0x47423f));
+    p.scatter(61, 4, 2, 1, rgb(0x726b66));
+    if hash(p.pos, 62).is_multiple_of(3) {
+        p.scatter(63, 1, 1, 1, rgb(0xf97316));
+    }
+}
+
+/// Molten rock: churning orange under a cracked dark crust, glowing brighter at its banks.
+fn draw_lava(p: &mut Painter) {
+    p.fill(rgb(0xdc2626));
+    p.scatter(64, 5, 3, 2, rgb(0xf97316));
+    p.scatter(65, 3, 2, 1, rgb(0xfde047));
+    p.scatter(66, 3, 3, 1, rgb(0x7f1d1d));
+    let bank = |t: Tile| t != Tile::Lava;
+    let (crust, glow) = (rgb(0x3a2a26), rgb(0xfb923c));
+    if bank(p.neighbor(0, -1)) {
+        p.rect(0, 0, 16, 1, crust);
+        p.rect(0, 1, 16, 1, glow);
+    }
+    if bank(p.neighbor(0, 1)) {
+        p.rect(0, 15, 16, 1, crust);
+        p.rect(0, 14, 16, 1, glow);
+    }
+    if bank(p.neighbor(-1, 0)) {
+        p.rect(0, 0, 1, 16, crust);
+        p.rect(1, 0, 1, 16, glow);
+    }
+    if bank(p.neighbor(1, 0)) {
+        p.rect(15, 0, 1, 16, crust);
+        p.rect(14, 0, 1, 16, glow);
+    }
 }
 
 /// Wind-packed snow with soft blue shadows and the odd glint.
@@ -1472,6 +1528,22 @@ const SNOWY_TREE_LEGEND: Legend = &[
     ('s', rgb(0xb8c7d9)), // blue shadow on the snow
 ];
 
+/// The snag, burnt black with embers in its cracks.
+const CHARRED_LEGEND: Legend = &[
+    ('t', rgb(0x2b2622)), // charred wood
+    ('T', rgb(0x171412)), // shaded char
+    ('m', rgb(0xf97316)), // embers
+    ('s', rgb(0x3a3532)), // shadow on the ash
+];
+
+/// Mountains as dark basalt, glowing where snow would lie.
+const BASALT_LEGEND: Legend = &[
+    ('r', rgb(0x3f3a37)), // basalt
+    ('R', rgb(0x5a5450)), // lit basalt
+    ('w', rgb(0xf97316)), // ember glow
+    ('k', rgb(0x1f1b19)), // crevice
+];
+
 const SNAG_LEGEND: Legend = &[
     ('t', rgb(0x5a4a36)), // dead wood
     ('T', rgb(0x3a2e22)), // shaded wood
@@ -1621,7 +1693,7 @@ mod tests {
 
     #[test]
     fn tile_grids_are_16_by_16_and_fully_colored() {
-        for (grid, legend) in [(&OAK, TREE_LEGEND), (&PINE, TREE_LEGEND), (&MOUNTAIN, MOUNTAIN_LEGEND), (&WELL, WELL_LEGEND), (&WAKING_DOOR, WAKING_DOOR_LEGEND), (&WAYSTONE, WAYSTONE_LEGEND), (&SNAG, SNAG_LEGEND), (&PINE, SNOWY_TREE_LEGEND)] {
+        for (grid, legend) in [(&OAK, TREE_LEGEND), (&PINE, TREE_LEGEND), (&MOUNTAIN, MOUNTAIN_LEGEND), (&WELL, WELL_LEGEND), (&WAKING_DOOR, WAKING_DOOR_LEGEND), (&WAYSTONE, WAYSTONE_LEGEND), (&SNAG, SNAG_LEGEND), (&PINE, SNOWY_TREE_LEGEND), (&SNAG, CHARRED_LEGEND), (&MOUNTAIN, BASALT_LEGEND)] {
             for line in grid {
                 assert_eq!(line.chars().count(), SIZE, "{line:?}");
                 for ch in line.chars().filter(|&c| c != TRANSPARENT) {
@@ -1663,6 +1735,7 @@ mod tests {
         assert_eq!(Biome::of(Zone::TrollCaverns.map()), Biome::Cavern);
         assert_eq!(Biome::of(Zone::FenmireMarsh.map()), Biome::Marsh);
         assert_eq!(Biome::of(Zone::FrostspinePeaks.map()), Biome::Snow);
+        assert_eq!(Biome::of(Zone::AshenWastes.map()), Biome::Ash);
     }
 
     #[test]

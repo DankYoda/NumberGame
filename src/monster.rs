@@ -15,6 +15,8 @@ pub const ETHEREAL_DODGE: f64 = 0.25;
 /// How much a frost-scaled monster takes from normal strikes, and from power attacks.
 const FROSTSCALE_STRIKE: f32 = 0.75;
 const FROSTSCALE_POWER: f32 = 1.5;
+/// How hard a volatile monster bursts when it dies, as a multiple of its attack.
+pub const VOLATILE_BURST: f32 = 0.8;
 
 /// What makes each monster fight differently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +37,8 @@ pub enum Quirk {
     Ethereal,
     /// Shrugs off normal strikes, but power attacks crack its scales.
     Frostscaled,
+    /// Bursts into flame when it dies, burning the hero.
+    Volatile,
 }
 
 impl Quirk {
@@ -48,6 +52,7 @@ impl Quirk {
             Quirk::Drains => "Bloodsucker: heals by half the damage it deals",
             Quirk::Ethereal => "Ethereal: a quarter of your blows pass straight through it",
             Quirk::Frostscaled => "Frost-scaled: normal strikes glance off, but Power Attacks crack its scales",
+            Quirk::Volatile => "Volatile: bursts into flame when it dies, burning you",
         }
     }
 }
@@ -78,7 +83,7 @@ struct Template {
     quirk: Quirk,
 }
 
-const BESTIARY: [Template; 9] = [
+const BESTIARY: [Template; 11] = [
     Template { name: "Goblin", hp: 30, attack: 7, armor: 0.0, speed: 12, xp: 10, gold: 12, attack_name: "Stab", heavy_name: "Frenzied Stab", quirk: Quirk::Thief },
     Template { name: "Skeleton", hp: 36, attack: 8, armor: 2.0, speed: 9, xp: 12, gold: 8, attack_name: "Rusty Slash", heavy_name: "Bone Crush", quirk: Quirk::Brittle },
     Template { name: "Dire Wolf", hp: 32, attack: 9, armor: 0.0, speed: 18, xp: 15, gold: 10, attack_name: "Bite", heavy_name: "Savage Maul", quirk: Quirk::Pouncer },
@@ -88,6 +93,8 @@ const BESTIARY: [Template; 9] = [
     Template { name: "Bog Wraith", hp: 34, attack: 11, armor: 0.0, speed: 14, xp: 28, gold: 18, attack_name: "Chill Touch", heavy_name: "Drowning Wail", quirk: Quirk::Ethereal },
     Template { name: "Yeti", hp: 70, attack: 13, armor: 2.0, speed: 9, xp: 40, gold: 30, attack_name: "Maul", heavy_name: "Avalanche Slam", quirk: Quirk::Berserker },
     Template { name: "Ice Wyrm", hp: 56, attack: 14, armor: 5.0, speed: 11, xp: 45, gold: 34, attack_name: "Frost Bite", heavy_name: "Frost Breath", quirk: Quirk::Frostscaled },
+    Template { name: "Fire Imp", hp: 48, attack: 16, armor: 1.0, speed: 16, xp: 50, gold: 40, attack_name: "Firebolt", heavy_name: "Inferno Burst", quirk: Quirk::Volatile },
+    Template { name: "Salamander", hp: 80, attack: 15, armor: 4.0, speed: 8, xp: 55, gold: 42, attack_name: "Searing Bite", heavy_name: "Tail Lash", quirk: Quirk::Regenerates },
 ];
 
 /// Every monster's name, in bestiary order.

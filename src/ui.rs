@@ -104,7 +104,11 @@ impl Game {
                 if !matches!(self.screen, Screen::World) {
                     return;
                 }
+                let before = (self.world.zone, self.world.hero);
                 let event = self.world.step(dir, &mut rand::rng());
+                if (self.world.zone, self.world.hero) != before && self.world.scorching() {
+                    self.hero.scorch();
+                }
                 self.handle_world_event(event);
             }
             Message::Interact => {
@@ -399,6 +403,9 @@ fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String]) -> Element<'
     if world.mired() {
         place = place.push(text("Wading through bog: monsters move twice as fast").size(12).color(Color::from_rgb8(0xc0, 0x8a, 0x4a)));
     }
+    if world.scorching() {
+        place = place.push(text("Scorching ash: every step burns you. The cinder road is cool.").size(12).color(Color::from_rgb8(0xf9, 0x73, 0x16)));
+    }
     let header = row![
         place,
         space::horizontal(),
@@ -432,7 +439,8 @@ fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String]) -> Element<'
          Roads are safe. Press space to talk to the villager you're facing or look at things, and walk into doors to go inside. Rest at the inn to heal. \
          Follow a road off the edge of the map to reach the next area. Press M for the world map and I for your bag. Press space at a waystone to light it, and travel between lit waystones. \
          Bog is slow going: monsters get two moves for each step you take through it. \
-         Ice is slippery: step onto it and you slide until something stops you.",
+         Ice is slippery: step onto it and you slide until something stops you. \
+         Ash is scorching: each step across it burns a little HP, though the heat never finishes you off.",
     )
     .size(12);
 

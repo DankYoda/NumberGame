@@ -2,7 +2,7 @@ use rand::Rng;
 
 use crate::gear::{Item, CATALOG};
 use crate::hero::Hero;
-use crate::monster::{Intent, Monster, Quirk, DRAIN_FRACTION, ETHEREAL_DODGE};
+use crate::monster::{Intent, Monster, Quirk, DRAIN_FRACTION, ETHEREAL_DODGE, VOLATILE_BURST};
 use crate::shop::{Pack, Supply, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
 use crate::status::Effect;
 
@@ -506,7 +506,7 @@ impl Battle {
     }
 
     /// Status effects and monster passives, then pick (and telegraph) the next move.
-    fn end_turn(&mut self, hero: &Hero, rng: &mut impl Rng) {
+    fn end_turn(&mut self, hero: &mut Hero, rng: &mut impl Rng) {
         self.defending = false;
         if self.outcome.is_some() {
             return;
@@ -536,7 +536,7 @@ impl Battle {
     }
 
     /// Ends the battle if someone is down. Returns true if it's over.
-    fn check_outcome(&mut self, hero: &Hero, rng: &mut impl Rng) -> bool {
+    fn check_outcome(&mut self, hero: &mut Hero, rng: &mut impl Rng) -> bool {
         if self.outcome.is_some() {
             return true;
         }
@@ -547,6 +547,14 @@ impl Battle {
             self.outcome = Some(Outcome::Won);
             self.gold = self.monster.roll_gold(rng);
             self.log.push(format!("The {} is defeated! You gain {} XP and {} gold.", self.monster.name, self.monster.xp, self.gold));
+            if self.monster.quirk == Quirk::Volatile {
+                // The burst singes but never kills: the fight is already won.
+                let burst = ((self.monster.attack as f32 * VOLATILE_BURST).round() as u32).min(hero.hp.saturating_sub(1));
+                if burst > 0 {
+                    self.hit_hero(hero, burst);
+                    self.log.push(format!("The {} bursts into flame as it falls! You take {burst} damage.", self.monster.name));
+                }
+            }
             self.loot.push(CATALOG.roll_loot(rng));
             if rng.random_bool(BONUS_LOOT_CHANCE) {
                 self.loot.push(CATALOG.roll_loot(rng));
@@ -711,6 +719,26 @@ mod tests {
     }
 
     #[test]
+    fn volatile_monsters_burst_when_they_die_but_never_kill() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        hero.max_hp = 1_000;
+        hero.hp = 1_000;
+        let mut battle = Battle::new(&hero, Monster::spawn(&["Fire Imp"], 0, &mut rng), Pack::default());
+        battle.monster.hp = 0;
+        assert!(battle.check_outcome(&mut hero, &mut rng));
+        assert_eq!(battle.outcome, Some(Outcome::Won));
+        assert_eq!(hero.hp, 1_000 - (16.0 * VOLATILE_BURST).round() as u32);
+
+        // Down to the last few HP, the burst leaves the hero standing.
+        let mut battle = Battle::new(&hero, Monster::spawn(&["Fire Imp"], 0, &mut rng), Pack::default());
+        hero.hp = 3;
+        battle.monster.hp = 0;
+        battle.check_outcome(&mut hero, &mut rng);
+        assert_eq!((battle.outcome, hero.hp), (Some(Outcome::Won), 1));
+    }
+
+    #[test]
     fn guarding_stops_a_potion_theft() {
         let mut rng = rand::rng();
         let mut hero = Hero::new(&mut rng);
@@ -777,7 +805,7 @@ mod tests {
         battle.inflict(Effect::Pin, 10);
         assert_eq!(battle.intent, Intent::Light);
         // Still pinned for the next turn's pick.
-        battle.end_turn(&hero, &mut rng);
+        battle.end_turn(&mut hero, &mut rng);
         assert_eq!(battle.intent, Intent::Light);
     }
 
@@ -789,7 +817,7 @@ mod tests {
         battle.inflict(Effect::Bleed, 20);
         let hp = battle.monster.hp;
         for _ in 0..5 {
-            battle.end_turn(&hero, &mut rng);
+            battle.end_turn(&mut hero, &mut rng);
         }
         // Three ticks of 6 (30% of 20), plus whatever a regenerating monster might heal (none at 0 wins).
         assert_eq!(hp - battle.monster.hp, 18);

@@ -27,6 +27,7 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 | Troll Caverns (north of the Darkwood, through the mountains) | Cave Troll, Orc Brute | +70% |
 | Fenmire Marsh (east of the Darkwood) | Marsh Leech, Bog Wraith | +90% |
 | Frostspine Peaks (north of Fenmire, up the boardwalk) | Yeti, Ice Wyrm | +110% |
+| Ashen Wastes (south of Fenmire, down the boardwalk) | Fire Imp, Salamander | +130% |
 
 - In Fenmire Marsh, keep to the boardwalks if you can. Wading through bog is so slow that monsters
   get two moves for every step you take. Marsh Leeches heal by draining you, and a quarter of your
@@ -34,6 +35,9 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 - In the Frostspine Peaks, frozen lakes are slippery: step onto the ice and you slide until something
   stops you, whether that's the far shore, a rock, or a monster. Yetis fly into a rage when hurt, and
   Ice Wyrms shrug off normal strikes but crack under Power Attacks.
+- In the Ashen Wastes, the ground burns: every step across open ash costs 2% of your max HP (the heat
+  never takes your last point). The cinder road is cool. Fire Imps burst into flame when they die,
+  and Salamanders regrow what you cut off.
 
 - Every area has a **waystone**. Face it and press **space** to light it. From any lit waystone you can
   travel to any other lit one.

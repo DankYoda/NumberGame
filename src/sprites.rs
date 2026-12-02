@@ -677,6 +677,8 @@ pub fn monster(name: &str) -> Option<Sprite> {
         "Bog Wraith" => (&BOG_WRAITH, WRAITH_LEGEND),
         "Yeti" => (&YETI, YETI_LEGEND),
         "Ice Wyrm" => (&ICE_WYRM, WYRM_LEGEND),
+        "Fire Imp" => (&FIRE_IMP, IMP_LEGEND),
+        "Salamander" => (&SALAMANDER, SALAMANDER_LEGEND),
         _ => return None,
     };
     Some(Sprite::blank().paint(grid, legend, Color::BLACK))
@@ -940,6 +942,64 @@ const ICE_WYRM: Grid = [
     "...........dd...",
 ];
 
+const IMP_LEGEND: Legend = &[
+    ('r', rgb(0xdc2626)), // red skin
+    ('R', rgb(0x991b1b)), // shaded skin
+    ('o', rgb(0xf97316)), // flame
+    ('y', rgb(0xfde047)), // flame tip
+    ('e', rgb(0xfef08a)), // glowing eye
+    ('k', rgb(0x1c1917)), // horns and mouth
+];
+
+#[rustfmt::skip]
+const FIRE_IMP: Grid = [
+    "......y..y......",
+    ".....oy..yo.....",
+    ".....oo..oo.....",
+    "....kRrrrrRk....",
+    "....RrerrerR....",
+    "....RrrkkrrR....",
+    ".....RrrrrR.....",
+    "..o.rrrrrrrr.o..",
+    ".oyrrRrrrrRrryo.",
+    "..o.rrrrrrrr.o..",
+    "....rRrrrrRr....",
+    ".....rr..rr.....",
+    ".....rr..rr.....",
+    "....RR....RR....",
+    "......oyyo......",
+    ".......oo.......",
+];
+
+const SALAMANDER_LEGEND: Legend = &[
+    ('s', rgb(0xea580c)), // scales
+    ('S', rgb(0x9a3412)), // shaded scales
+    ('b', rgb(0xfdba74)), // belly
+    ('k', rgb(0x1c1917)), // spots and mouth
+    ('e', rgb(0xfde047)), // eye
+    ('f', rgb(0xfbbf24)), // flame on the tail
+];
+
+#[rustfmt::skip]
+const SALAMANDER: Grid = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "..........sss...",
+    ".........ssesss.",
+    "..ff.....ssssssk",
+    ".fsf..sSsssssbb.",
+    "..ssSsskssSsbbb.",
+    "...sssssssssbb..",
+    "....SsbbbbbsS...",
+    "....s.s...s.s...",
+    "...ss.ss.ss.ss..",
+    "................",
+    "................",
+    "................",
+];
+
 // ============================================================================
 // Villagers
 // ============================================================================
@@ -1076,6 +1136,8 @@ mod tests {
             ("bog wraith", &BOG_WRAITH, WRAITH_LEGEND),
             ("yeti", &YETI, YETI_LEGEND),
             ("ice wyrm", &ICE_WYRM, WYRM_LEGEND),
+            ("fire imp", &FIRE_IMP, IMP_LEGEND),
+            ("salamander", &SALAMANDER, SALAMANDER_LEGEND),
             ("badger", &BADGER, BADGER_LEGEND),
             ("hare", &HARE, HARE_LEGEND),
             ("owl", &OWL, OWL_LEGEND),
