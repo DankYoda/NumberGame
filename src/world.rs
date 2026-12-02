@@ -232,6 +232,15 @@ impl Region {
         }
     }
 
+    /// A monster that always lives here. Whenever the region gets a new monster and this one
+    /// isn't around, it's this one.
+    fn guardian(self) -> Option<&'static str> {
+        match self {
+            Region::Caverns => Some("Cave Troll"),
+            _ => None,
+        }
+    }
+
     /// How many monsters roam here at once.
     fn population(self) -> usize {
         match self {
@@ -483,7 +492,11 @@ impl World {
             return;
         }
         let pos = spots[rng.random_range(0..spots.len())];
-        let monster = Monster::spawn(region.monsters(), region.danger(), rng);
+        let missing_guardian = region.guardian().filter(|&name| !self.roamers.iter().any(|m| m.home == region && m.monster.name == name));
+        let monster = match missing_guardian {
+            Some(name) => Monster::spawn(&[name], region.danger(), rng),
+            None => Monster::spawn(region.monsters(), region.danger(), rng),
+        };
         self.roamers.push(Roamer { pos, home: region, monster });
     }
 
@@ -555,6 +568,27 @@ mod tests {
         // Open meadow: the hero steps right, next to the goblin, and it pounces on them.
         let mut world = world_with_one_monster(Pos { x: 3, y: 5 }, Pos { x: 5, y: 5 });
         assert!(matches!(world.step(Dir::Right, &mut rng), Event::Encounter { ambush: true, .. }));
+    }
+
+    fn has_a_troll(world: &World) -> bool {
+        world.roamers.iter().any(|m| m.home == Region::Caverns && m.monster.name == "Cave Troll")
+    }
+
+    #[test]
+    fn a_cave_troll_always_lives_in_the_caverns() {
+        let mut rng = rand::rng();
+        for _ in 0..50 {
+            assert!(has_a_troll(&World::new(&mut rng)));
+        }
+    }
+
+    #[test]
+    fn a_slain_cave_troll_comes_back() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.roamers.retain(|m| m.monster.name != "Cave Troll");
+        world.spawn_in(Region::Caverns, &mut rng);
+        assert!(has_a_troll(&world));
     }
 
     #[test]
