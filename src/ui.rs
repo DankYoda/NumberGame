@@ -1,15 +1,22 @@
 use iced::widget::{button, column, container, progress_bar, row, scrollable, space, text, Column};
-use iced::{Center, Color, Element, Fill, Theme};
+use iced::time::{self, Duration, Instant};
+use iced::widget::stack;
+use iced::{Center, Color, Element, Fill, Subscription, Theme};
 
 use crate::battle::{
-    Action, Battle, Outcome, ATTACK_STAMINA_GAIN, BRACE_BONUS, DEFEND_STAMINA_GAIN, MAX_STAMINA, POWER_ATTACK_ACCURACY,
+    Action, Battle, Outcome, Target, ATTACK_STAMINA_GAIN, BRACE_BONUS, DEFEND_STAMINA_GAIN, MAX_STAMINA, POWER_ATTACK_ACCURACY,
     POWER_ATTACK_COST, POWER_ATTACK_MULTIPLIER, RETREAT_COST,
 };
 use crate::gear::{Item, Rarity, Slot};
 use crate::hero::{Hero, Stats, HP_PER_LEVEL, STRENGTH_PER_LEVEL};
 use crate::monster::Intent;
+use crate::popups::Popups;
+use crate::sprites::{self, Sprite, SIZE};
 
 const LOG_LINES_SHOWN: usize = 9;
+/// Screen pixels per sprite pixel.
+const SPRITE_SCALE: f32 = 5.0;
+const COMBATANT_WIDTH: f32 = 380.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -22,6 +29,8 @@ pub enum Message {
     Unequip(Slot),
     Drop(usize),
     NewGame,
+    /// Animation clock, only running while hit flashes or damage numbers are showing.
+    Tick(Instant),
 }
 
 pub enum Screen {
@@ -34,11 +43,20 @@ pub struct Game {
     hero: Hero,
     wins: u32,
     screen: Screen,
+    /// Hit flashes and floating damage numbers.
+    popups: Popups,
+    now: Instant,
 }
 
 impl Default for Game {
     fn default() -> Self {
-        Game { hero: Hero::new(&mut rand::rng()), wins: 0, screen: Screen::Camp { found: Vec::new(), level_ups: Vec::new() } }
+        Game {
+            hero: Hero::new(&mut rand::rng()),
+            wins: 0,
+            screen: Screen::Camp { found: Vec::new(), level_ups: Vec::new() },
+            popups: Popups::default(),
+            now: Instant::now(),
+        }
     }
 }
 
@@ -52,6 +70,8 @@ impl Game {
             Message::Act(action) => {
                 if let Screen::Battle(battle) = &mut self.screen {
                     battle.take_turn(&mut self.hero, action);
+                    self.now = Instant::now();
+                    self.popups.add_hits(&battle.hits, self.now);
                 }
             }
             Message::ReturnToCamp => {
@@ -62,6 +82,7 @@ impl Game {
                         let level_ups = self.hero.gain_xp(battle.monster.xp);
                         self.wins += 1;
                         self.screen = Screen::Camp { found, level_ups };
+                        self.popups.clear();
                     }
                 }
             }
@@ -69,13 +90,25 @@ impl Game {
             Message::Unequip(slot) => self.hero.unequip(slot),
             Message::Drop(index) => self.hero.drop_from_bag(index),
             Message::NewGame => *self = Game::default(),
+            Message::Tick(now) => {
+                self.now = now;
+                self.popups.tick(now);
+            }
+        }
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        if self.popups.is_active() {
+            time::every(Duration::from_millis(30)).map(Message::Tick)
+        } else {
+            Subscription::none()
         }
     }
 
     pub fn view(&self) -> Element<'_, Message> {
         let content = match &self.screen {
             Screen::Camp { found, level_ups } => camp_view(&self.hero, self.wins, found, level_ups),
-            Screen::Battle(battle) => battle_view(&self.hero, battle, self.wins),
+            Screen::Battle(battle) => battle_view(&self.hero, battle, self.wins, &self.popups, self.now),
         };
         container(content).padding(24).width(Fill).height(Fill).into()
     }
@@ -113,7 +146,8 @@ fn camp_view<'a>(hero: &'a Hero, wins: u32, found: &'a [Item], level_ups: &[u32]
     }
 
     let xp_needed = hero.xp_to_next_level();
-    page = page.push(panel(
+    page = page.push(panel(row![
+        sprites::hero(hero).view(SPRITE_SCALE),
         column![
             text(format!("Hero · Level {}", hero.level)).size(18),
             stats_line(hero.max_hp, &hero.stats()),
@@ -125,7 +159,9 @@ fn camp_view<'a>(hero: &'a Hero, wins: u32, found: &'a [Item], level_ups: &[u32]
             .align_y(Center),
         ]
         .spacing(8),
-    ));
+    ]
+    .spacing(14)
+    .align_y(Center)));
 
     let equipped = [Slot::Weapon, Slot::Armor, Slot::Helmet].map(|slot| {
         let details: Element<'_, Message> = match hero.equipped(slot) {
@@ -206,7 +242,7 @@ fn stat_changes(current: &Stats, new: &Stats) -> String {
 // Battle
 // ============================================================================
 
-fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a, Message> {
+fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32, popups: &Popups, now: Instant) -> Element<'a, Message> {
     let monster = &battle.monster;
     let mut monster_info = format!("Battle {} · {} XP\n{}", wins + 1, monster.xp, monster.quirk.description());
     if monster.enraged {
@@ -216,7 +252,11 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a,
     if !statuses.is_empty() {
         monster_info += &format!("\n{}", statuses.join(" · "));
     }
-    let monster_panel = combatant_panel(monster.name.clone(), monster_info, monster.hp, monster.max_hp);
+    let monster_sprite = sprites::monster(&monster.name).map(|sprite| {
+        let sprite = if monster.enraged { sprite.tint(Color::from_rgb8(0xdc, 0x26, 0x26), 0.35) } else { sprite };
+        animated_sprite(sprite, Target::Monster, popups, now)
+    });
+    let monster_panel = combatant_panel(monster.name.clone(), monster_info, monster.hp, monster.max_hp, monster_sprite, true);
     let monster_side: Element<'_, Message> = if battle.outcome.is_none() {
         let color = match battle.intent {
             _ if monster.statuses.stunned => Color::from_rgb8(0x3f, 0xb9, 0x50),
@@ -226,7 +266,7 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a,
         };
         let intent = text(format!("Next: {}", monster.telegraph(battle.intent))).size(15).color(color);
         let intent = column![intent, distance_line(hero, battle)].spacing(4);
-        column![monster_panel, intent].spacing(6).width(340).into()
+        column![monster_panel, intent].spacing(6).width(COMBATANT_WIDTH).into()
     } else {
         monster_panel
     };
@@ -238,7 +278,7 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a,
     if battle.braced {
         hero_info += &format!("\nBraced: next strike +{:.0}%", (BRACE_BONUS - 1.0) * 100.0);
     }
-    let hero_panel = combatant_panel(hero_name, hero_info, hero.hp, hero.max_hp);
+    let hero_panel = combatant_panel(hero_name, hero_info, hero.hp, hero.max_hp, Some(animated_sprite(sprites::hero(hero), Target::Hero, popups, now)), false);
 
     let log_lines = battle.log.iter().rev().take(LOG_LINES_SHOWN).rev().map(|line| text(line).size(14).into());
     let log = container(Column::with_children(log_lines).spacing(2))
@@ -337,6 +377,8 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a,
     .into()
 }
 
+/// Name, info and HP bar, with an optional sprite beside them. The hero's sprite goes on the
+/// right and the monster's on the left, so they face each other across the screen.
 /// "Distance 2 · You o----o Goblin · in bow range"
 fn distance_line<'a>(hero: &Hero, battle: &Battle) -> Element<'a, Message> {
     let gap = if battle.distance == 0 { "x".to_string() } else { "-".repeat(battle.distance as usize * 3) };
@@ -350,7 +392,14 @@ fn distance_line<'a>(hero: &Hero, battle: &Battle) -> Element<'a, Message> {
     text(format!("Distance {} · You {gap} {} · {status}", battle.distance, battle.monster.name)).size(13).into()
 }
 
-fn combatant_panel<'a>(name: String, subtitle: String, hp: u32, max_hp: u32) -> Element<'a, Message> {
+fn combatant_panel<'a>(
+    name: String,
+    subtitle: String,
+    hp: u32,
+    max_hp: u32,
+    sprite: Option<Element<'a, Message>>,
+    sprite_on_left: bool,
+) -> Element<'a, Message> {
     let ratio = hp as f32 / max_hp as f32;
     let bar_style: fn(&Theme) -> progress_bar::Style = if ratio > 0.5 {
         progress_bar::success
@@ -366,14 +415,26 @@ fn combatant_panel<'a>(name: String, subtitle: String, hp: u32, max_hp: u32) -> 
         progress_bar(0.0..=max_hp as f32, hp as f32).girth(10).style(bar_style),
         text(format!("HP {hp}/{max_hp}")).size(14),
     ]
-    .spacing(6);
+    .spacing(6)
+    .width(Fill);
 
-    container(content).padding(12).width(340).style(container::rounded_box).into()
+    let content: Element<'a, Message> = match sprite {
+        Some(sprite) if sprite_on_left => row![sprite, content].spacing(12).align_y(Center).into(),
+        Some(sprite) => row![content, sprite].spacing(12).align_y(Center).into(),
+        None => content.into(),
+    };
+    container(content).padding(12).width(COMBATANT_WIDTH).style(container::rounded_box).into()
 }
 
 // ============================================================================
 // Shared pieces
 // ============================================================================
+
+/// A battle sprite with its hit flash and floating damage numbers on top.
+fn animated_sprite<'a>(sprite: Sprite, target: Target, popups: &Popups, now: Instant) -> Element<'a, Message> {
+    let sprite = if popups.flashing(target, now) { sprite.tint(Color::WHITE, 0.85) } else { sprite };
+    stack![sprite.view(SPRITE_SCALE), popups.view(target, now, SIZE as f32 * SPRITE_SCALE)].into()
+}
 
 fn panel<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     container(content).padding(14).width(Fill).style(container::rounded_box).into()
@@ -399,7 +460,7 @@ fn item_name<'a>(item: &Item, size: u32) -> Element<'a, Message> {
         .into()
 }
 
-fn rarity_color(rarity: Rarity) -> Color {
+pub fn rarity_color(rarity: Rarity) -> Color {
     match rarity {
         Rarity::Common => Color::from_rgb8(0x9a, 0x9a, 0x9a),
         Rarity::Uncommon => Color::from_rgb8(0x3f, 0xb9, 0x50),

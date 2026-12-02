@@ -62,6 +62,21 @@ pub enum Outcome {
     Lost,
 }
 
+/// Who took a hit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Hero,
+    Monster,
+}
+
+/// One landed hit, in the order it happened this turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hit {
+    pub target: Target,
+    pub damage: u32,
+    pub critical: bool,
+}
+
 pub struct Battle {
     pub monster: Monster,
     pub potions: u32,
@@ -77,6 +92,8 @@ pub struct Battle {
     pub stamina: u32,
     /// Steps between hero and monster. 0 is melee.
     pub distance: u32,
+    /// Every hit landed during the latest turn: strikes, ripostes, and bleeding.
+    pub hits: Vec<Hit>,
     defending: bool,
 }
 
@@ -96,6 +113,7 @@ impl Battle {
             braced: false,
             stamina: STARTING_STAMINA,
             distance: START_DISTANCE,
+            hits: Vec::new(),
             defending: false,
         };
         if Battle::reach(hero) >= START_DISTANCE {
@@ -162,6 +180,7 @@ impl Battle {
         }
 
         let mut rng = rand::rng();
+        self.hits.clear();
         self.turn += 1;
         self.log.push(format!("--- Turn {} ---", self.turn));
 
@@ -251,7 +270,7 @@ impl Battle {
         }
         let critical = rng.random_bool(CRIT_CHANCE);
         let damage = self.damage_to_monster(if critical { power * 1.5 } else { power }, rng);
-        self.monster.take_damage(damage);
+        self.hit_monster(damage, critical);
         if critical {
             self.log.push("A critical hit!".to_string());
         }
@@ -302,7 +321,7 @@ impl Battle {
         let effectiveness = self.monster.weapon_multiplier(hero.weapon.as_ref());
         let power = hero.stats().attack as f32 * effectiveness * RIPOSTE_POWER;
         let damage = self.damage_to_monster(power, rng);
-        self.monster.take_damage(damage);
+        self.hit_monster(damage, false);
         self.log.push(format!("You riposte for {damage} damage!"));
     }
 
@@ -392,12 +411,22 @@ impl Battle {
             damage *= if self.intent == Intent::Heavy { HEAVY_GUARD } else { GUARD };
         }
         let damage = damage.round().max(1.0) as u32;
-        hero.take_damage(damage);
+        self.hit_hero(hero, damage);
         self.log.push(if self.defending {
             format!("Your guard holds. You take {damage} damage.")
         } else {
             format!("You take {damage} damage.")
         });
+    }
+
+    fn hit_monster(&mut self, damage: u32, critical: bool) {
+        self.monster.take_damage(damage);
+        self.hits.push(Hit { target: Target::Monster, damage, critical });
+    }
+
+    fn hit_hero(&mut self, hero: &mut Hero, damage: u32) {
+        hero.take_damage(damage);
+        self.hits.push(Hit { target: Target::Hero, damage, critical: false });
     }
 
     /// Status effects and monster passives, then pick (and telegraph) the next move.
@@ -409,7 +438,7 @@ impl Battle {
 
         let bleed = self.monster.statuses.bleed_tick();
         if bleed > 0 {
-            self.monster.take_damage(bleed);
+            self.hit_monster(bleed, false);
             self.log.push(format!("The {} bleeds for {bleed} damage.", self.monster.name));
         }
         self.monster.statuses.tick_down();
@@ -700,6 +729,24 @@ mod tests {
         assert!(!battle.point_blank(&hero));
         battle.distance = 0;
         assert!(battle.point_blank(&hero));
+    }
+
+    #[test]
+    fn hits_are_recorded_even_when_healing_outweighs_them() {
+        let mut hero = Hero::new(&mut rand::rng());
+        let mut battle = sturdy_battle(&mut hero);
+        // A potion heals far more than a light attack deals, so HP goes up overall.
+        for _ in 0..20 {
+            battle.intent = Intent::Light;
+            battle.potions = 1;
+            hero.hp = 9_000;
+            battle.take_turn(&mut hero, Action::Potion);
+            if battle.hits.iter().any(|h| h.target == Target::Hero) {
+                assert!(hero.hp > 9_000, "this test needs a turn where healing outweighs the hit");
+                return;
+            }
+        }
+        panic!("the monster never landed a hit in 20 turns");
     }
 
     #[test]
