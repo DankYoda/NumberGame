@@ -29,6 +29,17 @@ pub(crate) const fn rgb(hex: u32) -> Color {
 // Sprite
 // ============================================================================
 
+/// Something to paint pixels onto: the screen, or an image being exported.
+pub trait Surface {
+    fn fill(&mut self, at: Point, size: Size, color: Color);
+}
+
+impl Surface for canvas::Frame {
+    fn fill(&mut self, at: Point, size: Size, color: Color) {
+        self.fill_rectangle(at, size, color);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sprite {
     pixels: [[Option<Color>; SIZE]; SIZE],
@@ -65,12 +76,12 @@ impl Sprite {
         self
     }
 
-    /// Paints the sprite onto `frame` with its top-left corner at `origin`, `px` screen pixels per sprite pixel.
-    pub fn draw(&self, frame: &mut canvas::Frame, origin: Point, px: f32) {
+    /// Paints the sprite onto `surface` with its top-left corner at `origin`, `px` screen pixels per sprite pixel.
+    pub fn draw(&self, surface: &mut dyn Surface, origin: Point, px: f32) {
         for (y, row) in self.pixels.iter().enumerate() {
             for (x, pixel) in row.iter().enumerate() {
                 if let Some(color) = pixel {
-                    frame.fill_rectangle(Point::new(origin.x + x as f32 * px, origin.y + y as f32 * px), Size::new(px, px), *color);
+                    surface.fill(Point::new(origin.x + x as f32 * px, origin.y + y as f32 * px), Size::new(px, px), *color);
                 }
             }
         }

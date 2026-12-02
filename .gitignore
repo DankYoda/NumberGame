@@ -1,2 +1,5 @@
 /target
 .idea/
+
+# Exported with `cargo run -- --export-map`
+world-map.png

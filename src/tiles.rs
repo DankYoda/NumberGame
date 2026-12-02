@@ -8,11 +8,12 @@ use iced::mouse;
 use iced::widget::canvas::{self, Canvas, Frame};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
 
-use crate::sprites::{self, rgb, Grid, Legend, Sprite, SIZE, TRANSPARENT};
+use crate::png;
+use crate::sprites::{self, rgb, Grid, Legend, Sprite, Surface, SIZE, TRANSPARENT};
 use crate::world::{Pos, Tile, World, HEIGHT, WIDTH};
 
 /// Tiles shown across and down. Odd, so the hero can stand in the middle.
-pub const VIEW_COLS: i32 = 13;
+pub const VIEW_COLS: i32 = 17;
 pub const VIEW_ROWS: i32 = 11;
 /// Screen pixels per tile pixel.
 pub const TILE_SCALE: f32 = 3.0;
@@ -69,12 +70,58 @@ impl<Message> canvas::Program<Message> for MapView {
 }
 
 // ============================================================================
+// Exporting the whole map
+// ============================================================================
+
+/// Pixels in memory, for saving to a file.
+struct Image {
+    width: usize,
+    height: usize,
+    rgb: Vec<u8>,
+}
+
+impl Surface for Image {
+    fn fill(&mut self, at: Point, size: Size, color: Color) {
+        let [r, g, b, _] = color.into_rgba8();
+        let (x0, y0) = (at.x.round().max(0.0) as usize, at.y.round().max(0.0) as usize);
+        let x1 = ((at.x + size.width).round() as usize).min(self.width);
+        let y1 = ((at.y + size.height).round() as usize).min(self.height);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = (y * self.width + x) * 3;
+                self.rgb[i..i + 3].copy_from_slice(&[r, g, b]);
+            }
+        }
+    }
+}
+
+/// Saves a picture of the entire world, with everyone in it, as a PNG. `scale` is image pixels per tile pixel.
+pub fn export_png(world: &World, hero: Sprite, path: &std::path::Path, scale: usize) -> std::io::Result<()> {
+    let tile = SIZE * scale;
+    let (width, height) = (WIDTH * tile, HEIGHT * tile);
+    let mut image = Image { width, height, rgb: vec![0; width * height * 3] };
+    let px = scale as f32;
+    let at = |pos: Pos| Point::new((pos.x as usize * tile) as f32, (pos.y as usize * tile) as f32);
+    for y in 0..HEIGHT as i32 {
+        for x in 0..WIDTH as i32 {
+            let pos = Pos { x, y };
+            draw_tile(&mut image, pos, at(pos), px);
+        }
+    }
+    let view = MapView::new(world, hero);
+    for (pos, sprite) in view.others.iter().chain([&view.hero]) {
+        sprite.draw(&mut image, at(*pos), px);
+    }
+    std::fs::write(path, png::encode_rgb(width, height, &image.rgb))
+}
+
+// ============================================================================
 // Painting
 // ============================================================================
 
 /// Draws into one tile's 16x16 square.
 struct Painter<'a> {
-    frame: &'a mut Frame,
+    surface: &'a mut dyn Surface,
     origin: Point,
     px: f32,
     pos: Pos,
@@ -83,7 +130,7 @@ struct Painter<'a> {
 impl Painter<'_> {
     fn rect(&mut self, x: u32, y: u32, w: u32, h: u32, color: Color) {
         let at = Point::new(self.origin.x + x as f32 * self.px, self.origin.y + y as f32 * self.px);
-        self.frame.fill_rectangle(at, Size::new(w as f32 * self.px, h as f32 * self.px), color);
+        self.surface.fill(at, Size::new(w as f32 * self.px, h as f32 * self.px), color);
     }
 
     fn fill(&mut self, color: Color) {
@@ -124,8 +171,8 @@ fn hash(pos: Pos, salt: u32) -> u32 {
     h ^ (h >> 15)
 }
 
-fn draw_tile(frame: &mut Frame, pos: Pos, origin: Point, px: f32) {
-    let mut p = Painter { frame, origin, px, pos };
+fn draw_tile(surface: &mut dyn Surface, pos: Pos, origin: Point, px: f32) {
+    let mut p = Painter { surface, origin, px, pos };
     match World::tile(pos) {
         Tile::Grass | Tile::Lawn => grass(&mut p),
         Tile::Flowers | Tile::FlowerBed => {
