@@ -1,7 +1,7 @@
 use rand::Rng;
 
 use crate::gear::{Armor, Item, Slot, Weapon, CATALOG};
-use crate::shop::{sell_price, Provisions, Supply};
+use crate::shop::{sell_price, Pack, Supply};
 
 const BASE_HP: u32 = 60;
 const BASE_STRENGTH: u32 = 4;
@@ -60,14 +60,14 @@ pub struct Hero {
     pub helmet: Option<Armor>,
     pub bag: Vec<Item>,
     pub gold: u32,
-    /// Supplies bought at camp for the next battle.
-    pub provisions: Provisions,
+    /// Supplies bought at camp, carried into every battle until used.
+    pub pack: Pack,
 }
 
 impl Hero {
     pub fn new(rng: &mut impl Rng) -> Self {
         let (weapon, armor) = CATALOG.starter_kit(rng);
-        Hero { level: 1, xp: 0, max_hp: BASE_HP, hp: BASE_HP, weapon, armor, helmet: None, bag: Vec::new(), gold: 0, provisions: Provisions::default() }
+        Hero { level: 1, xp: 0, max_hp: BASE_HP, hp: BASE_HP, weapon, armor, helmet: None, bag: Vec::new(), gold: 0, pack: Pack::default() }
     }
 
     pub fn strength(&self) -> u32 {
@@ -148,14 +148,14 @@ impl Hero {
     }
 
     pub fn can_buy(&self, supply: Supply) -> bool {
-        self.gold >= supply.price() && self.provisions.has_room_for(supply)
+        self.gold >= supply.price() && self.pack.has_room_for(supply)
     }
 
-    /// Buys `supply` for the next battle if there's gold and room for it.
+    /// Buys `supply` into the pack if there's gold and room for it.
     pub fn buy(&mut self, supply: Supply) {
         if self.can_buy(supply) {
             self.gold -= supply.price();
-            self.provisions.add(supply);
+            self.pack.add(supply);
         }
     }
 
@@ -185,7 +185,7 @@ mod tests {
     }
 
     fn bare_hero() -> Hero {
-        Hero { level: 1, xp: 0, max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new(), gold: 0, provisions: Provisions::default() }
+        Hero { level: 1, xp: 0, max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new(), gold: 0, pack: Pack::default() }
     }
 
     #[test]
@@ -243,7 +243,7 @@ mod tests {
 
         hero.buy(Supply::Whetstone);
         assert_eq!(hero.gold, 0);
-        assert!(hero.provisions.whetstone);
+        assert_eq!(hero.pack.whetstones, 1);
     }
 
     #[test]

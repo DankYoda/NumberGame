@@ -11,7 +11,7 @@ use crate::gear::{Item, Rarity, Slot};
 use crate::hero::{Hero, Stats, HP_PER_LEVEL, STRENGTH_PER_LEVEL};
 use crate::monster::Intent;
 use crate::popups::Popups;
-use crate::shop::{sell_price, Supply};
+use crate::shop::{sell_price, Supply, MAX_CARRY, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
 use crate::sprites::{self, Sprite, SIZE};
 
 const LOG_LINES_SHOWN: usize = 9;
@@ -68,8 +68,8 @@ impl Game {
         match message {
             Message::Fight => {
                 self.hero.hp = self.hero.max_hp; // rest at camp
-                let provisions = std::mem::take(&mut self.hero.provisions);
-                self.screen = Screen::Battle(Battle::new(&self.hero, self.wins, provisions));
+                let pack = std::mem::take(&mut self.hero.pack);
+                self.screen = Screen::Battle(Battle::new(&self.hero, self.wins, pack));
             }
             Message::Act(action) => {
                 if let Screen::Battle(battle) = &mut self.screen {
@@ -85,6 +85,7 @@ impl Game {
                         self.hero.bag.extend(found.iter().cloned());
                         let level_ups = self.hero.gain_xp(battle.monster.xp);
                         self.hero.gold += battle.gold;
+                        self.hero.pack = battle.pack; // unused supplies come home
                         self.wins += 1;
                         self.screen = Screen::Camp { found, gold_found: battle.gold, level_ups };
                         self.popups.clear();
@@ -227,29 +228,24 @@ fn camp_view<'a>(hero: &'a Hero, wins: u32, found: &'a [Item], gold_found: u32, 
     scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
 }
 
-/// Supplies for the next battle, bought with gold.
+/// Supplies to use mid-fight, bought with gold.
 fn shop_panel<'a>(hero: &Hero) -> Element<'a, Message> {
     let rows = Supply::ALL.map(|supply| {
-        let label = if hero.provisions.has_room_for(supply) { format!("Buy {}g", supply.price()) } else { "Packed".to_string() };
+        let label = if hero.pack.has_room_for(supply) { format!("Buy {}g", supply.price()) } else { "Full".to_string() };
         row![
             column![text(supply.name()).size(15), text(supply.description()).size(12)].spacing(2).width(Fill),
+            text(format!("Have {}/{MAX_CARRY}", hero.pack.count(supply))).size(12),
             button(text(label).size(12)).on_press_maybe(hero.can_buy(supply).then_some(Message::Buy(supply))),
         ]
         .spacing(10)
         .align_y(Center)
         .into()
     });
-    let packed = hero.provisions.labels();
-    let packed = if packed.is_empty() {
-        "Nothing packed yet. Supplies last for the next battle only.".to_string()
-    } else {
-        format!("Packed for the next battle: {}", packed.join(", "))
-    };
     panel(
         column![
             row![text("Shop").size(18), space::horizontal(), gold_text(hero.gold, 15)].align_y(Center),
             Column::with_children(rows).spacing(10),
-            text(packed).size(12),
+            text("Supplies stay in your pack until used. Using one in battle takes your turn, but always goes first.").size(12),
         ]
         .spacing(8),
     )
@@ -319,7 +315,7 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32, popups: &Popup
     if battle.braced {
         hero_info += &format!("\nBraced: next strike +{:.0}%", (BRACE_BONUS - 1.0) * 100.0);
     }
-    let buffs: Vec<&str> = [(battle.provisions.whetstone, Supply::Whetstone), (battle.provisions.tonic, Supply::IronbarkTonic)]
+    let buffs: Vec<&str> = [(battle.sharpened, Supply::Whetstone), (battle.fortified, Supply::IronbarkTonic)]
         .into_iter()
         .filter_map(|(active, supply)| active.then_some(supply.name()))
         .collect();
@@ -372,7 +368,7 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32, popups: &Popup
                     ),
                     action(
                         "Potion",
-                        format!("{} left", battle.potions),
+                        format!("{} left", battle.potions_left()),
                         battle.can_use_potion(hero).then_some(Message::Act(Action::Potion))
                     ),
                 ]
@@ -386,6 +382,26 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32, popups: &Popup
                         battle.can_retreat().then_some(Message::Act(Action::Retreat))
                     ),
                 ]
+                .spacing(10),
+                row(Supply::USABLE.map(|supply| {
+                    let count = battle.pack.count(supply);
+                    let hint = match supply {
+                        _ if count == 0 => "None. Buy at camp".to_string(),
+                        Supply::Whetstone if battle.sharpened => "Already sharpened".to_string(),
+                        Supply::IronbarkTonic if battle.fortified => "Already active".to_string(),
+                        Supply::StaminaDraught if battle.stamina == MAX_STAMINA => "Stamina is full".to_string(),
+                        Supply::Whetstone => format!("+{:.0}% dmg rest of fight", (WHETSTONE_BONUS - 1.0) * 100.0),
+                        Supply::IronbarkTonic => format!("-{:.0}% dmg taken rest of fight", (1.0 - TONIC_DAMAGE_TAKEN) * 100.0),
+                        _ => "Refill stamina".to_string(),
+                    };
+                    let label = format!("{} ({count})", supply.name());
+                    button(column![text(label).size(14), text(hint).size(11)].spacing(2))
+                        .padding(8)
+                        .width(Fill)
+                        .style(button::secondary)
+                        .on_press_maybe(battle.can_use(hero, supply).then_some(Message::Act(Action::Use(supply))))
+                        .into()
+                }))
                 .spacing(10),
             ]
             .spacing(10)

@@ -3,7 +3,7 @@ use rand::Rng;
 use crate::gear::{Item, CATALOG};
 use crate::hero::Hero;
 use crate::monster::{Intent, Monster, Quirk};
-use crate::shop::Provisions;
+use crate::shop::{Pack, Supply, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
 use crate::status::Effect;
 
 pub const STARTING_POTIONS: u32 = 3;
@@ -55,6 +55,8 @@ pub enum Action {
     Advance,
     /// Fall back a step, out of reach of a melee attack. Costs stamina. Always goes first.
     Retreat,
+    /// Use a supply from your pack. Always goes first.
+    Use(Supply),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +82,7 @@ pub struct Hit {
 
 pub struct Battle {
     pub monster: Monster,
+    /// Free potions for this battle. Bought ones wait in `pack`.
     pub potions: u32,
     pub turn: u32,
     pub log: Vec<String>,
@@ -88,8 +91,12 @@ pub struct Battle {
     pub loot: Vec<Item>,
     /// Gold rolled when the battle is won.
     pub gold: u32,
-    /// Supplies bought at camp for this battle.
-    pub provisions: Provisions,
+    /// The hero's supplies, carried in from camp. What's left goes back after a win.
+    pub pack: Pack,
+    /// A whetstone is in use: harder strikes for the rest of the fight.
+    pub sharpened: bool,
+    /// An ironbark tonic is in use: less damage taken for the rest of the fight.
+    pub fortified: bool,
     /// What the monster will do this turn. Shown to the player in advance.
     pub intent: Intent,
     /// The hero's next strike gets `BRACE_BONUS`.
@@ -103,23 +110,24 @@ pub struct Battle {
 }
 
 impl Battle {
-    pub fn new(hero: &Hero, wins: u32, provisions: Provisions) -> Self {
+    pub fn new(hero: &Hero, wins: u32, pack: Pack) -> Self {
         let mut rng = rand::rng();
         let monster = Monster::spawn(wins, &mut rng);
-        let potions = STARTING_POTIONS + provisions.extra_potions;
-        let intent = monster.choose_intent(potions, START_DISTANCE, &mut rng);
+        let intent = monster.choose_intent(STARTING_POTIONS + pack.potions, START_DISTANCE, &mut rng);
         let mut battle = Battle {
             log: vec![format!("A {} appears!", monster.name)],
             monster,
-            potions,
+            potions: STARTING_POTIONS,
             turn: 0,
             outcome: None,
             loot: Vec::new(),
             gold: 0,
-            provisions,
+            pack,
+            sharpened: false,
+            fortified: false,
             intent,
             braced: false,
-            stamina: if provisions.draught { MAX_STAMINA } else { STARTING_STAMINA },
+            stamina: STARTING_STAMINA,
             distance: START_DISTANCE,
             hits: Vec::new(),
             defending: false,
@@ -128,10 +136,6 @@ impl Battle {
             battle.log.push("It's still at a distance. Your bow can reach it.".to_string());
         } else {
             battle.log.push("It's still at a distance. Close in or let it come to you.".to_string());
-        }
-        let packed = provisions.labels();
-        if !packed.is_empty() {
-            battle.log.push(format!("Supplies from camp: {}.", packed.join(", ")));
         }
         battle
     }
@@ -158,8 +162,34 @@ impl Battle {
         self.distance == 0 && Battle::reach(hero) > 0
     }
 
+    /// Free potions plus bought ones.
+    pub fn potions_left(&self) -> u32 {
+        self.potions + self.pack.potions
+    }
+
+    /// Uses up a potion, free ones first. Returns false if there were none.
+    fn take_potion(&mut self) -> bool {
+        if self.potions > 0 {
+            self.potions -= 1;
+            true
+        } else {
+            self.pack.take(Supply::Potion)
+        }
+    }
+
     pub fn can_use_potion(&self, hero: &Hero) -> bool {
-        self.potions > 0 && hero.hp < hero.max_hp
+        self.potions_left() > 0 && hero.hp < hero.max_hp
+    }
+
+    /// Whether a supply can be used right now: you have one, and it would do something.
+    pub fn can_use(&self, hero: &Hero, supply: Supply) -> bool {
+        let useful = match supply {
+            Supply::Potion => return self.can_use_potion(hero),
+            Supply::Whetstone => !self.sharpened,
+            Supply::IronbarkTonic => !self.fortified,
+            Supply::StaminaDraught => self.stamina < MAX_STAMINA,
+        };
+        useful && self.pack.count(supply) > 0
     }
 
     pub fn can_power_attack(&self) -> bool {
@@ -172,7 +202,7 @@ impl Battle {
 
     /// The hero's attack against this monster, before any per-strike modifiers.
     fn base_power(&self, hero: &Hero) -> f32 {
-        hero.stats().attack as f32 * self.monster.weapon_multiplier(hero.weapon.as_ref()) * self.provisions.damage_multiplier()
+        hero.stats().attack as f32 * self.monster.weapon_multiplier(hero.weapon.as_ref()) * if self.sharpened { WHETSTONE_BONUS } else { 1.0 }
     }
 
     /// Power of a normal attack right now, counting weapon effectiveness, supplies, bracing and point-blank shots.
@@ -190,6 +220,7 @@ impl Battle {
             Action::PowerAttack => self.can_attack(hero) && self.can_power_attack(),
             Action::Advance => self.can_advance(),
             Action::Retreat => self.can_retreat(),
+            Action::Use(supply) => self.can_use(hero, supply),
             Action::Defend => true,
         };
         if self.outcome.is_some() || !allowed {
@@ -204,7 +235,7 @@ impl Battle {
         // Defending, potions and moving always go first; otherwise the faster side acts first.
         let hero_speed = hero.stats().speed;
         let hero_first = match action {
-            Action::Defend | Action::Potion | Action::Advance | Action::Retreat => true,
+            Action::Defend | Action::Potion | Action::Advance | Action::Retreat | Action::Use(_) => true,
             _ if hero_speed == self.monster.speed => rng.random_bool(0.5),
             _ => hero_speed > self.monster.speed,
         };
@@ -257,8 +288,8 @@ impl Battle {
                 self.gain_stamina(DEFEND_STAMINA_GAIN);
                 self.log.push("You raise your guard.".to_string());
             }
-            Action::Potion => {
-                self.potions -= 1;
+            Action::Potion | Action::Use(Supply::Potion) => {
+                self.take_potion();
                 let healed = hero.heal((hero.max_hp as f32 * POTION_HEAL).round() as u32);
                 self.log.push(format!("You drink a potion and restore {healed} HP."));
             }
@@ -274,6 +305,25 @@ impl Battle {
                 self.stamina -= RETREAT_COST;
                 self.distance += 1;
                 self.log.push("You fall back a step.".to_string());
+            }
+            Action::Use(supply) => {
+                self.pack.take(supply);
+                let message = match supply {
+                    Supply::Potion => unreachable!("handled with Action::Potion"),
+                    Supply::Whetstone => {
+                        self.sharpened = true;
+                        format!("You hone your {weapon_name}. Your strikes hit harder!")
+                    }
+                    Supply::IronbarkTonic => {
+                        self.fortified = true;
+                        "You down an ironbark tonic. Your skin hardens like bark!".to_string()
+                    }
+                    Supply::StaminaDraught => {
+                        self.stamina = MAX_STAMINA;
+                        "You gulp a stamina draught and feel your strength return!".to_string()
+                    }
+                };
+                self.log.push(message);
             }
         }
     }
@@ -398,8 +448,7 @@ impl Battle {
                 if self.defending {
                     self.log.push(format!("The {name} grabs for your potions, but you guard your pack!"));
                     self.riposte(hero, rng);
-                } else if self.potions > 0 {
-                    self.potions -= 1;
+                } else if self.take_potion() {
                     self.log.push(format!("The {name} snatches one of your potions!"));
                 } else {
                     self.log.push(format!("The {name} rummages for potions but finds none."));
@@ -422,7 +471,7 @@ impl Battle {
             return;
         }
 
-        let mut damage = power * rng.random_range(0.85..=1.0) * stats.damage_taken_multiplier() * self.provisions.damage_taken_multiplier();
+        let mut damage = power * rng.random_range(0.85..=1.0) * stats.damage_taken_multiplier() * if self.fortified { TONIC_DAMAGE_TAKEN } else { 1.0 };
         if self.defending {
             damage *= if self.intent == Intent::Heavy { HEAVY_GUARD } else { GUARD };
         }
@@ -472,7 +521,7 @@ impl Battle {
             self.log.push(format!("The {} flies into a rage!", monster.name));
         }
 
-        self.intent = self.monster.choose_intent(self.potions, self.distance, rng);
+        self.intent = self.monster.choose_intent(self.potions_left(), self.distance, rng);
     }
 
     /// Ends the battle if someone is down. Returns true if it's over.
@@ -530,7 +579,7 @@ mod tests {
     fn battle_ends_and_winning_drops_loot() {
         let mut rng = rand::rng();
         let mut hero = Hero::new(&mut rng);
-        let mut battle = Battle::new(&hero, 0, Provisions::default());
+        let mut battle = Battle::new(&hero, 0, Pack::default());
         fight(&mut battle, &mut hero);
 
         match battle.outcome {
@@ -546,7 +595,7 @@ mod tests {
         let wins = (0..200)
             .filter(|_| {
                 let mut hero = Hero::new(&mut rng);
-                let mut battle = Battle::new(&hero, 0, Provisions::default());
+                let mut battle = Battle::new(&hero, 0, Pack::default());
                 fight(&mut battle, &mut hero);
                 battle.outcome == Some(Outcome::Won)
             })
@@ -564,7 +613,7 @@ mod tests {
                 let mut hero = Hero::new(&mut rng);
                 hero.max_hp = 10_000;
                 hero.hp = 10_000;
-                let mut battle = Battle::new(&hero, 0, Provisions::default());
+                let mut battle = Battle::new(&hero, 0, Pack::default());
                 battle.distance = 0;
                 battle.intent = Intent::Light;
                 battle.defending = defending;
@@ -579,7 +628,7 @@ mod tests {
     fn sturdy_battle(hero: &mut Hero) -> Battle {
         hero.max_hp = 10_000;
         hero.hp = 10_000;
-        let mut battle = Battle::new(hero, 0, Provisions::default());
+        let mut battle = Battle::new(hero, 0, Pack::default());
         battle.monster.max_hp = 10_000;
         battle.monster.hp = 10_000;
         battle.distance = 0;
@@ -781,18 +830,39 @@ mod tests {
     }
 
     #[test]
-    fn provisions_shape_the_battle() {
-        use crate::shop::{TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
-        let hero = Hero::new(&mut rand::rng());
-        let plain = Battle::new(&hero, 0, Provisions::default());
-        let packed = Provisions { extra_potions: 2, whetstone: true, tonic: true, draught: true };
-        let mut stocked = Battle::new(&hero, 0, packed);
-        stocked.monster.quirk = plain.monster.quirk; // same weapon effectiveness
+    fn supplies_are_used_mid_fight() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.pack = Pack { potions: 0, whetstones: 1, tonics: 1, draughts: 1 };
+        let normal = battle.strike_power(&hero);
 
-        assert_eq!(stocked.potions, plain.potions + 2);
-        assert_eq!(stocked.stamina, MAX_STAMINA);
-        assert_eq!(stocked.strike_power(&hero), plain.strike_power(&hero) * WHETSTONE_BONUS);
-        assert_eq!(stocked.provisions.damage_taken_multiplier(), TONIC_DAMAGE_TAKEN);
+        battle.take_turn(&mut hero, Action::Use(Supply::Whetstone));
+        assert_eq!(battle.turn, 1, "using a supply takes the turn");
+        assert!(battle.sharpened);
+        assert_eq!(battle.strike_power(&hero), normal * WHETSTONE_BONUS);
+        assert!(!battle.can_use(&hero, Supply::Whetstone), "none left, and already sharpened");
+
+        battle.take_turn(&mut hero, Action::Use(Supply::IronbarkTonic));
+        assert!(battle.fortified);
+
+        battle.stamina = 0;
+        battle.take_turn(&mut hero, Action::Use(Supply::StaminaDraught));
+        assert_eq!(battle.stamina, MAX_STAMINA);
+        assert_eq!(battle.pack, Pack::default());
+    }
+
+    #[test]
+    fn bought_potions_are_drunk_after_the_free_ones() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.pack.potions = 2;
+        battle.potions = 1;
+        assert!(battle.take_potion());
+        assert_eq!((battle.potions, battle.pack.potions), (0, 2));
+        assert!(battle.take_potion());
+        assert_eq!(battle.pack.potions, 1);
     }
 
     #[test]

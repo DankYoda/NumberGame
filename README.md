@@ -20,14 +20,15 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 ## Gold and the shop
 
 - Every monster drops gold (tougher ones drop more). Spare gear sells for 5 to 80 gold by rarity.
-- The camp shop sells supplies that last for **the next battle only**:
+- The camp shop sells supplies for your pack (carry up to 3 of each). Unused supplies stay in your pack
+  between battles. In battle, using one takes your turn but always goes first:
 
 | Supply | Price | Effect |
 | --- | --- | --- |
-| Healing Potion | 15 | +1 potion (up to 3 extra) |
-| Whetstone | 30 | +25% damage |
-| Ironbark Tonic | 30 | -25% damage taken |
-| Stamina Draught | 20 | Start at full stamina |
+| Healing Potion | 15 | An extra potion, drunk after your 3 free ones run out |
+| Whetstone | 30 | +25% damage for the rest of the fight |
+| Ironbark Tonic | 30 | -25% damage taken for the rest of the fight |
+| Stamina Draught | 20 | Refill stamina |
 
 ## XP and levels
 

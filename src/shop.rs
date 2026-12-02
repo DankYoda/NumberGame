@@ -2,28 +2,30 @@
 
 use crate::gear::{Item, Rarity};
 
-/// Most extra potions you can pack for one battle.
-pub const MAX_EXTRA_POTIONS: u32 = 3;
-/// A whetstone sharpens every strike (and riposte) by this much.
+/// Most of any one supply you can carry.
+pub const MAX_CARRY: u32 = 3;
+/// A whetstone sharpens every strike (and riposte) by this much for the rest of the fight.
 pub const WHETSTONE_BONUS: f32 = 1.25;
-/// An ironbark tonic cuts damage taken to this fraction.
+/// An ironbark tonic cuts damage taken to this fraction for the rest of the fight.
 pub const TONIC_DAMAGE_TAKEN: f32 = 0.75;
 
-/// Things the shop sells. Everything lasts for the next battle only.
+/// Things the shop sells. They go in your pack and are used mid-fight, taking your turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Supply {
-    /// One more potion to drink in the next battle.
+    /// Drunk with the Potion action once your free potions run out.
     Potion,
-    /// Harder hits for the whole battle.
+    /// Harder hits for the rest of the fight.
     Whetstone,
-    /// Take less damage for the whole battle.
+    /// Take less damage for the rest of the fight.
     IronbarkTonic,
-    /// Start the battle with full stamina.
+    /// Refill stamina.
     StaminaDraught,
 }
 
 impl Supply {
     pub const ALL: [Supply; 4] = [Supply::Potion, Supply::Whetstone, Supply::IronbarkTonic, Supply::StaminaDraught];
+    /// The supplies with their own battle button. (Potions use the Potion button.)
+    pub const USABLE: [Supply; 3] = [Supply::Whetstone, Supply::IronbarkTonic, Supply::StaminaDraught];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -36,10 +38,10 @@ impl Supply {
 
     pub fn description(self) -> String {
         match self {
-            Supply::Potion => format!("+1 potion next battle (up to {MAX_EXTRA_POTIONS} extra)"),
-            Supply::Whetstone => format!("+{:.0}% damage next battle", (WHETSTONE_BONUS - 1.0) * 100.0),
-            Supply::IronbarkTonic => format!("-{:.0}% damage taken next battle", (1.0 - TONIC_DAMAGE_TAKEN) * 100.0),
-            Supply::StaminaDraught => "Start next battle at full stamina".to_string(),
+            Supply::Potion => "An extra potion, drunk after your free ones run out".to_string(),
+            Supply::Whetstone => format!("+{:.0}% damage for the rest of a fight", (WHETSTONE_BONUS - 1.0) * 100.0),
+            Supply::IronbarkTonic => format!("-{:.0}% damage taken for the rest of a fight", (1.0 - TONIC_DAMAGE_TAKEN) * 100.0),
+            Supply::StaminaDraught => "Refill your stamina mid-fight".to_string(),
         }
     }
 
@@ -53,65 +55,50 @@ impl Supply {
     }
 }
 
-/// Supplies bought at camp, used up by the next battle.
+/// Supplies you're carrying. Whatever you don't use comes back to camp with you.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Provisions {
-    pub extra_potions: u32,
-    pub whetstone: bool,
-    pub tonic: bool,
-    pub draught: bool,
+pub struct Pack {
+    pub potions: u32,
+    pub whetstones: u32,
+    pub tonics: u32,
+    pub draughts: u32,
 }
 
-impl Provisions {
-    /// False once you're carrying as many of `supply` as one battle allows.
-    pub fn has_room_for(&self, supply: Supply) -> bool {
+impl Pack {
+    pub fn count(&self, supply: Supply) -> u32 {
         match supply {
-            Supply::Potion => self.extra_potions < MAX_EXTRA_POTIONS,
-            Supply::Whetstone => !self.whetstone,
-            Supply::IronbarkTonic => !self.tonic,
-            Supply::StaminaDraught => !self.draught,
+            Supply::Potion => self.potions,
+            Supply::Whetstone => self.whetstones,
+            Supply::IronbarkTonic => self.tonics,
+            Supply::StaminaDraught => self.draughts,
         }
+    }
+
+    fn count_mut(&mut self, supply: Supply) -> &mut u32 {
+        match supply {
+            Supply::Potion => &mut self.potions,
+            Supply::Whetstone => &mut self.whetstones,
+            Supply::IronbarkTonic => &mut self.tonics,
+            Supply::StaminaDraught => &mut self.draughts,
+        }
+    }
+
+    pub fn has_room_for(&self, supply: Supply) -> bool {
+        self.count(supply) < MAX_CARRY
     }
 
     pub fn add(&mut self, supply: Supply) {
-        match supply {
-            Supply::Potion => self.extra_potions += 1,
-            Supply::Whetstone => self.whetstone = true,
-            Supply::IronbarkTonic => self.tonic = true,
-            Supply::StaminaDraught => self.draught = true,
-        }
+        *self.count_mut(supply) += 1;
     }
 
-    /// Short labels for everything packed, e.g. ["+2 potions", "Whetstone"].
-    pub fn labels(&self) -> Vec<String> {
-        let mut labels = Vec::new();
-        if self.extra_potions > 0 {
-            labels.push(format!("+{} potion{}", self.extra_potions, if self.extra_potions == 1 { "" } else { "s" }));
+    /// Uses one up. Returns false if there were none.
+    pub fn take(&mut self, supply: Supply) -> bool {
+        let count = self.count_mut(supply);
+        if *count == 0 {
+            return false;
         }
-        for (packed, supply) in [(self.whetstone, Supply::Whetstone), (self.tonic, Supply::IronbarkTonic), (self.draught, Supply::StaminaDraught)] {
-            if packed {
-                labels.push(supply.name().to_string());
-            }
-        }
-        labels
-    }
-
-    /// Multiplier on the hero's strikes.
-    pub fn damage_multiplier(&self) -> f32 {
-        if self.whetstone {
-            WHETSTONE_BONUS
-        } else {
-            1.0
-        }
-    }
-
-    /// Multiplier on damage the hero takes.
-    pub fn damage_taken_multiplier(&self) -> f32 {
-        if self.tonic {
-            TONIC_DAMAGE_TAKEN
-        } else {
-            1.0
-        }
+        *count -= 1;
+        true
     }
 }
 
@@ -131,17 +118,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn potions_stack_up_to_the_limit_and_buffs_only_once() {
-        let mut packed = Provisions::default();
-        for _ in 0..MAX_EXTRA_POTIONS {
-            assert!(packed.has_room_for(Supply::Potion));
-            packed.add(Supply::Potion);
+    fn pack_holds_up_to_the_limit_and_hands_supplies_out() {
+        let mut pack = Pack::default();
+        for _ in 0..MAX_CARRY {
+            assert!(pack.has_room_for(Supply::Whetstone));
+            pack.add(Supply::Whetstone);
         }
-        assert!(!packed.has_room_for(Supply::Potion));
+        assert!(!pack.has_room_for(Supply::Whetstone));
+        assert!(pack.has_room_for(Supply::Potion));
 
-        assert!(packed.has_room_for(Supply::Whetstone));
-        packed.add(Supply::Whetstone);
-        assert!(!packed.has_room_for(Supply::Whetstone));
-        assert_eq!(packed.damage_multiplier(), WHETSTONE_BONUS);
+        assert!(pack.take(Supply::Whetstone));
+        assert_eq!(pack.count(Supply::Whetstone), MAX_CARRY - 1);
+        assert!(!pack.take(Supply::Potion));
     }
 }
