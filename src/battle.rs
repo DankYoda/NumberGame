@@ -30,6 +30,13 @@ pub const POWER_ATTACK_MULTIPLIER: f32 = 2.0;
 pub const POWER_ATTACK_ACCURACY: u32 = 75;
 /// Power attacks are this much more likely to inflict their weapon's status effect.
 const POWER_ATTACK_EFFECT_MULTIPLIER: f64 = 2.0;
+/// Battles start this far apart. Monsters must close to 0 (melee) to attack.
+pub const START_DISTANCE: u32 = 2;
+pub const MAX_DISTANCE: u32 = 4;
+/// Stamina spent to fall back a step.
+pub const RETREAT_COST: u32 = 2;
+/// Bows fired at point-blank range do this fraction of their damage.
+pub const POINT_BLANK_MULTIPLIER: f32 = 0.6;
 /// Each bite of a pounce.
 const POUNCE_POWER: f32 = 0.6;
 
@@ -43,6 +50,10 @@ pub enum Action {
     Defend,
     /// Heal. Always goes first.
     Potion,
+    /// Step toward the monster. Always goes first.
+    Advance,
+    /// Fall back a step, out of reach of a melee attack. Costs stamina. Always goes first.
+    Retreat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +75,8 @@ pub struct Battle {
     /// The hero's next strike gets `BRACE_BONUS`.
     pub braced: bool,
     pub stamina: u32,
+    /// Steps between hero and monster. 0 is melee.
+    pub distance: u32,
     defending: bool,
 }
 
@@ -71,7 +84,7 @@ impl Battle {
     pub fn new(hero: &Hero, wins: u32) -> Self {
         let mut rng = rand::rng();
         let monster = Monster::spawn(wins, &mut rng);
-        let intent = monster.choose_intent(STARTING_POTIONS, &mut rng);
+        let intent = monster.choose_intent(STARTING_POTIONS, START_DISTANCE, &mut rng);
         let mut battle = Battle {
             log: vec![format!("A {} appears!", monster.name)],
             monster,
@@ -82,26 +95,37 @@ impl Battle {
             intent,
             braced: false,
             stamina: STARTING_STAMINA,
+            distance: START_DISTANCE,
             defending: false,
         };
-
-        // Ranged weapons get a free shot before the fight starts. Longer range hits harder.
-        if let Some(weapon) = hero.weapon.as_ref().filter(|w| w.is_ranged()) {
-            let effectiveness = battle.monster.weapon_multiplier(Some(weapon));
-            let power = hero.stats().attack as f32 * (weapon.range / 8.0) * effectiveness;
-            let damage = battle.damage_to_monster(power, &mut rng);
-            battle.monster.take_damage(damage);
-            battle.log.push(format!(
-                "You loose an opening shot with your {} for {damage} damage!{}",
-                weapon.kind,
-                effectiveness_note(effectiveness)
-            ));
-            if !battle.check_outcome(hero, &mut rng) {
-                battle.try_inflict(hero, 1.0, &mut rng);
-            }
+        if Battle::reach(hero) >= START_DISTANCE {
+            battle.log.push("It's still at a distance. Your bow can reach it.".to_string());
+        } else {
+            battle.log.push("It's still at a distance. Close in or let it come to you.".to_string());
         }
-
         battle
+    }
+
+    /// How far away the hero can attack from: the bow's range, or 0 for melee.
+    pub fn reach(hero: &Hero) -> u32 {
+        hero.weapon.as_ref().map_or(0, |w| w.range.max(0.0) as u32)
+    }
+
+    pub fn can_attack(&self, hero: &Hero) -> bool {
+        self.distance <= Battle::reach(hero)
+    }
+
+    pub fn can_advance(&self) -> bool {
+        self.distance > 0
+    }
+
+    pub fn can_retreat(&self) -> bool {
+        self.distance < MAX_DISTANCE && self.stamina >= RETREAT_COST
+    }
+
+    /// True when firing a bow at a monster in melee range.
+    pub fn point_blank(&self, hero: &Hero) -> bool {
+        self.distance == 0 && Battle::reach(hero) > 0
     }
 
     pub fn can_use_potion(&self, hero: &Hero) -> bool {
@@ -116,18 +140,22 @@ impl Battle {
         self.stamina = (self.stamina + amount).min(MAX_STAMINA);
     }
 
-    /// Power of a normal attack right now, counting weapon effectiveness and bracing.
+    /// Power of a normal attack right now, counting weapon effectiveness, bracing and point-blank shots.
     pub fn strike_power(&self, hero: &Hero) -> f32 {
         let brace = if self.braced { BRACE_BONUS } else { 1.0 };
-        hero.stats().attack as f32 * self.monster.weapon_multiplier(hero.weapon.as_ref()) * brace
+        let point_blank = if self.point_blank(hero) { POINT_BLANK_MULTIPLIER } else { 1.0 };
+        hero.stats().attack as f32 * self.monster.weapon_multiplier(hero.weapon.as_ref()) * brace * point_blank
     }
 
     /// Runs one full turn: the hero's action plus the monster's.
     pub fn take_turn(&mut self, hero: &mut Hero, action: Action) {
         let allowed = match action {
             Action::Potion => self.can_use_potion(hero),
-            Action::PowerAttack => self.can_power_attack(),
-            _ => true,
+            Action::Attack => self.can_attack(hero),
+            Action::PowerAttack => self.can_attack(hero) && self.can_power_attack(),
+            Action::Advance => self.can_advance(),
+            Action::Retreat => self.can_retreat(),
+            Action::Defend => true,
         };
         if self.outcome.is_some() || !allowed {
             return;
@@ -137,10 +165,10 @@ impl Battle {
         self.turn += 1;
         self.log.push(format!("--- Turn {} ---", self.turn));
 
-        // Defending and potions always go first; otherwise the faster side acts first.
+        // Defending, potions and moving always go first; otherwise the faster side acts first.
         let hero_speed = hero.stats().speed;
         let hero_first = match action {
-            Action::Defend | Action::Potion => true,
+            Action::Defend | Action::Potion | Action::Advance | Action::Retreat => true,
             _ if hero_speed == self.monster.speed => rng.random_bool(0.5),
             _ => hero_speed > self.monster.speed,
         };
@@ -175,7 +203,8 @@ impl Battle {
                 }
                 let landed = if action == Action::Attack {
                     self.gain_stamina(ATTACK_STAMINA_GAIN);
-                    self.hero_strike(format!("You strike with your {weapon_name}."), power, 95, effectiveness, rng)
+                    let verb = if Battle::reach(hero) > 0 { "shoot" } else { "strike" };
+                    self.hero_strike(format!("You {verb} with your {weapon_name}."), power, 95, effectiveness, rng)
                 } else {
                     self.stamina -= POWER_ATTACK_COST;
                     let message = format!("You wind up a power attack with your {weapon_name}!");
@@ -196,6 +225,19 @@ impl Battle {
                 self.potions -= 1;
                 let healed = hero.heal((hero.max_hp as f32 * POTION_HEAL).round() as u32);
                 self.log.push(format!("You drink a potion and restore {healed} HP."));
+            }
+            Action::Advance => {
+                self.distance -= 1;
+                self.log.push(if self.distance == 0 {
+                    format!("You close in on the {}.", self.monster.name)
+                } else {
+                    "You step forward.".to_string()
+                });
+            }
+            Action::Retreat => {
+                self.stamina -= RETREAT_COST;
+                self.distance += 1;
+                self.log.push("You fall back a step.".to_string());
             }
         }
     }
@@ -238,9 +280,15 @@ impl Battle {
             Effect::Sunder => format!("You sunder the {name}'s defenses!"),
             Effect::Stun => format!("The {name} is stunned!"),
             Effect::Pin => {
-                // Pinning cancels whatever special move it was winding up.
-                self.intent = Intent::Light;
-                format!("The {name} is pinned in place and can only make basic attacks!")
+                // Pinning roots the monster at a distance, and cancels any special move in melee.
+                if self.intent != Intent::Advance {
+                    self.intent = Intent::Light;
+                }
+                if self.distance > 0 {
+                    format!("The {name} is pinned in place and can't advance!")
+                } else {
+                    format!("The {name} is pinned in place and can only make basic attacks!")
+                }
             }
         };
         self.log.push(message);
@@ -269,10 +317,27 @@ impl Battle {
             self.log.push(format!("The {name} is stunned and can't act!"));
             return;
         }
+        if self.distance > 0 {
+            if self.intent != Intent::Advance {
+                self.log.push(format!("You're out of reach. The {name}'s attack hits only air!"));
+            }
+            if self.monster.statuses.pinned > 0 {
+                self.log.push(format!("The {name} strains against the arrows pinning it."));
+                return;
+            }
+            self.distance = self.distance.saturating_sub(self.monster.stride());
+            self.log.push(if self.distance == 0 {
+                format!("The {name} is upon you!")
+            } else {
+                format!("The {name} closes in.")
+            });
+            return;
+        }
         let power = self.monster.attack_power();
 
         match self.intent {
-            Intent::Light => {
+            // A monster that planned to advance but finds you already in reach just attacks.
+            Intent::Light | Intent::Advance => {
                 self.monster_hits(hero, self.monster.attack_name, power, 95, rng);
                 if self.defending {
                     self.riposte(hero, rng);
@@ -362,7 +427,7 @@ impl Battle {
             self.log.push(format!("The {} flies into a rage!", monster.name));
         }
 
-        self.intent = self.monster.choose_intent(self.potions, rng);
+        self.intent = self.monster.choose_intent(self.potions, self.distance, rng);
     }
 
     /// Ends the battle if someone is down. Returns true if it's over.
@@ -410,7 +475,8 @@ mod tests {
             if battle.outcome.is_some() {
                 return;
             }
-            battle.take_turn(hero, Action::Attack);
+            let action = if battle.can_attack(hero) { Action::Attack } else { Action::Advance };
+            battle.take_turn(hero, action);
         }
     }
 
@@ -453,6 +519,7 @@ mod tests {
                 hero.max_hp = 10_000;
                 hero.hp = 10_000;
                 let mut battle = Battle::new(&hero, 0);
+                battle.distance = 0;
                 battle.intent = Intent::Light;
                 battle.defending = defending;
                 battle.monster_acts(&mut hero, &mut rng);
@@ -469,7 +536,7 @@ mod tests {
         let mut battle = Battle::new(hero, 0);
         battle.monster.max_hp = 10_000;
         battle.monster.hp = 10_000;
-        battle.outcome = None;
+        battle.distance = 0;
         battle
     }
 
@@ -586,5 +653,64 @@ mod tests {
         }
         // Three ticks of 6 (30% of 20), plus whatever a regenerating monster might heal (none at 0 wins).
         assert_eq!(hp - battle.monster.hp, 18);
+    }
+
+    #[test]
+    fn monsters_close_in_before_attacking() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.distance = 2;
+        battle.intent = Intent::Advance;
+        let stride = battle.monster.stride();
+        battle.monster_acts(&mut hero, &mut rng);
+        assert_eq!(hero.hp, hero.max_hp, "no attack from a distance");
+        assert_eq!(battle.distance, 2 - stride.min(2));
+    }
+
+    #[test]
+    fn retreating_dodges_a_melee_attack() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.intent = Intent::Heavy;
+        battle.stamina = RETREAT_COST;
+        battle.take_turn(&mut hero, Action::Retreat);
+        assert_eq!(hero.hp, hero.max_hp);
+        assert_eq!(battle.stamina, 0);
+        assert!(!battle.can_retreat(), "retreating needs stamina");
+    }
+
+    #[test]
+    fn melee_needs_to_be_adjacent_but_bows_shoot_from_range() {
+        use crate::gear::{Rarity, Weapon};
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.distance = 2;
+        let weapon = |kind: &str, range: f32| Weapon { name: "x".into(), kind: kind.into(), hands: 2, range, attack_speed: 1.0, rarity: Rarity::Common };
+
+        hero.weapon = Some(weapon("Greatsword", 0.0));
+        assert!(!battle.can_attack(&hero));
+        battle.take_turn(&mut hero, Action::Attack);
+        assert_eq!(battle.turn, 0, "melee attack from a distance is refused");
+
+        hero.weapon = Some(weapon("Longbow", 4.0));
+        assert!(battle.can_attack(&hero));
+        assert!(!battle.point_blank(&hero));
+        battle.distance = 0;
+        assert!(battle.point_blank(&hero));
+    }
+
+    #[test]
+    fn a_pinned_monster_cannot_advance() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.distance = 2;
+        battle.intent = Intent::Advance;
+        battle.inflict(Effect::Pin, 10);
+        battle.monster_acts(&mut hero, &mut rng);
+        assert_eq!(battle.distance, 2);
     }
 }

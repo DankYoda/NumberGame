@@ -39,6 +39,8 @@ impl Quirk {
 /// The move a monster has telegraphed for its next turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Intent {
+    /// Closing the distance. Monsters can only attack in melee.
+    Advance,
     Light,
     Heavy,
     Steal,
@@ -115,8 +117,12 @@ impl Monster {
         }
     }
 
-    /// Picks the next move. `potions` is how many the hero has left to steal.
-    pub fn choose_intent(&self, potions: u32, rng: &mut impl Rng) -> Intent {
+    /// Picks the next move. `potions` is how many the hero has left to steal; `distance` is how far
+    /// away the hero is.
+    pub fn choose_intent(&self, potions: u32, distance: u32, rng: &mut impl Rng) -> Intent {
+        if distance > 0 {
+            return Intent::Advance;
+        }
         if self.statuses.pinned > 0 {
             return Intent::Light;
         }
@@ -138,10 +144,21 @@ impl Monster {
     pub fn telegraph(&self, intent: Intent) -> String {
         match intent {
             _ if self.statuses.stunned => format!("The {} is stunned and will lose its turn.", self.name),
+            Intent::Advance if self.statuses.pinned > 0 => format!("The {} is pinned in place and can't advance.", self.name),
+            Intent::Advance => format!("The {} is closing in.", self.name),
             Intent::Light => format!("The {} readies a {}.", self.name, self.attack_name),
             Intent::Heavy => format!("The {} is winding up a {}!", self.name, self.heavy_name),
             Intent::Steal => format!("The {} is eyeing your potion pouch...", self.name),
             Intent::Pounce => format!("The {} crouches low, ready to pounce!", self.name),
+        }
+    }
+
+    /// How many steps it closes per turn.
+    pub fn stride(&self) -> u32 {
+        if self.quirk == Quirk::Pouncer {
+            2
+        } else {
+            1
         }
     }
 
@@ -207,7 +224,7 @@ mod tests {
     fn thieves_only_steal_when_there_is_something_to_take() {
         let mut rng = rand::rng();
         let goblin = (0..100).map(|_| Monster::spawn(0, &mut rng)).find(|m| m.quirk == Quirk::Thief).unwrap();
-        assert!((0..200).all(|_| goblin.choose_intent(0, &mut rng) != Intent::Steal));
-        assert!((0..200).any(|_| goblin.choose_intent(3, &mut rng) == Intent::Steal));
+        assert!((0..200).all(|_| goblin.choose_intent(0, 0, &mut rng) != Intent::Steal));
+        assert!((0..200).any(|_| goblin.choose_intent(3, 0, &mut rng) == Intent::Steal));
     }
 }

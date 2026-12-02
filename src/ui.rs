@@ -3,7 +3,7 @@ use iced::{Center, Color, Element, Fill, Theme};
 
 use crate::battle::{
     Action, Battle, Outcome, ATTACK_STAMINA_GAIN, BRACE_BONUS, DEFEND_STAMINA_GAIN, MAX_STAMINA, POWER_ATTACK_ACCURACY,
-    POWER_ATTACK_COST, POWER_ATTACK_MULTIPLIER,
+    POWER_ATTACK_COST, POWER_ATTACK_MULTIPLIER, RETREAT_COST,
 };
 use crate::gear::{Item, Rarity, Slot};
 use crate::hero::{Hero, Stats, HP_PER_LEVEL, STRENGTH_PER_LEVEL};
@@ -220,11 +220,12 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a,
     let monster_side: Element<'_, Message> = if battle.outcome.is_none() {
         let color = match battle.intent {
             _ if monster.statuses.stunned => Color::from_rgb8(0x3f, 0xb9, 0x50),
-            Intent::Light => Color::from_rgb8(0x9a, 0x9a, 0x9a),
+            Intent::Light | Intent::Advance => Color::from_rgb8(0x9a, 0x9a, 0x9a),
             Intent::Steal => Color::from_rgb8(0xf5, 0x9e, 0x0b),
             Intent::Heavy | Intent::Pounce => Color::from_rgb8(0xef, 0x44, 0x44),
         };
         let intent = text(format!("Next: {}", monster.telegraph(battle.intent))).size(15).color(color);
+        let intent = column![intent, distance_line(hero, battle)].spacing(4);
         column![monster_panel, intent].spacing(6).width(340).into()
     } else {
         monster_panel
@@ -255,31 +256,46 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a,
                     .on_press_maybe(msg)
             };
             let attack = battle.strike_power(hero);
+            let in_reach = battle.can_attack(hero);
+            let attack_hint = if !in_reach {
+                "Out of reach. Advance or wait".to_string()
+            } else if battle.point_blank(hero) {
+                format!("~{:.0} dmg (point blank) · 95% hit · +{ATTACK_STAMINA_GAIN} stamina", attack)
+            } else {
+                format!("~{:.0} dmg · 95% hit · +{ATTACK_STAMINA_GAIN} stamina", attack)
+            };
             let defend_hint = match battle.intent {
-                Intent::Light | Intent::Pounce => "Half damage, then riposte",
+                _ if battle.distance > 0 => "Catch your breath",
+                Intent::Light | Intent::Advance | Intent::Pounce => "Half damage, then riposte",
                 Intent::Heavy => "Quarter damage, next strike x2",
                 Intent::Steal => "Guard your potions, then riposte",
             };
             let defend_hint = format!("{defend_hint} · +{DEFEND_STAMINA_GAIN} stamina");
             column![
                 row![
-                    action("Attack", format!("~{:.0} dmg · 95% hit · +{ATTACK_STAMINA_GAIN} stamina", attack), Some(Message::Act(Action::Attack))),
+                    action("Attack", attack_hint, in_reach.then_some(Message::Act(Action::Attack))),
                     action(
                         "Power Attack",
                         format!(
                             "~{:.0} dmg · {POWER_ATTACK_ACCURACY}% hit · costs {POWER_ATTACK_COST} stamina",
                             attack * POWER_ATTACK_MULTIPLIER
                         ),
-                        battle.can_power_attack().then_some(Message::Act(Action::PowerAttack))
+                        (in_reach && battle.can_power_attack()).then_some(Message::Act(Action::PowerAttack))
+                    ),
+                    action(
+                        "Potion",
+                        format!("{} left", battle.potions),
+                        battle.can_use_potion(hero).then_some(Message::Act(Action::Potion))
                     ),
                 ]
                 .spacing(10),
                 row![
                     action("Defend", defend_hint, Some(Message::Act(Action::Defend))),
+                    action("Advance", "Step closer".to_string(), battle.can_advance().then_some(Message::Act(Action::Advance))),
                     action(
-                        "Potion",
-                        format!("{} left", battle.potions),
-                        battle.can_use_potion(hero).then_some(Message::Act(Action::Potion))
+                        "Retreat",
+                        format!("Step back · costs {RETREAT_COST} stamina"),
+                        battle.can_retreat().then_some(Message::Act(Action::Retreat))
                     ),
                 ]
                 .spacing(10),
@@ -319,6 +335,19 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a,
     ]
     .spacing(14)
     .into()
+}
+
+/// "Distance 2 · You o----o Goblin · in bow range"
+fn distance_line<'a>(hero: &Hero, battle: &Battle) -> Element<'a, Message> {
+    let gap = if battle.distance == 0 { "x".to_string() } else { "-".repeat(battle.distance as usize * 3) };
+    let status = if battle.distance == 0 {
+        "melee"
+    } else if battle.can_attack(hero) {
+        "in bow range"
+    } else {
+        "out of reach"
+    };
+    text(format!("Distance {} · You {gap} {} · {status}", battle.distance, battle.monster.name)).size(13).into()
 }
 
 fn combatant_panel<'a>(name: String, subtitle: String, hp: u32, max_hp: u32) -> Element<'a, Message> {
