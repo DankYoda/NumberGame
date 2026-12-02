@@ -1,7 +1,10 @@
 use iced::widget::{button, column, container, progress_bar, row, scrollable, space, text, Column};
 use iced::{Center, Color, Element, Fill, Theme};
 
-use crate::battle::{Action, Battle, Outcome, BRACE_BONUS};
+use crate::battle::{
+    Action, Battle, Outcome, ATTACK_STAMINA_GAIN, BRACE_BONUS, DEFEND_STAMINA_GAIN, MAX_STAMINA, POWER_ATTACK_ACCURACY,
+    POWER_ATTACK_COST, POWER_ATTACK_MULTIPLIER,
+};
 use crate::gear::{Item, Rarity, Slot};
 use crate::hero::{Hero, Stats, HP_PER_LEVEL, STRENGTH_PER_LEVEL};
 use crate::monster::Intent;
@@ -224,7 +227,11 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a,
 
     let weapon = hero.weapon.as_ref().map_or("Unarmed".to_string(), |w| w.name.clone());
     let hero_name = format!("You · Lv. {}", hero.level);
-    let hero_info = if battle.braced { format!("{weapon}\nBraced: next strike +{:.0}%", (BRACE_BONUS - 1.0) * 100.0) } else { weapon };
+    let pips: String = (0..MAX_STAMINA).map(|i| if i < battle.stamina { '●' } else { '○' }).collect();
+    let mut hero_info = format!("{weapon}\nStamina {pips} {}/{MAX_STAMINA}", battle.stamina);
+    if battle.braced {
+        hero_info += &format!("\nBraced: next strike +{:.0}%", (BRACE_BONUS - 1.0) * 100.0);
+    }
     let hero_panel = combatant_panel(hero_name, hero_info, hero.hp, hero.max_hp);
 
     let log_lines = battle.log.iter().rev().take(LOG_LINES_SHOWN).rev().map(|line| text(line).size(14).into());
@@ -248,14 +255,22 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a,
                 Intent::Heavy => "Quarter damage, next strike x2",
                 Intent::Steal => "Guard your potions, then riposte",
             };
+            let defend_hint = format!("{defend_hint} · +{DEFEND_STAMINA_GAIN} stamina");
             column![
                 row![
-                    action("Attack", format!("~{:.0} dmg · 95% hit", attack), Some(Message::Act(Action::Attack))),
-                    action("Power Attack", format!("~{:.0} dmg · 70% hit", attack * 1.6), Some(Message::Act(Action::PowerAttack))),
+                    action("Attack", format!("~{:.0} dmg · 95% hit · +{ATTACK_STAMINA_GAIN} stamina", attack), Some(Message::Act(Action::Attack))),
+                    action(
+                        "Power Attack",
+                        format!(
+                            "~{:.0} dmg · {POWER_ATTACK_ACCURACY}% hit · costs {POWER_ATTACK_COST} stamina",
+                            attack * POWER_ATTACK_MULTIPLIER
+                        ),
+                        battle.can_power_attack().then_some(Message::Act(Action::PowerAttack))
+                    ),
                 ]
                 .spacing(10),
                 row![
-                    action("Defend", defend_hint.to_string(), Some(Message::Act(Action::Defend))),
+                    action("Defend", defend_hint, Some(Message::Act(Action::Defend))),
                     action(
                         "Potion",
                         format!("{} left", battle.potions),

@@ -19,14 +19,22 @@ const HEAVY_ACCURACY: u32 = 85;
 /// Guarding cuts damage to this fraction, or to `HEAVY_GUARD` against a telegraphed heavy attack.
 const GUARD: f32 = 0.5;
 const HEAVY_GUARD: f32 = 0.25;
+/// Stamina: Attack and Defend build it, Power Attack spends it.
+pub const MAX_STAMINA: u32 = 4;
+pub const STARTING_STAMINA: u32 = 2;
+pub const ATTACK_STAMINA_GAIN: u32 = 1;
+pub const DEFEND_STAMINA_GAIN: u32 = 2;
+pub const POWER_ATTACK_COST: u32 = 3;
+pub const POWER_ATTACK_MULTIPLIER: f32 = 2.0;
+pub const POWER_ATTACK_ACCURACY: u32 = 75;
 /// Each bite of a pounce.
 const POUNCE_POWER: f32 = 0.6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
-    /// Reliable hit with your weapon.
+    /// Reliable hit with your weapon. Builds stamina.
     Attack,
-    /// Big hit that often misses.
+    /// Big hit that sometimes misses. Costs stamina.
     PowerAttack,
     /// Take reduced damage this turn. Always goes first. Ripostes light attacks and braces against heavy ones.
     Defend,
@@ -52,6 +60,7 @@ pub struct Battle {
     pub intent: Intent,
     /// The hero's next strike gets `BRACE_BONUS`.
     pub braced: bool,
+    pub stamina: u32,
     defending: bool,
 }
 
@@ -69,6 +78,7 @@ impl Battle {
             loot: Vec::new(),
             intent,
             braced: false,
+            stamina: STARTING_STAMINA,
             defending: false,
         };
 
@@ -93,6 +103,14 @@ impl Battle {
         self.potions > 0 && hero.hp < hero.max_hp
     }
 
+    pub fn can_power_attack(&self) -> bool {
+        self.stamina >= POWER_ATTACK_COST
+    }
+
+    fn gain_stamina(&mut self, amount: u32) {
+        self.stamina = (self.stamina + amount).min(MAX_STAMINA);
+    }
+
     /// Power of a normal attack right now, counting weapon effectiveness and bracing.
     pub fn strike_power(&self, hero: &Hero) -> f32 {
         let brace = if self.braced { BRACE_BONUS } else { 1.0 };
@@ -101,7 +119,12 @@ impl Battle {
 
     /// Runs one full turn: the hero's action plus the monster's.
     pub fn take_turn(&mut self, hero: &mut Hero, action: Action) {
-        if self.outcome.is_some() || (action == Action::Potion && !self.can_use_potion(hero)) {
+        let allowed = match action {
+            Action::Potion => self.can_use_potion(hero),
+            Action::PowerAttack => self.can_power_attack(),
+            _ => true,
+        };
+        if self.outcome.is_some() || !allowed {
             return;
         }
 
@@ -146,14 +169,18 @@ impl Battle {
                     self.log.push("You strike from a braced stance!".to_string());
                 }
                 if action == Action::Attack {
+                    self.gain_stamina(ATTACK_STAMINA_GAIN);
                     self.hero_strike(format!("You strike with your {weapon_name}."), power, 95, effectiveness, rng);
                 } else {
+                    self.stamina -= POWER_ATTACK_COST;
                     let message = format!("You wind up a power attack with your {weapon_name}!");
-                    self.hero_strike(message, power * 1.6, 70, effectiveness, rng);
+                    let power = power * POWER_ATTACK_MULTIPLIER;
+                    self.hero_strike(message, power, POWER_ATTACK_ACCURACY, effectiveness, rng);
                 }
             }
             Action::Defend => {
                 self.defending = true;
+                self.gain_stamina(DEFEND_STAMINA_GAIN);
                 self.log.push("You raise your guard.".to_string());
             }
             Action::Potion => {
@@ -435,5 +462,36 @@ mod tests {
         battle.defending = false;
         battle.monster_acts(&mut hero, &mut rng);
         assert_eq!(battle.potions, STARTING_POTIONS - 1);
+    }
+
+    #[test]
+    fn power_attack_needs_and_spends_stamina() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.stamina = POWER_ATTACK_COST - 1;
+        battle.take_turn(&mut hero, Action::PowerAttack);
+        assert_eq!(battle.turn, 0, "power attack without stamina is refused");
+
+        battle.stamina = POWER_ATTACK_COST;
+        battle.take_turn(&mut hero, Action::PowerAttack);
+        assert_eq!(battle.turn, 1);
+        assert_eq!(battle.stamina, 0);
+    }
+
+    #[test]
+    fn attacking_and_defending_build_stamina_up_to_the_cap() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.stamina = 0;
+        battle.take_turn(&mut hero, Action::Attack);
+        assert_eq!(battle.stamina, ATTACK_STAMINA_GAIN);
+        battle.take_turn(&mut hero, Action::Defend);
+        assert_eq!(battle.stamina, ATTACK_STAMINA_GAIN + DEFEND_STAMINA_GAIN);
+        for _ in 0..5 {
+            battle.take_turn(&mut hero, Action::Defend);
+        }
+        assert_eq!(battle.stamina, MAX_STAMINA);
     }
 }
