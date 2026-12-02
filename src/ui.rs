@@ -1,7 +1,7 @@
 use iced::widget::{button, column, container, progress_bar, row, scrollable, space, text, Column};
 use iced::time::{self, Duration, Instant};
 use iced::keyboard::{self, key::Named, Key};
-use iced::widget::stack;
+use iced::widget::{opaque, stack};
 use iced::{Center, Color, Element, Fill, Subscription, Theme};
 
 use crate::battle::{
@@ -267,21 +267,30 @@ impl Game {
             Screen::World => keyboard::listen().filter_map(movement_key),
             Screen::Map { .. } => keyboard::listen().filter_map(map_key),
             Screen::Bag => keyboard::listen().filter_map(bag_key),
+            Screen::Inside(_) => keyboard::listen().filter_map(building_key),
             _ => Subscription::none(),
         };
         Subscription::batch([animation, movement])
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let content = match &self.screen {
-            Screen::World => world_view(&self.hero, &self.world, &self.world_log),
-            Screen::Map { travel, cursor } => map_view(&self.world, *travel, *cursor),
-            Screen::Bag => bag_view(&self.hero, self.wins),
-            Screen::Inside(Building::Inn) => inn_view(&self.hero, self.wins),
-            Screen::Inside(Building::Shop) => shop_view(&self.hero),
-            Screen::Battle(battle) => battle_view(&self.hero, battle, self.wins, &self.popups, self.now),
+        // Menus opened from the world (the bag, the inn, the shop, the world map) float over it rather than replacing it.
+        let menu = match &self.screen {
+            Screen::Bag => Some((bag_view(&self.hero, self.wins), MENU_WIDTH)),
+            Screen::Inside(Building::Inn) => Some((inn_view(&self.hero, self.wins), MENU_WIDTH)),
+            Screen::Inside(Building::Shop) => Some((shop_view(&self.hero), MENU_WIDTH)),
+            Screen::Map { travel, cursor } => Some((map_view(&self.world, *travel, *cursor), MAP_MENU_WIDTH)),
+            _ => None,
         };
-        container(content).padding(24).width(Fill).height(Fill).into()
+        let content = match &self.screen {
+            Screen::Battle(battle) => battle_view(&self.hero, battle, self.wins, &self.popups, self.now),
+            _ => world_view(&self.hero, &self.world, &self.world_log),
+        };
+        let page = container(content).padding(24).width(Fill).height(Fill);
+        match menu {
+            Some((menu, max_width)) => stack![page, overlay(menu, max_width)].into(),
+            None => page.into(),
+        }
     }
 }
 
@@ -330,6 +339,36 @@ fn bag_key(event: keyboard::Event) -> Option<Message> {
         Key::Character("i" | "I") | Key::Named(Named::Escape) => Some(Message::CloseBag),
         _ => None,
     }
+}
+
+/// Inside the inn or shop: Escape steps back out.
+fn building_key(event: keyboard::Event) -> Option<Message> {
+    let keyboard::Event::KeyPressed { key, .. } = event else {
+        return None;
+    };
+    matches!(key.as_ref(), Key::Named(Named::Escape)).then_some(Message::Leave)
+}
+
+/// Floats a menu over the world: the map dims behind a see-through card, and clicks don't reach it.
+/// How wide the menu cards get. The world map scales to fill its card, so it gets a wider one.
+const MENU_WIDTH: f32 = 760.0;
+const MAP_MENU_WIDTH: f32 = 1100.0;
+
+fn overlay<'a>(menu: Element<'a, Message>, max_width: f32) -> Element<'a, Message> {
+    let card = container(menu).padding(20).max_width(max_width).height(Fill).style(|theme: &Theme| {
+        let palette = theme.extended_palette();
+        container::Style {
+            background: Some(Color { a: 0.82, ..palette.background.base.color }.into()),
+            text_color: Some(palette.background.base.text),
+            border: iced::Border { color: Color::from_rgb8(0x57, 0x52, 0x4c), width: 2.0, radius: 10.0.into() },
+            ..container::Style::default()
+        }
+    });
+    let scrim = container(card).padding(40).width(Fill).height(Fill).center_x(Fill).style(|_| container::Style {
+        background: Some(Color { a: 0.35, ..Color::BLACK }.into()),
+        ..container::Style::default()
+    });
+    opaque(scrim)
 }
 
 fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String]) -> Element<'a, Message> {
@@ -438,7 +477,7 @@ fn building_header<'a>(building: Building, hero: &Hero) -> Element<'a, Message> 
         text(building.name()).size(30),
         space::horizontal(),
         gold_text(hero.gold, 16),
-        button(text("Leave").size(18)).padding([10, 24]).on_press(Message::Leave),
+        button(text("Leave (Esc)").size(18)).padding([10, 24]).on_press(Message::Leave),
     ]
     .spacing(16)
     .align_y(Center)
@@ -868,7 +907,20 @@ fn gold_text<'a>(gold: u32, size: u32) -> Element<'a, Message> {
 }
 
 fn panel<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    container(content).padding(14).width(Fill).style(container::rounded_box).into()
+    // Slightly see-through, so panels sit nicely on the menu overlay as well as on solid screens.
+    container(content)
+        .padding(14)
+        .width(Fill)
+        .style(|theme: &Theme| {
+            let weak = theme.extended_palette().background.weak;
+            container::Style {
+                background: Some(Color { a: 0.7, ..weak.color }.into()),
+                text_color: Some(weak.text),
+                border: iced::border::rounded(6),
+                ..container::Style::default()
+            }
+        })
+        .into()
 }
 
 fn stats_line<'a>(max_hp: u32, stats: &Stats) -> Element<'a, Message> {
