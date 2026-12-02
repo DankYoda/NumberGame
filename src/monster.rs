@@ -7,7 +7,7 @@ use crate::status::Statuses;
 /// Extra damage an enraged monster deals.
 const ENRAGE_DAMAGE: f32 = 1.3;
 /// Fraction of max HP a regenerating monster heals each turn.
-const REGEN_FRACTION: f32 = 0.05;
+const REGEN_FRACTION: f32 = 0.03;
 
 /// What makes each monster fight differently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +69,7 @@ const BESTIARY: [Template; 5] = [
     Template { name: "Skeleton", hp: 36, attack: 8, armor: 2.0, speed: 9, min_wins: 0, xp: 12, gold: 8, attack_name: "Rusty Slash", heavy_name: "Bone Crush", quirk: Quirk::Brittle },
     Template { name: "Dire Wolf", hp: 32, attack: 9, armor: 0.0, speed: 18, min_wins: 1, xp: 15, gold: 10, attack_name: "Bite", heavy_name: "Savage Maul", quirk: Quirk::Pouncer },
     Template { name: "Orc Brute", hp: 50, attack: 11, armor: 3.0, speed: 7, min_wins: 2, xp: 22, gold: 16, attack_name: "Club", heavy_name: "Overhead Smash", quirk: Quirk::Berserker },
-    Template { name: "Cave Troll", hp: 70, attack: 13, armor: 4.0, speed: 5, min_wins: 4, xp: 35, gold: 25, attack_name: "Punch", heavy_name: "Boulder Toss", quirk: Quirk::Regenerates },
+    Template { name: "Cave Troll", hp: 60, attack: 12, armor: 4.0, speed: 5, min_wins: 4, xp: 35, gold: 25, attack_name: "Punch", heavy_name: "Boulder Toss", quirk: Quirk::Regenerates },
 ];
 
 /// Every monster's name, in bestiary order.
