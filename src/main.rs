@@ -2,6 +2,7 @@ mod battle;
 mod gear;
 mod hero;
 mod monster;
+mod status;
 mod ui;
 
 use ui::Game;

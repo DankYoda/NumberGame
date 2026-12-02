@@ -212,9 +212,14 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a,
     if monster.enraged {
         monster_info += "\nENRAGED: hits harder, more heavy attacks";
     }
+    let statuses = monster.statuses.labels();
+    if !statuses.is_empty() {
+        monster_info += &format!("\n{}", statuses.join(" · "));
+    }
     let monster_panel = combatant_panel(monster.name.clone(), monster_info, monster.hp, monster.max_hp);
     let monster_side: Element<'_, Message> = if battle.outcome.is_none() {
         let color = match battle.intent {
+            _ if monster.statuses.stunned => Color::from_rgb8(0x3f, 0xb9, 0x50),
             Intent::Light => Color::from_rgb8(0x9a, 0x9a, 0x9a),
             Intent::Steal => Color::from_rgb8(0xf5, 0x9e, 0x0b),
             Intent::Heavy | Intent::Pounce => Color::from_rgb8(0xef, 0x44, 0x44),

@@ -2,6 +2,7 @@ use rand::Rng;
 
 use crate::gear::Weapon;
 use crate::hero::mitigation;
+use crate::status::Statuses;
 
 /// Extra damage an enraged monster deals.
 const ENRAGE_DAMAGE: f32 = 1.3;
@@ -67,6 +68,12 @@ const BESTIARY: [Template; 5] = [
     Template { name: "Cave Troll", hp: 70, attack: 13, armor: 4.0, speed: 5, min_wins: 4, xp: 35, attack_name: "Punch", heavy_name: "Boulder Toss", quirk: Quirk::Regenerates },
 ];
 
+/// Every monster's name, in bestiary order.
+#[cfg(test)]
+pub fn names() -> impl Iterator<Item = &'static str> {
+    BESTIARY.iter().map(|t| t.name)
+}
+
 pub struct Monster {
     pub name: String,
     pub max_hp: u32,
@@ -80,6 +87,8 @@ pub struct Monster {
     pub heavy_name: &'static str,
     pub quirk: Quirk,
     pub enraged: bool,
+    /// Bleed, stun, etc. from the hero's weapon.
+    pub statuses: Statuses,
 }
 
 impl Monster {
@@ -102,11 +111,15 @@ impl Monster {
             heavy_name: t.heavy_name,
             quirk: t.quirk,
             enraged: false,
+            statuses: Statuses::default(),
         }
     }
 
     /// Picks the next move. `potions` is how many the hero has left to steal.
     pub fn choose_intent(&self, potions: u32, rng: &mut impl Rng) -> Intent {
+        if self.statuses.pinned > 0 {
+            return Intent::Light;
+        }
         match self.quirk {
             Quirk::Thief if potions > 0 && rng.random_bool(0.2) => Intent::Steal,
             Quirk::Pouncer if rng.random_bool(0.25) => Intent::Pounce,
@@ -124,6 +137,7 @@ impl Monster {
     /// The warning shown to the player before the monster acts.
     pub fn telegraph(&self, intent: Intent) -> String {
         match intent {
+            _ if self.statuses.stunned => format!("The {} is stunned and will lose its turn.", self.name),
             Intent::Light => format!("The {} readies a {}.", self.name, self.attack_name),
             Intent::Heavy => format!("The {} is winding up a {}!", self.name, self.heavy_name),
             Intent::Steal => format!("The {} is eyeing your potion pouch...", self.name),
@@ -131,9 +145,10 @@ impl Monster {
         }
     }
 
-    /// Base power of the monster's attacks, including rage.
+    /// Base power of the monster's attacks, including rage and weakness.
     pub fn attack_power(&self) -> f32 {
-        self.attack as f32 * if self.enraged { ENRAGE_DAMAGE } else { 1.0 }
+        let rage = if self.enraged { ENRAGE_DAMAGE } else { 1.0 };
+        self.attack as f32 * rage * self.statuses.damage_dealt_multiplier()
     }
 
     /// How effective the hero's weapon is against this monster.
@@ -164,7 +179,7 @@ impl Monster {
     }
 
     pub fn damage_taken_multiplier(&self) -> f32 {
-        mitigation(self.armor)
+        mitigation(self.armor) * self.statuses.damage_taken_multiplier()
     }
 
     pub fn is_defeated(&self) -> bool {

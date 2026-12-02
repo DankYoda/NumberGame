@@ -3,6 +3,7 @@
 //! The JSON files in `assets/gear/` are copied from GearGenerator's `GeneratedWeapons/` output
 //! and built straight into the game binary with `include_str!`.
 
+use crate::status::Effect;
 use std::sync::LazyLock;
 
 use rand::Rng;
@@ -94,6 +95,9 @@ impl Weapon {
         let mut s = format!("{} · {}-handed · DMG {} · Speed {}", self.kind, self.hands, self.damage(), self.attack_speed);
         if self.is_ranged() {
             s += &format!(" · Range {}", self.range);
+        }
+        if let Some((effect, chance)) = Effect::for_weapon(&self.kind) {
+            s += &format!(" · {:.0}% {}", chance * 100.0, effect.name());
         }
         s
     }

@@ -3,6 +3,7 @@ use rand::Rng;
 use crate::gear::{Item, CATALOG};
 use crate::hero::Hero;
 use crate::monster::{Intent, Monster, Quirk};
+use crate::status::Effect;
 
 pub const STARTING_POTIONS: u32 = 3;
 /// Potions restore this fraction of max HP.
@@ -27,6 +28,8 @@ pub const DEFEND_STAMINA_GAIN: u32 = 2;
 pub const POWER_ATTACK_COST: u32 = 3;
 pub const POWER_ATTACK_MULTIPLIER: f32 = 2.0;
 pub const POWER_ATTACK_ACCURACY: u32 = 75;
+/// Power attacks are this much more likely to inflict their weapon's status effect.
+const POWER_ATTACK_EFFECT_MULTIPLIER: f64 = 2.0;
 /// Each bite of a pounce.
 const POUNCE_POWER: f32 = 0.6;
 
@@ -93,7 +96,9 @@ impl Battle {
                 weapon.kind,
                 effectiveness_note(effectiveness)
             ));
-            battle.check_outcome(hero, &mut rng);
+            if !battle.check_outcome(hero, &mut rng) {
+                battle.try_inflict(hero, 1.0, &mut rng);
+            }
         }
 
         battle
@@ -154,7 +159,7 @@ impl Battle {
             }
         }
 
-        self.end_turn(&mut rng);
+        self.end_turn(hero, &mut rng);
     }
 
     fn hero_acts(&mut self, hero: &mut Hero, action: Action, rng: &mut impl Rng) {
@@ -168,14 +173,18 @@ impl Battle {
                     self.braced = false;
                     self.log.push("You strike from a braced stance!".to_string());
                 }
-                if action == Action::Attack {
+                let landed = if action == Action::Attack {
                     self.gain_stamina(ATTACK_STAMINA_GAIN);
-                    self.hero_strike(format!("You strike with your {weapon_name}."), power, 95, effectiveness, rng);
+                    self.hero_strike(format!("You strike with your {weapon_name}."), power, 95, effectiveness, rng)
                 } else {
                     self.stamina -= POWER_ATTACK_COST;
                     let message = format!("You wind up a power attack with your {weapon_name}!");
                     let power = power * POWER_ATTACK_MULTIPLIER;
-                    self.hero_strike(message, power, POWER_ATTACK_ACCURACY, effectiveness, rng);
+                    self.hero_strike(message, power, POWER_ATTACK_ACCURACY, effectiveness, rng)
+                };
+                if landed && !self.monster.is_defeated() {
+                    let chance_multiplier = if action == Action::PowerAttack { POWER_ATTACK_EFFECT_MULTIPLIER } else { 1.0 };
+                    self.try_inflict(hero, chance_multiplier, rng);
                 }
             }
             Action::Defend => {
@@ -191,11 +200,12 @@ impl Battle {
         }
     }
 
-    fn hero_strike(&mut self, message: String, power: f32, accuracy: u32, effectiveness: f32, rng: &mut impl Rng) {
+    /// Returns whether the strike landed.
+    fn hero_strike(&mut self, message: String, power: f32, accuracy: u32, effectiveness: f32, rng: &mut impl Rng) -> bool {
         self.log.push(message);
         if rng.random_range(1..=100) > accuracy {
             self.log.push("You miss!".to_string());
-            return;
+            return false;
         }
         let critical = rng.random_bool(CRIT_CHANCE);
         let damage = self.damage_to_monster(if critical { power * 1.5 } else { power }, rng);
@@ -204,6 +214,36 @@ impl Battle {
             self.log.push("A critical hit!".to_string());
         }
         self.log.push(format!("The {} takes {damage} damage.{}", self.monster.name, effectiveness_note(effectiveness)));
+        true
+    }
+
+    /// Rolls the hero's weapon effect after a hit.
+    fn try_inflict(&mut self, hero: &Hero, chance_multiplier: f64, rng: &mut impl Rng) {
+        let Some((effect, chance)) = hero.weapon.as_ref().and_then(|w| Effect::for_weapon(&w.kind)) else {
+            return;
+        };
+        if rng.random_bool((chance * chance_multiplier).min(1.0)) {
+            self.inflict(effect, hero.stats().attack);
+        }
+    }
+
+    fn inflict(&mut self, effect: Effect, hero_attack: u32) {
+        let name = self.monster.name.clone();
+        if !self.monster.statuses.apply(effect, hero_attack) {
+            return;
+        }
+        let message = match effect {
+            Effect::Bleed => format!("The {name} is bleeding!"),
+            Effect::Weaken => format!("The {name} is weakened and will hit softer!"),
+            Effect::Sunder => format!("You sunder the {name}'s defenses!"),
+            Effect::Stun => format!("The {name} is stunned!"),
+            Effect::Pin => {
+                // Pinning cancels whatever special move it was winding up.
+                self.intent = Intent::Light;
+                format!("The {name} is pinned in place and can only make basic attacks!")
+            }
+        };
+        self.log.push(message);
     }
 
     /// A free counterattack after guarding. Never misses.
@@ -225,6 +265,10 @@ impl Battle {
 
     fn monster_acts(&mut self, hero: &mut Hero, rng: &mut impl Rng) {
         let name = self.monster.name.clone();
+        if self.monster.statuses.consume_stun() {
+            self.log.push(format!("The {name} is stunned and can't act!"));
+            return;
+        }
         let power = self.monster.attack_power();
 
         match self.intent {
@@ -291,10 +335,20 @@ impl Battle {
         });
     }
 
-    /// Monster passives, then pick (and telegraph) the next move.
-    fn end_turn(&mut self, rng: &mut impl Rng) {
+    /// Status effects and monster passives, then pick (and telegraph) the next move.
+    fn end_turn(&mut self, hero: &Hero, rng: &mut impl Rng) {
         self.defending = false;
         if self.outcome.is_some() {
+            return;
+        }
+
+        let bleed = self.monster.statuses.bleed_tick();
+        if bleed > 0 {
+            self.monster.take_damage(bleed);
+            self.log.push(format!("The {} bleeds for {bleed} damage.", self.monster.name));
+        }
+        self.monster.statuses.tick_down();
+        if self.check_outcome(hero, rng) {
             return;
         }
 
@@ -493,5 +547,44 @@ mod tests {
             battle.take_turn(&mut hero, Action::Defend);
         }
         assert_eq!(battle.stamina, MAX_STAMINA);
+    }
+
+    #[test]
+    fn a_stunned_monster_loses_its_move() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.intent = Intent::Heavy;
+        battle.inflict(Effect::Stun, 10);
+        battle.monster_acts(&mut hero, &mut rng);
+        assert_eq!(hero.hp, hero.max_hp);
+        assert!(!battle.monster.statuses.stunned);
+    }
+
+    #[test]
+    fn pinning_cancels_a_special_move() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.intent = Intent::Heavy;
+        battle.inflict(Effect::Pin, 10);
+        assert_eq!(battle.intent, Intent::Light);
+        // Still pinned for the next turn's pick.
+        battle.end_turn(&hero, &mut rng);
+        assert_eq!(battle.intent, Intent::Light);
+    }
+
+    #[test]
+    fn bleeding_damages_at_the_end_of_each_turn() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.inflict(Effect::Bleed, 20);
+        let hp = battle.monster.hp;
+        for _ in 0..5 {
+            battle.end_turn(&hero, &mut rng);
+        }
+        // Three ticks of 6 (30% of 20), plus whatever a regenerating monster might heal (none at 0 wins).
+        assert_eq!(hp - battle.monster.hp, 18);
     }
 }
