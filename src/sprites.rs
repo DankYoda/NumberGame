@@ -12,6 +12,7 @@ use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
 use crate::gear::{Armor, Weapon};
 use crate::hero::Hero;
 use crate::ui::rarity_color;
+use crate::world::Villager;
 
 pub const SIZE: usize = 16;
 pub(crate) const TRANSPARENT: char = '.';
@@ -610,6 +611,107 @@ const CAVE_TROLL: Grid = [
     "...dddd..dddd...",
 ];
 
+// ============================================================================
+// Villagers
+// ============================================================================
+
+pub fn villager(villager: Villager) -> Sprite {
+    let (grid, legend) = match villager {
+        Villager::Badger => (&BADGER, BADGER_LEGEND),
+        Villager::Hare => (&HARE, HARE_LEGEND),
+        Villager::Owl => (&OWL, OWL_LEGEND),
+    };
+    Sprite::blank().paint(grid, legend, Color::BLACK)
+}
+
+const BADGER_LEGEND: Legend = &[
+    ('k', rgb(0x1f1f1f)), // black face stripes
+    ('w', rgb(0xf5f5f4)), // white stripe
+    ('g', rgb(0x6b6b6b)), // gray fur
+    ('e', rgb(0xfacc15)), // eye glint
+    ('n', rgb(0x111111)), // nose
+    ('a', rgb(0xd6c7a1)), // apron
+    ('p', rgb(0x3f3f3f)), // paws
+];
+
+#[rustfmt::skip]
+const BADGER: Grid = [
+    "................",
+    ".....kwwwwk.....",
+    "....kkwwwwkk....",
+    "...gkkkwwkkkg...",
+    "...gkekwwkekg...",
+    "...gkkkwwkkkg...",
+    "....gkwwwwkg....",
+    ".....gwnnwg.....",
+    "......wwww......",
+    "....gggaaggg....",
+    "...ggaaaaaagg...",
+    "..gg.aaaaaa.gg..",
+    "..pg.aaaaaa.gp..",
+    ".....aaaaaa.....",
+    ".....gg..gg.....",
+    ".....pp..pp.....",
+];
+
+const HARE_LEGEND: Legend = &[
+    ('b', rgb(0xa47148)), // fur
+    ('l', rgb(0xe7d3b0)), // pale belly
+    ('p', rgb(0xf4a6b6)), // inner ear
+    ('n', rgb(0xe11d48)), // nose
+    ('k', rgb(0x111111)), // eye
+    ('s', rgb(0x2f7d3b)), // travelling scarf
+];
+
+#[rustfmt::skip]
+const HARE: Grid = [
+    "....bb....bb....",
+    "....bp....pb....",
+    "....bp....pb....",
+    "....bp....pb....",
+    "....bb....bb....",
+    ".....bbbbbb.....",
+    "....bbbbbbbb....",
+    "....bkbbbbkb....",
+    "....bbbllbbb....",
+    ".....bbnnbb.....",
+    "....ssssssss....",
+    "...bbllllllbs...",
+    "...b.llllll.s...",
+    "....bllllllb....",
+    "....bbb..bbb....",
+    "...bbb....bbb...",
+];
+
+const OWL_LEGEND: Legend = &[
+    ('b', rgb(0x8b5a2b)), // feathers
+    ('l', rgb(0xd9b98a)), // pale breast
+    ('w', rgb(0xe7e5e4)), // face disc
+    ('y', rgb(0xfacc15)), // eye
+    ('k', rgb(0x111111)), // pupil
+    ('o', rgb(0xf59e0b)), // beak and talons
+];
+
+#[rustfmt::skip]
+const OWL: Grid = [
+    "................",
+    "...bb......bb...",
+    "...bbbbbbbbbb...",
+    "..bbwwwbbwwwbb..",
+    "..bwykywwykywb..",
+    "..bwwwwbbwwwwb..",
+    "..bbbbbobbbbbb..",
+    "..bbllbbbbllbb..",
+    "..bllllllllllb..",
+    "..blbllllllblb..",
+    "..bllllllllllb..",
+    "..bblllllllbb...",
+    "...bbllllllbb...",
+    "....bbbbbbbb....",
+    ".....o.oo.o.....",
+    "................",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -635,6 +737,9 @@ mod tests {
             ("dire wolf", &DIRE_WOLF, WOLF_LEGEND),
             ("orc brute", &ORC_BRUTE, ORC_LEGEND),
             ("cave troll", &CAVE_TROLL, TROLL_LEGEND),
+            ("badger", &BADGER, BADGER_LEGEND),
+            ("hare", &HARE, HARE_LEGEND),
+            ("owl", &OWL, OWL_LEGEND),
         ]
     }
 

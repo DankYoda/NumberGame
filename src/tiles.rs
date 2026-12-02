@@ -2,7 +2,7 @@
 //!
 //! Ground tiles are a base color plus scattered details (grass blades, pebbles, waves) placed by
 //! hashing the tile's map position, so every tile looks a little different but never changes.
-//! Trees, mountains and the camp tent are hand-drawn grids, like the battle sprites.
+//! Trees, mountains, the well and the Waking Door are hand-drawn grids, like the battle sprites.
 
 use iced::mouse;
 use iced::widget::canvas::{self, Canvas, Frame};
@@ -22,7 +22,8 @@ pub struct MapView {
     /// Map position of the top-left tile shown.
     corner: Pos,
     hero: (Pos, Sprite),
-    monsters: Vec<(Pos, Sprite)>,
+    /// Monsters and villagers.
+    others: Vec<(Pos, Sprite)>,
 }
 
 impl MapView {
@@ -32,8 +33,9 @@ impl MapView {
             x: (world.hero.x - VIEW_COLS / 2).clamp(0, WIDTH as i32 - VIEW_COLS),
             y: (world.hero.y - VIEW_ROWS / 2).clamp(0, HEIGHT as i32 - VIEW_ROWS),
         };
-        let monsters = world.roamers.iter().filter_map(|m| Some((m.pos, sprites::monster(&m.monster.name)?))).collect();
-        MapView { corner, hero: (world.hero, hero), monsters }
+        let monsters = world.roamers.iter().filter_map(|m| Some((m.pos, sprites::monster(&m.monster.name)?)));
+        let villagers = world.npcs.iter().map(|npc| (npc.pos, sprites::villager(npc.villager)));
+        MapView { corner, hero: (world.hero, hero), others: monsters.chain(villagers).collect() }
     }
 
     pub fn view<'a, Message: 'a>(self) -> Element<'a, Message> {
@@ -59,7 +61,7 @@ impl<Message> canvas::Program<Message> for MapView {
                 draw_tile(&mut frame, pos, self.screen(pos), TILE_SCALE);
             }
         }
-        for (pos, sprite) in self.monsters.iter().chain([&self.hero]) {
+        for (pos, sprite) in self.others.iter().chain([&self.hero]) {
             sprite.draw(&mut frame, self.screen(*pos), TILE_SCALE);
         }
         vec![frame.into_geometry()]
@@ -125,8 +127,8 @@ fn hash(pos: Pos, salt: u32) -> u32 {
 fn draw_tile(frame: &mut Frame, pos: Pos, origin: Point, px: f32) {
     let mut p = Painter { frame, origin, px, pos };
     match World::tile(pos) {
-        Tile::Grass => grass(&mut p),
-        Tile::Flowers => {
+        Tile::Grass | Tile::Lawn => grass(&mut p),
+        Tile::Flowers | Tile::FlowerBed => {
             grass(&mut p);
             for i in 0..3 {
                 let r = hash(pos, 900 + i);
@@ -136,6 +138,79 @@ fn draw_tile(frame: &mut Frame, pos: Pos, origin: Point, px: f32) {
                 p.rect(x, y - 1, 1, 3, petal);
                 p.rect(x, y, 1, 1, rgb(0xfacc15));
             }
+        }
+        Tile::Cobbles => cobbles(&mut p),
+        Tile::Fence => {
+            grass(&mut p);
+            let (rail, post) = (rgb(0x8b5a2b), rgb(0x6b4423));
+            let fence = |dx, dy| neighbor(pos, dx, dy) == Tile::Fence;
+            if fence(-1, 0) || fence(1, 0) {
+                p.rect(0, 6, 16, 1, rail);
+                p.rect(0, 10, 16, 1, rail);
+            }
+            if fence(0, -1) || fence(0, 1) {
+                p.rect(6, 0, 1, 16, rail);
+                p.rect(10, 0, 1, 16, rail);
+            }
+            p.rect(6, 5, 5, 7, post);
+        }
+        Tile::Roof => {
+            let (tile, shade, edge) = (rgb(0xa0402e), rgb(0x7f3022), rgb(0x5e2318));
+            p.fill(tile);
+            for (i, y) in (0..16).step_by(3).enumerate() {
+                p.rect(0, y + 2, 16, 1, shade);
+                for x in ((if i % 2 == 0 { 2 } else { 6 })..16).step_by(8) {
+                    p.rect(x, y, 1, 2, shade);
+                }
+            }
+            if neighbor(pos, 0, -1) != Tile::Roof {
+                p.rect(0, 0, 16, 2, rgb(0xc0583f));
+            }
+            if neighbor(pos, -1, 0) != Tile::Roof {
+                p.rect(0, 0, 1, 16, edge);
+            }
+            if neighbor(pos, 1, 0) != Tile::Roof {
+                p.rect(15, 0, 1, 16, edge);
+            }
+            p.rect(0, 15, 16, 1, edge);
+        }
+        Tile::HouseWall => {
+            house_wall(&mut p);
+            // A warmly lit window.
+            let beam = rgb(0x5c3a1e);
+            p.rect(4, 4, 8, 7, beam);
+            p.rect(5, 5, 6, 5, rgb(0xfde68a));
+            p.rect(5, 7, 6, 1, beam);
+            p.rect(7, 5, 1, 5, beam);
+        }
+        Tile::InnDoor | Tile::ShopDoor | Tile::CottageDoor => {
+            house_wall(&mut p);
+            p.rect(5, 3, 6, 1, rgb(0x5c3a1e));
+            p.rect(4, 4, 8, 12, rgb(0x6b4423));
+            p.rect(6, 4, 1, 12, rgb(0x5c3a1e));
+            p.rect(9, 4, 1, 12, rgb(0x5c3a1e));
+            p.rect(10, 10, 1, 1, rgb(0xfacc15));
+            match World::tile(pos) {
+                // A lantern by the inn door.
+                Tile::InnDoor => {
+                    p.rect(1, 4, 2, 1, rgb(0x3f3b37));
+                    p.rect(1, 5, 2, 3, rgb(0xfacc15));
+                }
+                // A hanging sign with a coin on it.
+                Tile::ShopDoor => {
+                    p.rect(12, 1, 4, 4, rgb(0xb45309));
+                    p.rect(13, 2, 2, 2, rgb(0xfacc15));
+                }
+                _ => {}
+            }
+        }
+        Tile::Well => {
+            cobbles(&mut p);
+            p.grid(&WELL, WELL_LEGEND);
+        }
+        Tile::WakingDoor => {
+            cobbles(&mut p);
+            p.grid(&WAKING_DOOR, WAKING_DOOR_LEGEND);
         }
         Tile::Forest => forest_floor(&mut p),
         Tile::Road => {
@@ -188,7 +263,7 @@ fn draw_tile(frame: &mut Frame, pos: Pos, origin: Point, px: f32) {
         }
         Tile::Tree => {
             // Pines in the forest, round oaks everywhere else.
-            if [(0, -1), (0, 1), (-1, 0), (1, 0)].iter().any(|(dx, dy)| World::tile(Pos { x: pos.x + dx, y: pos.y + dy }) == Tile::Forest) {
+            if [(0, -1), (0, 1), (-1, 0), (1, 0)].into_iter().any(|(dx, dy)| neighbor(pos, dx, dy) == Tile::Forest) {
                 forest_floor(&mut p);
                 p.grid(&PINE, TREE_LEGEND);
             } else {
@@ -200,10 +275,31 @@ fn draw_tile(frame: &mut Frame, pos: Pos, origin: Point, px: f32) {
             p.fill(rgb(0x45403b));
             p.grid(&MOUNTAIN, MOUNTAIN_LEGEND);
         }
-        Tile::Camp => {
-            grass(&mut p);
-            p.grid(&TENT, TENT_LEGEND);
-        }
+    }
+}
+
+fn neighbor(pos: Pos, dx: i32, dy: i32) -> Tile {
+    World::tile(Pos { x: pos.x + dx, y: pos.y + dy })
+}
+
+fn cobbles(p: &mut Painter) {
+    p.fill(rgb(0x8f877b));
+    p.scatter(30, 7, 3, 2, rgb(0xa39b8f));
+    p.scatter(31, 4, 1, 1, rgb(0x716a5f));
+}
+
+/// Timber-framed plaster, with beams along the edges of the building.
+fn house_wall(p: &mut Painter) {
+    let beam = rgb(0x5c3a1e);
+    p.fill(rgb(0xe8dcc0));
+    p.rect(0, 0, 16, 1, beam);
+    p.rect(0, 14, 16, 2, rgb(0x78716c));
+    let is_wall = |t: Tile| matches!(t, Tile::HouseWall | Tile::InnDoor | Tile::ShopDoor | Tile::CottageDoor);
+    if !is_wall(neighbor(p.pos, -1, 0)) {
+        p.rect(0, 0, 2, 14, beam);
+    }
+    if !is_wall(neighbor(p.pos, 1, 0)) {
+        p.rect(14, 0, 2, 14, beam);
     }
 }
 
@@ -300,34 +396,62 @@ const MOUNTAIN: Grid = [
     "rrrrrrrrrrrrrrrr",
 ];
 
-const TENT_LEGEND: Legend = &[
-    ('c', rgb(0xe7d7b1)), // canvas
-    ('C', rgb(0xc2ad83)), // canvas in shade
-    ('o', rgb(0x3b2a1a)), // doorway
-    ('p', rgb(0x6b4423)), // pole
-    ('f', rgb(0xf97316)), // flame
-    ('y', rgb(0xfacc15)), // flame tip
-    ('l', rgb(0x5c3a1e)), // log
-    ('s', rgb(0x78716c)), // stone
+const WELL_LEGEND: Legend = &[
+    ('r', rgb(0xa0402e)), // little roof
+    ('t', rgb(0x6b4423)), // posts
+    ('y', rgb(0xd6c7a1)), // rope
+    ('k', rgb(0x5c3a1e)), // bucket
+    ('s', rgb(0x9ca3af)), // stone
+    ('S', rgb(0x6b7280)), // dark stone
+    ('b', rgb(0x1e3a8a)), // water
 ];
 
 #[rustfmt::skip]
-const TENT: Grid = [
+const WELL: Grid = [
     "................",
-    ".......p........",
-    "......pcC.......",
-    ".....cccCC......",
-    "....cccoCCC.....",
-    "...cccooCCCC....",
-    "..cccoooCCCCC...",
-    ".cccooooCCCCCC..",
-    "cccoooooCCCCCCC.",
+    "...rrrrrrrrrr...",
+    "..rrrrrrrrrrrr..",
+    "...t...y....t...",
+    "...t...y....t...",
+    "...t...k....t...",
+    "...t...k....t...",
+    "...t........t...",
+    "..SsSsSsSsSsSS..",
+    "..sSsSsSsSsSss..",
+    "..Sbbbbbbbbbbs..",
+    "..sSsSsSsSsSsS..",
+    "..SsSsSsSsSsSs..",
+    "..sSsSsSsSsSsS..",
     "................",
-    "...........y....",
-    "..........yfy...",
-    ".........sfyfs..",
-    ".........llfll..",
-    "..........sss...",
+    "................",
+];
+
+const WAKING_DOOR_LEGEND: Legend = &[
+    ('s', rgb(0x9ca3af)), // stone
+    ('S', rgb(0x6b7280)), // dark stone
+    ('m', rgb(0x6b7f45)), // moss
+    ('r', rgb(0x67e8f9)), // glowing rune
+    ('v', rgb(0xc4b5fd)), // shimmer
+    ('V', rgb(0xa78bfa)), // brighter shimmer
+];
+
+#[rustfmt::skip]
+const WAKING_DOOR: Grid = [
+    "....SSSSSSSS....",
+    "...SssssssssS...",
+    "..SssSSSSSSssS..",
+    "..SsSvvvvvvSsS..",
+    "..SsSvVvvvvSsS..",
+    "..SrSvvvVvvSrS..",
+    "..SsSvvvvvvSsS..",
+    "..SsSvVvvvvSsS..",
+    "..SsSvvvvVvSsS..",
+    "..SmSvvvvvvSsS..",
+    "..SsSvvVvvvSmS..",
+    "..SsSvvvvvvSsS..",
+    "..SsSvvvvvvSsS..",
+    ".SSsSvvvvvvSsSS.",
+    ".SSSS......SSSS.",
     "................",
 ];
 
@@ -337,7 +461,7 @@ mod tests {
 
     #[test]
     fn tile_grids_are_16_by_16_and_fully_colored() {
-        for (grid, legend) in [(&OAK, TREE_LEGEND), (&PINE, TREE_LEGEND), (&MOUNTAIN, MOUNTAIN_LEGEND), (&TENT, TENT_LEGEND)] {
+        for (grid, legend) in [(&OAK, TREE_LEGEND), (&PINE, TREE_LEGEND), (&MOUNTAIN, MOUNTAIN_LEGEND), (&WELL, WELL_LEGEND), (&WAKING_DOOR, WAKING_DOOR_LEGEND)] {
             for line in grid {
                 assert_eq!(line.chars().count(), SIZE, "{line:?}");
                 for ch in line.chars().filter(|&c| c != TRANSPARENT) {

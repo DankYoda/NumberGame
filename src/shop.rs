@@ -1,4 +1,4 @@
-//! The camp shop: spend gold on supplies that help in the next fight, or sell spare gear.
+//! The village shop: spend gold on supplies that help in the next fight, or sell spare gear.
 
 use crate::gear::{Item, Rarity};
 
@@ -55,7 +55,7 @@ impl Supply {
     }
 }
 
-/// Supplies you're carrying. Whatever you don't use comes back to camp with you.
+/// Supplies you're carrying. Whatever you don't use stays in your pack after the fight.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Pack {
     pub potions: u32,

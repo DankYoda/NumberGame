@@ -15,7 +15,7 @@ use crate::popups::Popups;
 use crate::shop::{sell_price, Supply, MAX_CARRY, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
 use crate::sprites::{self, Sprite, SIZE};
 use crate::tiles::MapView;
-use crate::world::{Dir, Event, World};
+use crate::world::{Building, Dir, Event, World};
 
 const LOG_LINES_SHOWN: usize = 9;
 const WORLD_LOG_LINES_SHOWN: usize = 4;
@@ -27,7 +27,8 @@ const COMBATANT_WIDTH: f32 = 380.0;
 pub enum Message {
     /// Take a step on the world map.
     Move(Dir),
-    LeaveCamp,
+    /// Step back out of the inn or shop.
+    Leave,
     Act(Action),
     /// After a win: collect the rewards and head back out into the world.
     Continue,
@@ -44,8 +45,8 @@ pub enum Message {
 pub enum Screen {
     /// Walking around the map.
     World,
-    /// Resting, gearing up and shopping.
-    Camp,
+    /// Inside the inn or the shop.
+    Inside(Building),
     Battle(Battle),
 }
 
@@ -68,7 +69,8 @@ impl Default for Game {
             wins: 0,
             world: World::new(&mut rand::rng()),
             world_log: vec![
-                "Your adventure begins at camp. The meadow is quiet, but the lands beyond are not.".to_string(),
+                "You stumble through an old stone arch and land on cobbles. The air smells of woodsmoke and pine.".to_string(),
+                "This is Bramblewick, in the land of Eldmere, and the beasts here can talk. Someone should explain.".to_string(),
             ],
             screen: Screen::World,
             popups: Popups::default(),
@@ -86,9 +88,12 @@ impl Game {
                 }
                 match self.world.step(dir, &mut rand::rng()) {
                     Event::Blocked | Event::Moved => {}
-                    Event::ReachedCamp => {
-                        self.hero.hp = self.hero.max_hp;
-                        self.screen = Screen::Camp;
+                    Event::Talk(line) => self.world_log.push(line),
+                    Event::Enter(building) => {
+                        if building == Building::Inn {
+                            self.hero.hp = self.hero.max_hp;
+                        }
+                        self.screen = Screen::Inside(building);
                     }
                     Event::Encounter { monster, ambush } => {
                         let opener = if ambush {
@@ -103,8 +108,8 @@ impl Game {
                     }
                 }
             }
-            Message::LeaveCamp => {
-                if matches!(self.screen, Screen::Camp) {
+            Message::Leave => {
+                if matches!(self.screen, Screen::Inside(_)) {
                     self.screen = Screen::World;
                 }
             }
@@ -170,7 +175,8 @@ impl Game {
     pub fn view(&self) -> Element<'_, Message> {
         let content = match &self.screen {
             Screen::World => world_view(&self.hero, &self.world, &self.world_log),
-            Screen::Camp => camp_view(&self.hero, self.wins),
+            Screen::Inside(Building::Inn) => inn_view(&self.hero, self.wins),
+            Screen::Inside(Building::Shop) => shop_view(&self.hero),
             Screen::Battle(battle) => battle_view(&self.hero, battle, self.wins, &self.popups, self.now),
         };
         container(content).padding(24).width(Fill).height(Fill).into()
@@ -238,7 +244,7 @@ fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String]) -> Element<'
 
     let hint = text(
         "Arrow keys or WASD to move. Walk into a monster to fight it, and watch out: nearby monsters give chase. \
-         Roads are safe. Return to the tent to heal, change gear and shop.",
+         Roads are safe. Walk into villagers to talk, and into doors to go inside. Rest at the inn to heal.",
     )
     .size(12);
 
@@ -246,28 +252,37 @@ fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String]) -> Element<'
 }
 
 // ============================================================================
-// Camp
+// Inn and shop
 // ============================================================================
 
-fn camp_view<'a>(hero: &'a Hero, wins: u32) -> Element<'a, Message> {
-    let header = row![
-        text("Camp").size(30),
+/// Title, gold, and a way back out.
+fn building_header<'a>(building: Building, hero: &Hero) -> Element<'a, Message> {
+    row![
+        text(building.name()).size(30),
         space::horizontal(),
         gold_text(hero.gold, 16),
-        text(format!("Battles won: {wins}")).size(16),
-        button(text("Leave camp").size(18)).padding([10, 24]).on_press(Message::LeaveCamp),
+        button(text("Leave").size(18)).padding([10, 24]).on_press(Message::Leave),
     ]
     .spacing(16)
-    .align_y(Center);
+    .align_y(Center)
+    .into()
+}
 
-    let mut page = column![header].spacing(18);
-    page = page.push(text("You rest by the fire and recover all your HP.").size(14));
+fn inn_view<'a>(hero: &'a Hero, wins: u32) -> Element<'a, Message> {
+    let mut page = column![building_header(Building::Inn, hero)].spacing(18);
+    page = page.push(
+        text(
+            "Mother Brisk sets down a bowl of stew and shoos you up to a feather bed. \
+             You sleep like a stone and wake fully healed.",
+        )
+        .size(14),
+    );
 
     let xp_needed = hero.xp_to_next_level();
     page = page.push(panel(row![
         sprites::hero(hero).view(SPRITE_SCALE),
         column![
-            text(format!("Hero · Level {}", hero.level)).size(18),
+            text(format!("Hero · Level {} · {wins} battles won", hero.level)).size(18),
             stats_line(hero.max_hp, &hero.stats()),
             row![
                 progress_bar(0.0..=xp_needed as f32, hero.xp as f32).girth(8).style(progress_bar::primary),
@@ -296,24 +311,44 @@ fn camp_view<'a>(hero: &'a Hero, wins: u32) -> Element<'a, Message> {
         .into()
     });
     page = page.push(panel(column![text("Equipped").size(18), Column::with_children(equipped).spacing(10)].spacing(8)));
+    page = page.push(bag_panel(hero, Building::Inn));
 
+    scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+}
+
+fn shop_view<'a>(hero: &'a Hero) -> Element<'a, Message> {
+    let page = column![
+        building_header(Building::Shop, hero),
+        text("Copper pots hang from every beam. A squirrel in spectacles peers at you over the counter. \"Buying or selling?\"")
+            .size(14),
+        supplies_panel(hero),
+        bag_panel(hero, Building::Shop),
+    ]
+    .spacing(18);
+    scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+}
+
+/// The hero's spare gear: equip it at the inn, sell it at the shop.
+fn bag_panel<'a>(hero: &'a Hero, building: Building) -> Element<'a, Message> {
     let current = hero.stats();
     let bag_rows: Vec<Element<'_, Message>> = hero
         .bag
         .iter()
         .enumerate()
         .map(|(i, item)| {
-            let change = stat_changes(&current, &hero.stats_if_equipped(item));
+            let action: Element<'_, Message> = match building {
+                Building::Inn => button(text("Equip").size(12)).on_press(Message::Equip(i)).into(),
+                Building::Shop => button(text(format!("Sell {}g", sell_price(item))).size(12)).style(button::secondary).on_press(Message::Sell(i)).into(),
+            };
             row![
                 column![
                     item_name(item, 15),
                     text(format!("{} · {}", item.slot().name(), item.summary())).size(12),
-                    text(change).size(12),
+                    text(stat_changes(&current, &hero.stats_if_equipped(item))).size(12),
                 ]
                 .spacing(2)
                 .width(Fill),
-                button(text("Equip").size(12)).on_press(Message::Equip(i)),
-                button(text(format!("Sell {}g", sell_price(item))).size(12)).style(button::secondary).on_press(Message::Sell(i)),
+                action,
             ]
             .spacing(8)
             .align_y(Center)
@@ -321,20 +356,20 @@ fn camp_view<'a>(hero: &'a Hero, wins: u32) -> Element<'a, Message> {
         })
         .collect();
 
-    let bag_title = text(format!("Bag ({})", hero.bag.len())).size(18);
-    let bag = if bag_rows.is_empty() {
-        column![bag_title, text("Empty. Win battles to find loot.").size(14)]
-    } else {
-        column![bag_title, Column::with_children(bag_rows).spacing(12)]
+    let title = match building {
+        Building::Inn => format!("Bag ({})", hero.bag.len()),
+        Building::Shop => format!("Sell gear ({})", hero.bag.len()),
     };
-    page = page.push(panel(bag.spacing(8)));
-    page = page.push(shop_panel(hero));
-
-    scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+    let bag = if bag_rows.is_empty() {
+        column![text(title).size(18), text("Empty. Win battles to find loot.").size(14)]
+    } else {
+        column![text(title).size(18), Column::with_children(bag_rows).spacing(12)]
+    };
+    panel(bag.spacing(8))
 }
 
 /// Supplies to use mid-fight, bought with gold.
-fn shop_panel<'a>(hero: &Hero) -> Element<'a, Message> {
+fn supplies_panel<'a>(hero: &Hero) -> Element<'a, Message> {
     let rows = Supply::ALL.map(|supply| {
         let label = if hero.pack.has_room_for(supply) { format!("Buy {}g", supply.price()) } else { "Full".to_string() };
         row![
@@ -348,7 +383,7 @@ fn shop_panel<'a>(hero: &Hero) -> Element<'a, Message> {
     });
     panel(
         column![
-            row![text("Shop").size(18), space::horizontal(), gold_text(hero.gold, 15)].align_y(Center),
+            text("Supplies").size(18),
             Column::with_children(rows).spacing(10),
             text("Supplies stay in your pack until used. Using one in battle takes your turn, but always goes first.").size(12),
         ]
@@ -491,7 +526,7 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32, popups: &Popup
                 row(Supply::USABLE.map(|supply| {
                     let count = battle.pack.count(supply);
                     let hint = match supply {
-                        _ if count == 0 => "None. Buy at camp".to_string(),
+                        _ if count == 0 => "None. Buy in town".to_string(),
                         Supply::Whetstone if battle.sharpened => "Already sharpened".to_string(),
                         Supply::IronbarkTonic if battle.fortified => "Already active".to_string(),
                         Supply::StaminaDraught if battle.stamina == MAX_STAMINA => "Stamina is full".to_string(),

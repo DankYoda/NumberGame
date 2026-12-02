@@ -60,7 +60,7 @@ pub struct Hero {
     pub helmet: Option<Armor>,
     pub bag: Vec<Item>,
     pub gold: u32,
-    /// Supplies bought at camp, carried into every battle until used.
+    /// Supplies bought in town, carried into every battle until used.
     pub pack: Pack,
 }
 

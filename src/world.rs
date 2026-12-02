@@ -1,8 +1,12 @@
-//! The overworld: a tile map the hero walks around, with monsters roaming each region.
+//! The overworld of Eldmere: a tile map the hero walks around, with monsters roaming each region.
+//!
+//! The hero wakes in the village of Bramblewick, having stumbled through the Waking Door from
+//! another world. Its folk are talking beasts, and they have troubles: since the Great Stag Aurelion
+//! fell silent, a gloom called the Hush has crept over the land.
 //!
 //! Every region has its own monsters and danger level. Monsters stay inside their home region,
 //! wander around, and chase the hero when they get close. Walking into one (or getting caught)
-//! starts a battle. Roads, bridges and camp belong to no region, so they're always safe.
+//! starts a battle. Roads, the bridge and the village belong to no region, so they're always safe.
 
 use rand::Rng;
 
@@ -21,8 +25,9 @@ const RESPAWN_STEPS: u32 = 10;
 const SPAWN_DISTANCE: u32 = 7;
 
 /// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns: where monsters roam.
-/// `=` road, `H` bridge, `C` camp: safe ground.
-/// `T` tree, `~` water, `^` mountain, `#` ruin wall: blocked.
+/// `=` road, `H` bridge, `o` cobbles, `g` lawn, `p` flower bed: safe ground.
+/// `I` inn door, `S` shop door, `h` cottage door, `A` the Waking Door, `O` well: things to walk into.
+/// `T` tree, `~` water, `^` mountain, `#` ruin wall, `F` fence, `R` roof, `w` house wall: blocked.
 #[rustfmt::skip]
 const MAP: [&str; HEIGHT] = [
     "^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
@@ -31,18 +36,18 @@ const MAP: [&str; HEIGHT] = [
     "^T.,.,.....T.......~~.Tffffffffff^^c^ccccc^^",
     "^TT.......,T,...T..~~.ffffffffTff^^ccccccc^^",
     "^T................,~~.fffTffffffT^^cccc^cc^^",
-    "^TT.....,.T.,,.....~~.fTffTfffTff^^ccccccc^^",
-    "^TT.........,......~~.fTfTffffffT^^^^c^^^^^^",
-    "^T...........,..T..~~.fff=TTfffff^^^^c^^^^^^",
-    "^TT....,.....,..,..~~.fff=TfffffTffffffffTT^",
-    "^T...........,......~~Tff=fffffTTfffffffTff^",
-    "^TT,,........T....,.~~fff=TffffffffffTfTTfT^",
-    "^TT.................~~fff=fffTfffffffffffff^",
-    "^T.......C==========HH====fffffffTTfTfTfffT^",
-    "^T.T...........,T...~~^^T=^T^^^^^^^TT^T^T^T^",
-    "^TT..............,..~~ffT=fTfTffTfTfTTTTfTf^",
-    "^TT....,.T..........~~.::=:::::::::::::::::^",
-    "^T.............T.T..~~.::=:::::::::::::::::^",
+    "^TFFFFFFFoFFFFFFFF.~~.fTffTfffTff^^ccccccc^^",
+    "^TFpRRRggoggRRRRgF.~~.fTfTffffffT^^^^c^^^^^^",
+    "^TFgwIwggoggwSwwgF.~~.fff=TTfffff^^^^c^^^^^^",
+    "^TFggogggogggogggF.~~.fff=TfffffTffffffffTT^",
+    "^TFggooooooooooggF..~~Tff=fffffTTfffffffTff^",
+    "^TFggoggoOoggogggF,.~~fff=TffffffffffTfTTfT^",
+    "^TFgRRRgooogRRRgpF..~~fff=fffTfffffffffffff^",
+    "^TFgwhwgoAogwhwggo==HH====fffffffTTfTfTfffT^",
+    "^TFggoggoooggogggF..~~^^T=^T^^^^^^^TT^T^T^T^",
+    "^TFggooooooooooggF..~~ffT=fTfTffTfTfTTTTfTf^",
+    "^TFpggggggpgggggpF..~~.::=:::::::::::::::::^",
+    "^TFFFFFFFFFFFFFFFF..~~.::=:::::::::::::::::^",
     "^T..........,..T....~~.:#:###:###:###:####:^",
     "^T.........,,....,..~~.:#::::::::::::::::#:^",
     "^TT.....T.........,~~..:#::::::::::::::::#:^",
@@ -105,11 +110,21 @@ pub enum Tile {
     Cave,
     Road,
     Bridge,
-    Camp,
+    Cobbles,
+    Lawn,
+    FlowerBed,
+    InnDoor,
+    ShopDoor,
+    CottageDoor,
+    WakingDoor,
+    Well,
     Tree,
     Water,
     Mountain,
     Wall,
+    Fence,
+    Roof,
+    HouseWall,
 }
 
 impl Tile {
@@ -122,16 +137,37 @@ impl Tile {
             'c' => Tile::Cave,
             '=' => Tile::Road,
             'H' => Tile::Bridge,
-            'C' => Tile::Camp,
+            'o' => Tile::Cobbles,
+            'g' => Tile::Lawn,
+            'p' => Tile::FlowerBed,
+            'I' => Tile::InnDoor,
+            'S' => Tile::ShopDoor,
+            'h' => Tile::CottageDoor,
+            'A' => Tile::WakingDoor,
+            'O' => Tile::Well,
             'T' => Tile::Tree,
             '~' => Tile::Water,
             '#' => Tile::Wall,
+            'F' => Tile::Fence,
+            'R' => Tile::Roof,
+            'w' => Tile::HouseWall,
             _ => Tile::Mountain,
         }
     }
 
     pub fn walkable(self) -> bool {
-        !matches!(self, Tile::Tree | Tile::Water | Tile::Mountain | Tile::Wall)
+        matches!(
+            self,
+            Tile::Grass | Tile::Flowers | Tile::Forest | Tile::Ruins | Tile::Cave | Tile::Road | Tile::Bridge | Tile::Cobbles | Tile::Lawn | Tile::FlowerBed
+        )
+    }
+
+    /// Part of Bramblewick.
+    fn in_village(self) -> bool {
+        matches!(
+            self,
+            Tile::Cobbles | Tile::Lawn | Tile::FlowerBed | Tile::InnDoor | Tile::ShopDoor | Tile::CottageDoor | Tile::WakingDoor | Tile::Well
+        )
     }
 
     /// The region whose monsters roam this tile. `None` for safe ground and obstacles.
@@ -206,6 +242,75 @@ impl Region {
     }
 }
 
+/// A place in the village you can go into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Building {
+    /// The Sleeping Stag: rest and change gear.
+    Inn,
+    /// The Copper Kettle: buy supplies and sell gear.
+    Shop,
+}
+
+impl Building {
+    pub fn name(self) -> &'static str {
+        match self {
+            Building::Inn => "The Sleeping Stag",
+            Building::Shop => "The Copper Kettle",
+        }
+    }
+}
+
+/// The talking beasts of Bramblewick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Villager {
+    /// Mother Brisk, the badger who keeps the inn.
+    Badger,
+    /// Pip Thistledown, a hare just back from the Darkwood.
+    Hare,
+    /// Elder Ashgrove, the oldest owl in Eldmere.
+    Owl,
+}
+
+impl Villager {
+    pub fn name(self) -> &'static str {
+        match self {
+            Villager::Badger => "Mother Brisk",
+            Villager::Hare => "Pip Thistledown",
+            Villager::Owl => "Elder Ashgrove",
+        }
+    }
+
+    /// What they say, one line each time you talk to them, round and round.
+    fn lines(self) -> &'static [&'static str] {
+        match self {
+            Villager::Badger => &[
+                "Well now, another one through the Door! Don't stand there gawping, dear. There's stew at the Sleeping Stag.",
+                "Folk who come through the Waking Door are always needed for something. That's what my grandmother said, and she was never wrong about stew or prophecy.",
+                "You come back to the inn whenever you're battered. A bed and a bowl will put you right.",
+            ],
+            Villager::Hare => &[
+                "Don't go east into the Darkwood unless you mean it! The wolves there have forgotten how to talk. They only bite now.",
+                "The wolves used to be beasts like us, you know. Then the Hush came. They stopped speaking, and then they stopped remembering.",
+                "Keep to the road if you're tired. Nothing wild will set paw on it. Old magic, that.",
+            ],
+            Villager::Owl => &[
+                "Hoo. So the Door has opened again. It has not opened since the Great Stag Aurelion walked these lands.",
+                "Aurelion has been silent for a hundred winters. Without him the Hush spreads: goblins in the meadow, dead things in the Sunken Ruins.",
+                "Beneath the northeastern peaks the Troll King stirs. I fear you were brought here for him. Grow strong before you go looking.",
+                "The Sunken Ruins were once Castle Velmora, until the river turned. Old bones guard it still.",
+            ],
+        }
+    }
+}
+
+/// A villager standing in Bramblewick.
+pub struct Npc {
+    pub pos: Pos,
+    pub villager: Villager,
+    /// Which of their lines comes next.
+    said: usize,
+}
+
 /// A monster out on the map.
 pub struct Roamer {
     pub pos: Pos,
@@ -218,7 +323,9 @@ pub enum Event {
     /// Something's in the way. No time passes.
     Blocked,
     Moved,
-    ReachedCamp,
+    Enter(Building),
+    /// Someone (or something) has something to say.
+    Talk(String),
     /// A battle starts. `ambush` is true when the monster caught the hero, not the other way around.
     Encounter { monster: Monster, ambush: bool },
 }
@@ -226,12 +333,16 @@ pub enum Event {
 pub struct World {
     pub hero: Pos,
     pub roamers: Vec<Roamer>,
+    pub npcs: Vec<Npc>,
     steps: u32,
 }
 
 impl World {
     pub fn new(rng: &mut impl Rng) -> Self {
-        let mut world = World { hero: World::camp(), roamers: Vec::new(), steps: 0 };
+        let npcs = [(Villager::Badger, Pos { x: 4, y: 11 }), (Villager::Hare, Pos { x: 15, y: 14 }), (Villager::Owl, Pos { x: 12, y: 11 })]
+            .map(|(villager, pos)| Npc { pos, villager, said: 0 })
+            .into();
+        let mut world = World { hero: World::start(), roamers: Vec::new(), npcs, steps: 0 };
         for region in Region::ALL {
             for _ in 0..region.population() {
                 world.spawn_in(region, rng);
@@ -250,14 +361,16 @@ impl World {
             .map_or(Tile::Mountain, |&b| Tile::from_char(b as char))
     }
 
-    pub fn camp() -> Pos {
-        all_positions().find(|&pos| World::tile(pos) == Tile::Camp).expect("the map has a camp")
+    /// Where the hero wakes: just in front of the Waking Door.
+    pub fn start() -> Pos {
+        let door = all_positions().find(|&pos| World::tile(pos) == Tile::WakingDoor).expect("the map has the Waking Door");
+        door.step(Dir::Down)
     }
 
     /// Name of the place the hero is standing.
     pub fn place_name(&self) -> &'static str {
         match World::tile(self.hero) {
-            Tile::Camp => "Camp",
+            tile if tile.in_village() => "Bramblewick",
             Tile::Bridge => "Old Bridge",
             Tile::Road => "The Road",
             tile => tile.region().map_or("The Wilds", Region::name),
@@ -271,8 +384,23 @@ impl World {
     /// Moves the hero one step, then lets every monster move.
     pub fn step(&mut self, dir: Dir, rng: &mut impl Rng) -> Event {
         let target = self.hero.step(dir);
-        if !World::tile(target).walkable() {
-            return Event::Blocked;
+        if let Some(npc) = self.npcs.iter_mut().find(|npc| npc.pos == target) {
+            let lines = npc.villager.lines();
+            let line = lines[npc.said % lines.len()];
+            npc.said += 1;
+            return Event::Talk(format!("{}: \"{line}\"", npc.villager.name()));
+        }
+        let say = |line: &str| Event::Talk(line.to_string());
+        match World::tile(target) {
+            Tile::InnDoor => return Event::Enter(Building::Inn),
+            Tile::ShopDoor => return Event::Enter(Building::Shop),
+            Tile::CottageDoor => return say("The cottage door is latched. From inside comes the smell of baking and the sound of someone humming."),
+            Tile::WakingDoor => {
+                return say("The Waking Door: an old stone arch standing on its own. Through it you see only the square, but the air inside it shimmers faintly, like a memory of home.")
+            }
+            Tile::Well => return say("The village well. Someone has carved a stag's antlers into the stone rim."),
+            tile if !tile.walkable() => return Event::Blocked,
+            _ => {}
         }
         if let Some(i) = self.roamer_at(target) {
             return Event::Encounter { monster: self.roamers.remove(i).monster, ambush: false };
@@ -280,9 +408,6 @@ impl World {
 
         self.hero = target;
         self.steps += 1;
-        if World::tile(target) == Tile::Camp {
-            return Event::ReachedCamp;
-        }
 
         if self.steps.is_multiple_of(RESPAWN_STEPS) {
             self.respawn(rng);
@@ -367,9 +492,9 @@ mod tests {
     }
 
     #[test]
-    fn every_open_tile_can_be_reached_from_camp() {
-        let mut seen = HashSet::from([World::camp()]);
-        let mut queue = VecDeque::from([World::camp()]);
+    fn every_open_tile_can_be_reached_from_the_start() {
+        let mut seen = HashSet::from([World::start()]);
+        let mut queue = VecDeque::from([World::start()]);
         while let Some(pos) = queue.pop_front() {
             for dir in Dir::ALL {
                 let next = pos.step(dir);
@@ -396,7 +521,7 @@ mod tests {
     fn world_with_one_monster(hero: Pos, monster: Pos) -> World {
         let goblin = Monster::spawn(&["Goblin"], 0, &mut rand::rng());
         let home = World::tile(monster).region().expect("monster spot is in a region");
-        World { hero, roamers: vec![Roamer { pos: monster, home, monster: goblin }], steps: 1 }
+        World { hero, roamers: vec![Roamer { pos: monster, home, monster: goblin }], npcs: Vec::new(), steps: 1 }
     }
 
     #[test]
@@ -428,11 +553,46 @@ mod tests {
     }
 
     #[test]
-    fn roads_and_camp_are_safe() {
-        assert_eq!(World::tile(World::camp()).region(), None);
+    fn roads_and_the_village_are_safe() {
+        assert_eq!(World::tile(World::start()).region(), None);
+        assert!(all_positions().filter(|&p| World::tile(p).in_village()).all(|p| World::tile(p).region().is_none()));
         assert!(all_positions().any(|p| World::tile(p) == Tile::Road));
         assert_eq!(Tile::Road.region(), None);
         assert_eq!(Tile::Bridge.region(), None);
+    }
+
+    #[test]
+    fn villagers_stand_on_open_village_ground() {
+        let world = World::new(&mut rand::rng());
+        for npc in &world.npcs {
+            let tile = World::tile(npc.pos);
+            assert!(tile.walkable() && tile.in_village(), "{} is on {tile:?}", npc.villager.name());
+        }
+    }
+
+    #[test]
+    fn villagers_take_turns_through_their_lines() {
+        let mut world = World::new(&mut rand::rng());
+        let npc = &world.npcs[0];
+        world.hero = npc.pos.step(Dir::Left);
+        let mut heard = Vec::new();
+        for _ in 0..npc.villager.lines().len() + 1 {
+            match world.step(Dir::Right, &mut rand::rng()) {
+                Event::Talk(line) => heard.push(line),
+                _ => panic!("expected the villager to talk"),
+            }
+        }
+        assert_ne!(heard[0], heard[1]);
+        assert_eq!(heard[0], heard[heard.len() - 1]);
+    }
+
+    #[test]
+    fn doors_lead_inside() {
+        let mut world = World::new(&mut rand::rng());
+        let inn = all_positions().find(|&p| World::tile(p) == Tile::InnDoor).unwrap();
+        world.hero = inn.step(Dir::Down);
+        assert!(matches!(world.step(Dir::Up, &mut rand::rng()), Event::Enter(Building::Inn)));
+        assert_eq!(world.hero, inn.step(Dir::Down));
     }
 
     #[test]

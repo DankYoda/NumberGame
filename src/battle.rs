@@ -91,7 +91,7 @@ pub struct Battle {
     pub loot: Vec<Item>,
     /// Gold rolled when the battle is won.
     pub gold: u32,
-    /// The hero's supplies, carried in from camp. What's left goes back after a win.
+    /// The hero's supplies, carried into the fight. What's left comes back out after a win.
     pub pack: Pack,
     /// A whetstone is in use: harder strikes for the rest of the fight.
     pub sharpened: bool,
