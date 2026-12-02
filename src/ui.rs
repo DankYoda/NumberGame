@@ -274,18 +274,19 @@ impl Game {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        // Menus opened from the world (the bag, the inn, the shop, the world map) float over it rather than replacing it.
+        // Everything opened from the world (the bag, the inn, the shop, the world map, battles) floats over it rather than replacing it.
         let menu = match &self.screen {
             Screen::Bag => Some((bag_view(&self.hero, self.wins), MENU_WIDTH)),
             Screen::Inside(Building::Inn) => Some((inn_view(&self.hero, self.wins), MENU_WIDTH)),
             Screen::Inside(Building::Shop) => Some((shop_view(&self.hero), MENU_WIDTH)),
             Screen::Map { travel, cursor } => Some((map_view(&self.world, *travel, *cursor), MAP_MENU_WIDTH)),
-            _ => None,
+            Screen::Battle(battle) => {
+                let fight = battle_view(&self.hero, battle, self.wins, &self.popups, self.now);
+                Some((scrollable(container(fight).padding(iced::Padding::ZERO.right(12))).height(Fill).into(), BATTLE_MENU_WIDTH))
+            }
+            Screen::World => None,
         };
-        let content = match &self.screen {
-            Screen::Battle(battle) => battle_view(&self.hero, battle, self.wins, &self.popups, self.now),
-            _ => world_view(&self.hero, &self.world, &self.world_log),
-        };
+        let content = world_view(&self.hero, &self.world, &self.world_log);
         let page = container(content).padding(24).width(Fill).height(Fill);
         match menu {
             Some((menu, max_width)) => stack![page, overlay(menu, max_width)].into(),
@@ -350,9 +351,11 @@ fn building_key(event: keyboard::Event) -> Option<Message> {
 }
 
 /// Floats a menu over the world: the map dims behind a see-through card, and clicks don't reach it.
-/// How wide the menu cards get. The world map scales to fill its card, so it gets a wider one.
+/// How wide the menu cards get. The world map scales to fill its card and battles lay the fighters
+/// out across the screen, so they get wider ones.
 const MENU_WIDTH: f32 = 760.0;
 const MAP_MENU_WIDTH: f32 = 1100.0;
+const BATTLE_MENU_WIDTH: f32 = 900.0;
 
 fn overlay<'a>(menu: Element<'a, Message>, max_width: f32) -> Element<'a, Message> {
     let card = container(menu).padding(20).max_width(max_width).height(Fill).style(|theme: &Theme| {
