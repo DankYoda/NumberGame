@@ -1,9 +1,10 @@
 use iced::widget::{button, column, container, progress_bar, row, scrollable, space, text, Column};
 use iced::{Center, Color, Element, Fill, Theme};
 
-use crate::battle::{Action, Battle, Outcome};
+use crate::battle::{Action, Battle, Outcome, BRACE_BONUS};
 use crate::gear::{Item, Rarity, Slot};
 use crate::hero::{Hero, Stats, HP_PER_LEVEL, STRENGTH_PER_LEVEL};
+use crate::monster::Intent;
 
 const LOG_LINES_SHOWN: usize = 9;
 
@@ -204,11 +205,27 @@ fn stat_changes(current: &Stats, new: &Stats) -> String {
 
 fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a, Message> {
     let monster = &battle.monster;
-    let monster_panel = combatant_panel(monster.name.clone(), format!("Battle {} · {} XP", wins + 1, monster.xp), monster.hp, monster.max_hp);
+    let mut monster_info = format!("Battle {} · {} XP\n{}", wins + 1, monster.xp, monster.quirk.description());
+    if monster.enraged {
+        monster_info += "\nENRAGED: hits harder, more heavy attacks";
+    }
+    let monster_panel = combatant_panel(monster.name.clone(), monster_info, monster.hp, monster.max_hp);
+    let monster_side: Element<'_, Message> = if battle.outcome.is_none() {
+        let color = match battle.intent {
+            Intent::Light => Color::from_rgb8(0x9a, 0x9a, 0x9a),
+            Intent::Steal => Color::from_rgb8(0xf5, 0x9e, 0x0b),
+            Intent::Heavy | Intent::Pounce => Color::from_rgb8(0xef, 0x44, 0x44),
+        };
+        let intent = text(format!("Next: {}", monster.telegraph(battle.intent))).size(15).color(color);
+        column![monster_panel, intent].spacing(6).width(340).into()
+    } else {
+        monster_panel
+    };
 
     let weapon = hero.weapon.as_ref().map_or("Unarmed".to_string(), |w| w.name.clone());
     let hero_name = format!("You · Lv. {}", hero.level);
-    let hero_panel = combatant_panel(hero_name, weapon, hero.hp, hero.max_hp);
+    let hero_info = if battle.braced { format!("{weapon}\nBraced: next strike +{:.0}%", (BRACE_BONUS - 1.0) * 100.0) } else { weapon };
+    let hero_panel = combatant_panel(hero_name, hero_info, hero.hp, hero.max_hp);
 
     let log_lines = battle.log.iter().rev().take(LOG_LINES_SHOWN).rev().map(|line| text(line).size(14).into());
     let log = container(Column::with_children(log_lines).spacing(2))
@@ -225,15 +242,20 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a,
                     .width(Fill)
                     .on_press_maybe(msg)
             };
-            let attack = hero.stats().attack;
+            let attack = battle.strike_power(hero);
+            let defend_hint = match battle.intent {
+                Intent::Light | Intent::Pounce => "Half damage, then riposte",
+                Intent::Heavy => "Quarter damage, next strike x2",
+                Intent::Steal => "Guard your potions, then riposte",
+            };
             column![
                 row![
-                    action("Attack", format!("~{attack} dmg · 95% hit"), Some(Message::Act(Action::Attack))),
-                    action("Power Attack", format!("~{} dmg · 70% hit", attack * 8 / 5), Some(Message::Act(Action::PowerAttack))),
+                    action("Attack", format!("~{:.0} dmg · 95% hit", attack), Some(Message::Act(Action::Attack))),
+                    action("Power Attack", format!("~{:.0} dmg · 70% hit", attack * 1.6), Some(Message::Act(Action::PowerAttack))),
                 ]
                 .spacing(10),
                 row![
-                    action("Defend", "Half damage this turn".to_string(), Some(Message::Act(Action::Defend))),
+                    action("Defend", defend_hint.to_string(), Some(Message::Act(Action::Defend))),
                     action(
                         "Potion",
                         format!("{} left", battle.potions),
@@ -270,7 +292,7 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32) -> Element<'a,
     };
 
     column![
-        row![space::horizontal(), monster_panel],
+        row![space::horizontal(), monster_side],
         row![hero_panel, space::horizontal()],
         log,
         controls,

@@ -2,7 +2,7 @@ use rand::Rng;
 
 use crate::gear::{Item, CATALOG};
 use crate::hero::Hero;
-use crate::monster::Monster;
+use crate::monster::{Intent, Monster, Quirk};
 
 pub const STARTING_POTIONS: u32 = 3;
 /// Potions restore this fraction of max HP.
@@ -10,6 +10,17 @@ const POTION_HEAL: f32 = 0.35;
 const CRIT_CHANCE: f64 = 0.10;
 /// Chance of a second piece of loot after a win.
 const BONUS_LOOT_CHANCE: f64 = 0.35;
+/// Defending against a light attack strikes back for this fraction of your attack.
+const RIPOSTE_POWER: f32 = 0.5;
+/// Bracing against a heavy attack boosts your next strike by this much.
+pub const BRACE_BONUS: f32 = 2.0;
+const HEAVY_POWER: f32 = 2.0;
+const HEAVY_ACCURACY: u32 = 85;
+/// Guarding cuts damage to this fraction, or to `HEAVY_GUARD` against a telegraphed heavy attack.
+const GUARD: f32 = 0.5;
+const HEAVY_GUARD: f32 = 0.25;
+/// Each bite of a pounce.
+const POUNCE_POWER: f32 = 0.6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -17,7 +28,7 @@ pub enum Action {
     Attack,
     /// Big hit that often misses.
     PowerAttack,
-    /// Take half damage this turn. Always goes first.
+    /// Take reduced damage this turn. Always goes first. Ripostes light attacks and braces against heavy ones.
     Defend,
     /// Heal. Always goes first.
     Potion,
@@ -37,6 +48,10 @@ pub struct Battle {
     pub outcome: Option<Outcome>,
     /// Gear rolled when the battle is won.
     pub loot: Vec<Item>,
+    /// What the monster will do this turn. Shown to the player in advance.
+    pub intent: Intent,
+    /// The hero's next strike gets `BRACE_BONUS`.
+    pub braced: bool,
     defending: bool,
 }
 
@@ -44,6 +59,7 @@ impl Battle {
     pub fn new(hero: &Hero, wins: u32) -> Self {
         let mut rng = rand::rng();
         let monster = Monster::spawn(wins, &mut rng);
+        let intent = monster.choose_intent(STARTING_POTIONS, &mut rng);
         let mut battle = Battle {
             log: vec![format!("A {} appears!", monster.name)],
             monster,
@@ -51,15 +67,22 @@ impl Battle {
             turn: 0,
             outcome: None,
             loot: Vec::new(),
+            intent,
+            braced: false,
             defending: false,
         };
 
         // Ranged weapons get a free shot before the fight starts. Longer range hits harder.
         if let Some(weapon) = hero.weapon.as_ref().filter(|w| w.is_ranged()) {
-            let power = hero.stats().attack as f32 * (weapon.range / 8.0);
+            let effectiveness = battle.monster.weapon_multiplier(Some(weapon));
+            let power = hero.stats().attack as f32 * (weapon.range / 8.0) * effectiveness;
             let damage = battle.damage_to_monster(power, &mut rng);
             battle.monster.take_damage(damage);
-            battle.log.push(format!("You loose an opening shot with your {} for {damage} damage!", weapon.kind));
+            battle.log.push(format!(
+                "You loose an opening shot with your {} for {damage} damage!{}",
+                weapon.kind,
+                effectiveness_note(effectiveness)
+            ));
             battle.check_outcome(hero, &mut rng);
         }
 
@@ -68,6 +91,12 @@ impl Battle {
 
     pub fn can_use_potion(&self, hero: &Hero) -> bool {
         self.potions > 0 && hero.hp < hero.max_hp
+    }
+
+    /// Power of a normal attack right now, counting weapon effectiveness and bracing.
+    pub fn strike_power(&self, hero: &Hero) -> f32 {
+        let brace = if self.braced { BRACE_BONUS } else { 1.0 };
+        hero.stats().attack as f32 * self.monster.weapon_multiplier(hero.weapon.as_ref()) * brace
     }
 
     /// Runs one full turn: the hero's action plus the monster's.
@@ -102,17 +131,26 @@ impl Battle {
             }
         }
 
-        self.defending = false;
+        self.end_turn(&mut rng);
     }
 
     fn hero_acts(&mut self, hero: &mut Hero, action: Action, rng: &mut impl Rng) {
         let weapon_name = hero.weapon.as_ref().map_or("fists".to_string(), |w| w.kind.to_lowercase());
-        let attack = hero.stats().attack as f32;
+        let effectiveness = self.monster.weapon_multiplier(hero.weapon.as_ref());
 
         match action {
-            Action::Attack => self.hero_strike(format!("You strike with your {weapon_name}."), attack, 95, rng),
-            Action::PowerAttack => {
-                self.hero_strike(format!("You wind up a power attack with your {weapon_name}!"), attack * 1.6, 70, rng)
+            Action::Attack | Action::PowerAttack => {
+                let power = self.strike_power(hero);
+                if self.braced {
+                    self.braced = false;
+                    self.log.push("You strike from a braced stance!".to_string());
+                }
+                if action == Action::Attack {
+                    self.hero_strike(format!("You strike with your {weapon_name}."), power, 95, effectiveness, rng);
+                } else {
+                    let message = format!("You wind up a power attack with your {weapon_name}!");
+                    self.hero_strike(message, power * 1.6, 70, effectiveness, rng);
+                }
             }
             Action::Defend => {
                 self.defending = true;
@@ -126,7 +164,7 @@ impl Battle {
         }
     }
 
-    fn hero_strike(&mut self, message: String, power: f32, accuracy: u32, rng: &mut impl Rng) {
+    fn hero_strike(&mut self, message: String, power: f32, accuracy: u32, effectiveness: f32, rng: &mut impl Rng) {
         self.log.push(message);
         if rng.random_range(1..=100) > accuracy {
             self.log.push("You miss!".to_string());
@@ -138,7 +176,19 @@ impl Battle {
         if critical {
             self.log.push("A critical hit!".to_string());
         }
-        self.log.push(format!("The {} takes {damage} damage.", self.monster.name));
+        self.log.push(format!("The {} takes {damage} damage.{}", self.monster.name, effectiveness_note(effectiveness)));
+    }
+
+    /// A free counterattack after guarding. Never misses.
+    fn riposte(&mut self, hero: &Hero, rng: &mut impl Rng) {
+        if hero.is_defeated() || self.monster.is_defeated() {
+            return;
+        }
+        let effectiveness = self.monster.weapon_multiplier(hero.weapon.as_ref());
+        let power = hero.stats().attack as f32 * effectiveness * RIPOSTE_POWER;
+        let damage = self.damage_to_monster(power, rng);
+        self.monster.take_damage(damage);
+        self.log.push(format!("You riposte for {damage} damage!"));
     }
 
     fn damage_to_monster(&self, power: f32, rng: &mut impl Rng) -> u32 {
@@ -147,14 +197,49 @@ impl Battle {
     }
 
     fn monster_acts(&mut self, hero: &mut Hero, rng: &mut impl Rng) {
-        let stats = hero.stats();
-        // Monsters sometimes go for a big, less accurate hit.
-        let (move_name, power, accuracy) = if rng.random_bool(0.25) {
-            (self.monster.heavy_name, self.monster.attack as f32 * 1.5, 75)
-        } else {
-            (self.monster.attack_name, self.monster.attack as f32, 95)
-        };
+        let name = self.monster.name.clone();
+        let power = self.monster.attack_power();
 
+        match self.intent {
+            Intent::Light => {
+                self.monster_hits(hero, self.monster.attack_name, power, 95, rng);
+                if self.defending {
+                    self.riposte(hero, rng);
+                }
+            }
+            Intent::Heavy => {
+                self.monster_hits(hero, self.monster.heavy_name, power * HEAVY_POWER, HEAVY_ACCURACY, rng);
+                if self.defending && !hero.is_defeated() {
+                    self.braced = true;
+                    self.log.push(format!("You brace against the blow. Your next strike gets +{}%!", pct(BRACE_BONUS)));
+                }
+            }
+            Intent::Pounce => {
+                self.monster_hits(hero, "Pounce", power * POUNCE_POWER, 90, rng);
+                if !hero.is_defeated() {
+                    self.monster_hits(hero, self.monster.attack_name, power * POUNCE_POWER, 90, rng);
+                }
+                if self.defending {
+                    self.riposte(hero, rng);
+                }
+            }
+            Intent::Steal => {
+                if self.defending {
+                    self.log.push(format!("The {name} grabs for your potions, but you guard your pack!"));
+                    self.riposte(hero, rng);
+                } else if self.potions > 0 {
+                    self.potions -= 1;
+                    self.log.push(format!("The {name} snatches one of your potions!"));
+                } else {
+                    self.log.push(format!("The {name} rummages for potions but finds none."));
+                }
+            }
+        }
+    }
+
+    /// One attack against the hero, after accuracy, dodge, armor and guarding.
+    fn monster_hits(&mut self, hero: &mut Hero, move_name: &str, power: f32, accuracy: u32, rng: &mut impl Rng) {
+        let stats = hero.stats();
         self.log.push(format!("The {} uses {move_name}!", self.monster.name));
 
         if rng.random_range(1..=100) > accuracy {
@@ -168,7 +253,7 @@ impl Battle {
 
         let mut damage = power * rng.random_range(0.85..=1.0) * stats.damage_taken_multiplier();
         if self.defending {
-            damage *= 0.5;
+            damage *= if self.intent == Intent::Heavy { HEAVY_GUARD } else { GUARD };
         }
         let damage = damage.round().max(1.0) as u32;
         hero.take_damage(damage);
@@ -177,6 +262,26 @@ impl Battle {
         } else {
             format!("You take {damage} damage.")
         });
+    }
+
+    /// Monster passives, then pick (and telegraph) the next move.
+    fn end_turn(&mut self, rng: &mut impl Rng) {
+        self.defending = false;
+        if self.outcome.is_some() {
+            return;
+        }
+
+        let monster = &mut self.monster;
+        let healed = monster.heal(monster.regen_amount());
+        if healed > 0 {
+            self.log.push(format!("The {} regenerates {healed} HP.", monster.name));
+        }
+        if monster.quirk == Quirk::Berserker && !monster.enraged && monster.hp * 2 < monster.max_hp {
+            monster.enraged = true;
+            self.log.push(format!("The {} flies into a rage!", monster.name));
+        }
+
+        self.intent = self.monster.choose_intent(self.potions, rng);
     }
 
     /// Ends the battle if someone is down. Returns true if it's over.
@@ -197,6 +302,22 @@ impl Battle {
         }
         self.outcome.is_some()
     }
+}
+
+/// Log suffix when the weapon is unusually good or bad against the monster.
+fn effectiveness_note(effectiveness: f32) -> &'static str {
+    if effectiveness > 1.0 {
+        " It's weak to that!"
+    } else if effectiveness < 1.0 {
+        " It resists that."
+    } else {
+        ""
+    }
+}
+
+/// 1.5 -> 50
+fn pct(multiplier: f32) -> u32 {
+    ((multiplier - 1.0) * 100.0).round() as u32
 }
 
 #[cfg(test)]
@@ -251,11 +372,68 @@ mod tests {
                 hero.max_hp = 10_000;
                 hero.hp = 10_000;
                 let mut battle = Battle::new(&hero, 0);
+                battle.intent = Intent::Light;
                 battle.defending = defending;
                 battle.monster_acts(&mut hero, &mut rng);
                 total[i] += 10_000 - hero.hp;
             }
         }
         assert!(total[1] < total[0] * 7 / 10);
+    }
+
+    /// A fresh battle against a monster that can take a few hits.
+    fn sturdy_battle(hero: &mut Hero) -> Battle {
+        hero.max_hp = 10_000;
+        hero.hp = 10_000;
+        let mut battle = Battle::new(hero, 0);
+        battle.monster.max_hp = 10_000;
+        battle.monster.hp = 10_000;
+        battle.outcome = None;
+        battle
+    }
+
+    #[test]
+    fn defending_a_light_attack_ripostes() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.intent = Intent::Light;
+        battle.defending = true;
+        battle.monster_acts(&mut hero, &mut rng);
+        assert!(battle.monster.hp < 10_000);
+        assert!(!battle.braced);
+    }
+
+    #[test]
+    fn defending_a_heavy_attack_braces_the_next_strike() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        let normal = battle.strike_power(&hero);
+        battle.intent = Intent::Heavy;
+        battle.defending = true;
+        battle.monster_acts(&mut hero, &mut rng);
+        assert!(battle.braced);
+        assert_eq!(battle.strike_power(&hero), normal * BRACE_BONUS);
+
+        battle.defending = false;
+        battle.intent = Intent::Light;
+        battle.take_turn(&mut hero, Action::Attack);
+        assert!(!battle.braced, "bracing is used up by the next strike");
+    }
+
+    #[test]
+    fn guarding_stops_a_potion_theft() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.intent = Intent::Steal;
+        battle.defending = true;
+        battle.monster_acts(&mut hero, &mut rng);
+        assert_eq!(battle.potions, STARTING_POTIONS);
+
+        battle.defending = false;
+        battle.monster_acts(&mut hero, &mut rng);
+        assert_eq!(battle.potions, STARTING_POTIONS - 1);
     }
 }

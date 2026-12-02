@@ -1,6 +1,48 @@
 use rand::Rng;
 
+use crate::gear::Weapon;
 use crate::hero::mitigation;
+
+/// Extra damage an enraged monster deals.
+const ENRAGE_DAMAGE: f32 = 1.3;
+/// Fraction of max HP a regenerating monster heals each turn.
+const REGEN_FRACTION: f32 = 0.05;
+
+/// What makes each monster fight differently.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quirk {
+    /// Tries to steal your potions.
+    Thief,
+    /// Weak to blunt weapons, resists blades and arrows.
+    Brittle,
+    /// Can pounce for two quick bites.
+    Pouncer,
+    /// Enrages below half HP.
+    Berserker,
+    /// Heals a little every turn.
+    Regenerates,
+}
+
+impl Quirk {
+    pub fn description(self) -> &'static str {
+        match self {
+            Quirk::Thief => "Sneaky: tries to steal your potions",
+            Quirk::Brittle => "Brittle: weak to hammers and fists, resists blades and arrows",
+            Quirk::Pouncer => "Hunter: can pounce for two bites",
+            Quirk::Berserker => "Berserker: enrages when badly hurt",
+            Quirk::Regenerates => "Regenerates HP every turn",
+        }
+    }
+}
+
+/// The move a monster has telegraphed for its next turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intent {
+    Light,
+    Heavy,
+    Steal,
+    Pounce,
+}
 
 struct Template {
     name: &'static str,
@@ -14,14 +56,15 @@ struct Template {
     xp: u32,
     attack_name: &'static str,
     heavy_name: &'static str,
+    quirk: Quirk,
 }
 
 const BESTIARY: [Template; 5] = [
-    Template { name: "Goblin", hp: 30, attack: 7, armor: 0.0, speed: 12, min_wins: 0, xp: 10, attack_name: "Stab", heavy_name: "Frenzied Stab" },
-    Template { name: "Skeleton", hp: 36, attack: 8, armor: 2.0, speed: 9, min_wins: 0, xp: 12, attack_name: "Rusty Slash", heavy_name: "Bone Crush" },
-    Template { name: "Dire Wolf", hp: 32, attack: 9, armor: 0.0, speed: 18, min_wins: 1, xp: 15, attack_name: "Bite", heavy_name: "Savage Maul" },
-    Template { name: "Orc Brute", hp: 50, attack: 11, armor: 3.0, speed: 7, min_wins: 2, xp: 22, attack_name: "Club", heavy_name: "Overhead Smash" },
-    Template { name: "Cave Troll", hp: 70, attack: 13, armor: 4.0, speed: 5, min_wins: 4, xp: 35, attack_name: "Punch", heavy_name: "Boulder Toss" },
+    Template { name: "Goblin", hp: 30, attack: 7, armor: 0.0, speed: 12, min_wins: 0, xp: 10, attack_name: "Stab", heavy_name: "Frenzied Stab", quirk: Quirk::Thief },
+    Template { name: "Skeleton", hp: 36, attack: 8, armor: 2.0, speed: 9, min_wins: 0, xp: 12, attack_name: "Rusty Slash", heavy_name: "Bone Crush", quirk: Quirk::Brittle },
+    Template { name: "Dire Wolf", hp: 32, attack: 9, armor: 0.0, speed: 18, min_wins: 1, xp: 15, attack_name: "Bite", heavy_name: "Savage Maul", quirk: Quirk::Pouncer },
+    Template { name: "Orc Brute", hp: 50, attack: 11, armor: 3.0, speed: 7, min_wins: 2, xp: 22, attack_name: "Club", heavy_name: "Overhead Smash", quirk: Quirk::Berserker },
+    Template { name: "Cave Troll", hp: 70, attack: 13, armor: 4.0, speed: 5, min_wins: 4, xp: 35, attack_name: "Punch", heavy_name: "Boulder Toss", quirk: Quirk::Regenerates },
 ];
 
 pub struct Monster {
@@ -35,6 +78,8 @@ pub struct Monster {
     pub xp: u32,
     pub attack_name: &'static str,
     pub heavy_name: &'static str,
+    pub quirk: Quirk,
+    pub enraged: bool,
 }
 
 impl Monster {
@@ -55,7 +100,67 @@ impl Monster {
             xp: (t.xp as f32 * scale).round() as u32,
             attack_name: t.attack_name,
             heavy_name: t.heavy_name,
+            quirk: t.quirk,
+            enraged: false,
         }
+    }
+
+    /// Picks the next move. `potions` is how many the hero has left to steal.
+    pub fn choose_intent(&self, potions: u32, rng: &mut impl Rng) -> Intent {
+        match self.quirk {
+            Quirk::Thief if potions > 0 && rng.random_bool(0.2) => Intent::Steal,
+            Quirk::Pouncer if rng.random_bool(0.25) => Intent::Pounce,
+            _ => {
+                let heavy_chance = if self.enraged { 0.5 } else { 0.25 };
+                if rng.random_bool(heavy_chance) {
+                    Intent::Heavy
+                } else {
+                    Intent::Light
+                }
+            }
+        }
+    }
+
+    /// The warning shown to the player before the monster acts.
+    pub fn telegraph(&self, intent: Intent) -> String {
+        match intent {
+            Intent::Light => format!("The {} readies a {}.", self.name, self.attack_name),
+            Intent::Heavy => format!("The {} is winding up a {}!", self.name, self.heavy_name),
+            Intent::Steal => format!("The {} is eyeing your potion pouch...", self.name),
+            Intent::Pounce => format!("The {} crouches low, ready to pounce!", self.name),
+        }
+    }
+
+    /// Base power of the monster's attacks, including rage.
+    pub fn attack_power(&self) -> f32 {
+        self.attack as f32 * if self.enraged { ENRAGE_DAMAGE } else { 1.0 }
+    }
+
+    /// How effective the hero's weapon is against this monster.
+    pub fn weapon_multiplier(&self, weapon: Option<&Weapon>) -> f32 {
+        if self.quirk != Quirk::Brittle {
+            return 1.0;
+        }
+        match weapon.map(|w| w.kind.as_str()) {
+            None | Some("Greathammer" | "Warhammer") => 1.5,
+            _ => 0.75,
+        }
+    }
+
+    /// HP regained at the end of a turn, if the monster regenerates.
+    pub fn regen_amount(&self) -> u32 {
+        if self.quirk == Quirk::Regenerates {
+            ((self.max_hp as f32 * REGEN_FRACTION).round() as u32).max(1)
+        } else {
+            0
+        }
+    }
+
+    /// Returns how much was actually healed.
+    pub fn heal(&mut self, amount: u32) -> u32 {
+        let before = self.hp;
+        self.hp = (self.hp + amount).min(self.max_hp);
+        self.hp - before
     }
 
     pub fn damage_taken_multiplier(&self) -> f32 {
@@ -81,5 +186,13 @@ mod tests {
         let weakest_late = (0..50).map(|_| Monster::spawn(10, &mut rng).attack).min().unwrap();
         let strongest_early = (0..50).map(|_| Monster::spawn(0, &mut rng).attack).max().unwrap();
         assert!(weakest_late > strongest_early);
+    }
+
+    #[test]
+    fn thieves_only_steal_when_there_is_something_to_take() {
+        let mut rng = rand::rng();
+        let goblin = (0..100).map(|_| Monster::spawn(0, &mut rng)).find(|m| m.quirk == Quirk::Thief).unwrap();
+        assert!((0..200).all(|_| goblin.choose_intent(0, &mut rng) != Intent::Steal));
+        assert!((0..200).any(|_| goblin.choose_intent(3, &mut rng) == Intent::Steal));
     }
 }
