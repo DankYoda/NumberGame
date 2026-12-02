@@ -14,9 +14,43 @@ use crate::world::{Pos, Tile, World, Zone, ZoneMap, VIEW_COLS, VIEW_ROWS};
 /// Screen pixels per tile pixel.
 pub const TILE_SCALE: f32 = 3.0;
 
+/// The prevailing look of a zone, used so borders, trees, mountains and waystones blend in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Biome {
+    Meadow,
+    Forest,
+    Ruins,
+    Cavern,
+    Marsh,
+}
+
+impl Biome {
+    fn of(map: &ZoneMap) -> Self {
+        let mut forest = false;
+        let mut ruins = false;
+        for pos in map.positions() {
+            match map.tile(pos) {
+                Tile::Cave => return Biome::Cavern,
+                Tile::Marsh | Tile::Bog => return Biome::Marsh,
+                Tile::Forest => forest = true,
+                Tile::Ruins => ruins = true,
+                _ => {}
+            }
+        }
+        if forest {
+            Biome::Forest
+        } else if ruins {
+            Biome::Ruins
+        } else {
+            Biome::Meadow
+        }
+    }
+}
+
 /// A snapshot of the part of the world around the hero, ready to draw.
 pub struct MapView {
     map: &'static ZoneMap,
+    biome: Biome,
     /// Map position of the top-left tile shown.
     corner: Pos,
     hero: (Pos, Sprite),
@@ -26,10 +60,11 @@ pub struct MapView {
 
 impl MapView {
     pub fn new(world: &World, hero: Sprite) -> Self {
-        let corner = world.map().view_corner(world.hero);
+        let map = world.map();
+        let corner = map.view_corner(world.hero);
         let monsters = world.roamers.iter().filter_map(|m| Some((m.pos, sprites::monster(&m.monster.name)?)));
         let villagers = world.npcs.iter().filter(|npc| npc.zone == world.zone).map(|npc| (npc.pos, sprites::villager(npc.villager)));
-        MapView { map: world.map(), corner, hero: (world.hero, hero), others: monsters.chain(villagers).collect() }
+        MapView { map, biome: Biome::of(map), corner, hero: (world.hero, hero), others: monsters.chain(villagers).collect() }
     }
 
     pub fn view<'a, Message: 'a>(self) -> Element<'a, Message> {
@@ -52,11 +87,13 @@ impl<Message> canvas::Program<Message> for MapView {
         for row in 0..VIEW_ROWS {
             for col in 0..VIEW_COLS {
                 let pos = Pos { x: self.corner.x + col, y: self.corner.y + row };
-                draw_tile(&mut frame, self.map, pos, self.screen(pos), TILE_SCALE);
+                draw_tile(&mut frame, self.map, self.biome, pos, self.screen(pos), TILE_SCALE);
             }
         }
         for (pos, sprite) in self.others.iter().chain([&self.hero]) {
-            sprite.draw(&mut frame, self.screen(*pos), TILE_SCALE);
+            let origin = self.screen(*pos);
+            draw_entity_shadow(&mut frame, origin, TILE_SCALE);
+            sprite.draw(&mut frame, origin, TILE_SCALE);
         }
         vec![frame.into_geometry()]
     }
@@ -247,6 +284,9 @@ fn map_color(tile: Tile) -> Color {
         Tile::Tree => 0x24521a,
         Tile::Ruins => 0x8a8580,
         Tile::Cave => 0x3a2e28,
+        Tile::Marsh => 0x4f6b3a,
+        Tile::Bog => 0x4a3f2a,
+        Tile::Boardwalk => 0x8a6a42,
         Tile::Road => 0xb89462,
         Tile::Bridge => 0x9a6a3a,
         Tile::Cobbles | Tile::Well => 0x8f877b,
@@ -274,14 +314,25 @@ struct Image {
 
 impl Surface for Image {
     fn fill(&mut self, at: Point, size: Size, color: Color) {
-        let [r, g, b, _] = color.into_rgba8();
+        let [sr, sg, sb, sa] = color.into_rgba8();
+        if sa == 0 {
+            return;
+        }
         let (x0, y0) = (at.x.round().max(0.0) as usize, at.y.round().max(0.0) as usize);
-        let x1 = ((at.x + size.width).round() as usize).min(self.width);
-        let y1 = ((at.y + size.height).round() as usize).min(self.height);
+        let x1 = ((at.x + size.width).round().max(0.0) as usize).min(self.width);
+        let y1 = ((at.y + size.height).round().max(0.0) as usize).min(self.height);
+        let a = sa as u16;
+        let inv = 255 - a;
         for y in y0..y1 {
             for x in x0..x1 {
                 let i = (y * self.width + x) * 3;
-                self.rgb[i..i + 3].copy_from_slice(&[r, g, b]);
+                if sa == 255 {
+                    self.rgb[i..i + 3].copy_from_slice(&[sr, sg, sb]);
+                } else {
+                    self.rgb[i] = ((sr as u16 * a + self.rgb[i] as u16 * inv + 127) / 255) as u8;
+                    self.rgb[i + 1] = ((sg as u16 * a + self.rgb[i + 1] as u16 * inv + 127) / 255) as u8;
+                    self.rgb[i + 2] = ((sb as u16 * a + self.rgb[i + 2] as u16 * inv + 127) / 255) as u8;
+                }
             }
         }
     }
@@ -301,13 +352,16 @@ pub fn export_png(world: &World, hero: Sprite, path: &std::path::Path, scale: us
     };
     for zone in Zone::ALL {
         let map = zone.map();
+        let biome = Biome::of(map);
         for pos in map.positions() {
-            draw_tile(&mut image, map, pos, at(zone, pos), px);
+            draw_tile(&mut image, map, biome, pos, at(zone, pos), px);
         }
     }
     let view = MapView::new(world, hero);
     for (pos, sprite) in view.others.iter().chain([&view.hero]) {
-        sprite.draw(&mut image, at(world.zone, *pos), px);
+        let origin = at(world.zone, *pos);
+        draw_entity_shadow(&mut image, origin, px);
+        sprite.draw(&mut image, origin, px);
     }
     std::fs::write(path, png::encode_rgb(width, height, &image.rgb))
 }
@@ -316,10 +370,26 @@ pub fn export_png(world: &World, hero: Sprite, path: &std::path::Path, scale: us
 // Painting
 // ============================================================================
 
+const fn rgba(hex: u32, a: f32) -> Color {
+    Color { a, ..rgb(hex) }
+}
+
+/// Soft pixelated oval beneath an entity's feet so sprites feel grounded on the map.
+fn draw_entity_shadow(surface: &mut dyn Surface, origin: Point, px: f32) {
+    let mut fill = |x: u32, y: u32, w: u32, h: u32, alpha: f32| {
+        let at = Point::new(origin.x + x as f32 * px, origin.y + y as f32 * px);
+        surface.fill(at, Size::new(w as f32 * px, h as f32 * px), Color { a: alpha, ..Color::BLACK });
+    };
+    fill(5, 13, 6, 1, 0.14);
+    fill(3, 14, 10, 1, 0.24);
+    fill(4, 15, 8, 1, 0.26);
+}
+
 /// Draws into one tile's 16x16 square.
 struct Painter<'a> {
     surface: &'a mut dyn Surface,
     map: &'static ZoneMap,
+    biome: Biome,
     origin: Point,
     px: f32,
     pos: Pos,
@@ -335,6 +405,13 @@ impl Painter<'_> {
         self.rect(0, 0, SIZE as u32, SIZE as u32, color);
     }
 
+    /// Neighbor tile, clamped at zone borders so rivers, roads and walls continue off-map.
+    fn neighbor(&self, dx: i32, dy: i32) -> Tile {
+        let x = (self.pos.x + dx).clamp(0, self.map.width - 1);
+        let y = (self.pos.y + dy).clamp(0, self.map.height - 1);
+        self.map.tile(Pos { x, y })
+    }
+
     /// `count` little `w` x `h` marks, scattered the same way every time for this tile.
     fn scatter(&mut self, salt: u32, count: u32, w: u32, h: u32, color: Color) {
         for i in 0..count {
@@ -346,13 +423,18 @@ impl Painter<'_> {
     }
 
     fn grid(&mut self, grid: &Grid, legend: Legend) {
+        self.grid_flipped(grid, legend, false);
+    }
+
+    fn grid_flipped(&mut self, grid: &Grid, legend: Legend, flipped: bool) {
         for (y, line) in grid.iter().enumerate() {
             for (x, ch) in line.chars().enumerate() {
                 if ch == TRANSPARENT {
                     continue;
                 }
                 if let Some((_, color)) = legend.iter().find(|(c, _)| *c == ch) {
-                    self.rect(x as u32, y as u32, 1, 1, *color);
+                    let draw_x = if flipped { SIZE - 1 - x } else { x };
+                    self.rect(draw_x as u32, y as u32, 1, 1, *color);
                 }
             }
         }
@@ -369,9 +451,10 @@ fn hash(pos: Pos, salt: u32) -> u32 {
     h ^ (h >> 15)
 }
 
-fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, pos: Pos, origin: Point, px: f32) {
-    let mut p = Painter { surface, map, origin, px, pos };
-    match map.tile(pos) {
+fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, pos: Pos, origin: Point, px: f32) {
+    let mut p = Painter { surface, map, biome, origin, px, pos };
+    let tile = map.tile(pos);
+    match tile {
         Tile::Grass | Tile::Lawn => grass(&mut p),
         Tile::Flowers | Tile::FlowerBed => {
             grass(&mut p);
@@ -384,49 +467,19 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, pos: Pos, origin:
                 p.rect(x, y, 1, 1, rgb(0xfacc15));
             }
         }
-        Tile::Cobbles => cobbles(&mut p),
-        Tile::Fence => {
-            grass(&mut p);
-            let (rail, post) = (rgb(0x8b5a2b), rgb(0x6b4423));
-            let fence = |dx, dy| neighbor(map, pos, dx, dy) == Tile::Fence;
-            if fence(-1, 0) || fence(1, 0) {
-                p.rect(0, 6, 16, 1, rail);
-                p.rect(0, 10, 16, 1, rail);
-            }
-            if fence(0, -1) || fence(0, 1) {
-                p.rect(6, 0, 1, 16, rail);
-                p.rect(10, 0, 1, 16, rail);
-            }
-            p.rect(6, 5, 5, 7, post);
-        }
-        Tile::Roof => {
-            let (tile, shade, edge) = (rgb(0xa0402e), rgb(0x7f3022), rgb(0x5e2318));
-            p.fill(tile);
-            for (i, y) in (0..16).step_by(3).enumerate() {
-                p.rect(0, y + 2, 16, 1, shade);
-                for x in ((if i % 2 == 0 { 2 } else { 6 })..16).step_by(8) {
-                    p.rect(x, y, 1, 2, shade);
-                }
-            }
-            if neighbor(map, pos, 0, -1) != Tile::Roof {
-                p.rect(0, 0, 16, 2, rgb(0xc0583f));
-            }
-            if neighbor(map, pos, -1, 0) != Tile::Roof {
-                p.rect(0, 0, 1, 16, edge);
-            }
-            if neighbor(map, pos, 1, 0) != Tile::Roof {
-                p.rect(15, 0, 1, 16, edge);
-            }
-            p.rect(0, 15, 16, 1, edge);
-        }
+        Tile::Cobbles => draw_cobbles(&mut p),
+        Tile::Fence => draw_fence(&mut p),
+        Tile::Roof => draw_roof(&mut p),
         Tile::HouseWall => {
             house_wall(&mut p);
-            // A warmly lit window.
+            // A warmly lit window with sill.
             let beam = rgb(0x5c3a1e);
             p.rect(4, 4, 8, 7, beam);
             p.rect(5, 5, 6, 5, rgb(0xfde68a));
+            p.rect(5, 5, 2, 2, rgb(0xfef9c3));
             p.rect(5, 7, 6, 1, beam);
             p.rect(7, 5, 1, 5, beam);
+            p.rect(3, 11, 10, 1, rgb(0x7c502b));
         }
         Tile::InnDoor | Tile::ShopDoor | Tile::CottageDoor => {
             house_wall(&mut p);
@@ -435,11 +488,14 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, pos: Pos, origin:
             p.rect(6, 4, 1, 12, rgb(0x5c3a1e));
             p.rect(9, 4, 1, 12, rgb(0x5c3a1e));
             p.rect(10, 10, 1, 1, rgb(0xfacc15));
-            match map.tile(pos) {
-                // A lantern by the inn door.
+            match tile {
+                // A warm glowing lantern by the inn door.
                 Tile::InnDoor => {
+                    p.rect(0, 3, 5, 7, rgba(0xfde047, 0.16));
+                    p.rect(1, 4, 3, 5, rgba(0xfde047, 0.24));
                     p.rect(1, 4, 2, 1, rgb(0x3f3b37));
                     p.rect(1, 5, 2, 3, rgb(0xfacc15));
+                    p.rect(1, 5, 1, 2, rgb(0xfef9c3));
                 }
                 // A hanging sign with a coin on it.
                 Tile::ShopDoor => {
@@ -450,112 +506,827 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, pos: Pos, origin:
             }
         }
         Tile::Well => {
-            cobbles(&mut p);
+            draw_cobbles(&mut p);
+            p.rect(2, 13, 12, 2, rgba(0x0d0a14, 0.22));
             p.grid(&WELL, WELL_LEGEND);
         }
-        Tile::Waystone => {
-            cobbles(&mut p);
-            p.grid(&WAYSTONE, WAYSTONE_LEGEND);
-        }
+        Tile::Waystone => draw_waystone(&mut p),
         Tile::WakingDoor => {
-            cobbles(&mut p);
+            draw_cobbles(&mut p);
+            p.rect(1, 14, 14, 2, rgba(0x0d0a14, 0.22));
             p.grid(&WAKING_DOOR, WAKING_DOOR_LEGEND);
         }
         Tile::Forest => forest_floor(&mut p),
-        Tile::Road => {
-            p.fill(rgb(0xb89462));
-            p.scatter(1, 8, 1, 1, rgb(0x93734a));
-            p.scatter(2, 5, 2, 1, rgb(0xcfae7f));
-        }
-        Tile::Bridge => {
-            p.fill(rgb(0x9a6a3a));
-            for x in (3..SIZE as u32).step_by(4) {
-                p.rect(x, 0, 1, 16, rgb(0x6b4423));
-            }
-            p.rect(0, 0, 16, 2, rgb(0x5c3a1e));
-            p.rect(0, 14, 16, 2, rgb(0x5c3a1e));
-        }
-        Tile::Water => {
-            p.fill(rgb(0x2d6cc0));
-            p.scatter(1, 5, 3, 1, rgb(0x5b93dc));
-            p.scatter(2, 3, 1, 1, rgb(0x9cc3f0));
-        }
-        Tile::Ruins => {
-            p.fill(rgb(0x8a8580));
-            let seam = rgb(0x6e6a65);
-            p.rect(0, 7, 16, 1, seam);
-            p.rect(0, 15, 16, 1, seam);
-            p.rect(4, 0, 1, 7, seam);
-            p.rect(12, 8, 1, 7, seam);
-            p.scatter(1, 2, 1, 1, rgb(0x5f5a55));
-            p.scatter(2, 2, 1, 1, rgb(0x6b7f45));
-        }
-        Tile::Wall => {
-            p.fill(rgb(0x57524c));
-            let mortar = rgb(0x3f3b37);
-            for band in 0..4 {
-                p.rect(0, band * 4 + 3, 16, 1, mortar);
-                let offsets = if band % 2 == 0 { [4, 12] } else { [0, 8] };
-                for x in offsets {
-                    p.rect(x, band * 4, 1, 3, mortar);
-                }
-            }
-            p.rect(0, 0, 16, 1, rgb(0x7a746d));
-        }
-        Tile::Cave => {
-            p.fill(rgb(0x3a2e28));
-            p.scatter(1, 10, 1, 1, rgb(0x2b211c));
-            p.scatter(2, 6, 1, 1, rgb(0x4d3e35));
-            if hash(pos, 3) % 4 == 0 {
-                p.scatter(4, 1, 1, 2, rgb(0x67e8f9));
-            }
-        }
-        Tile::Tree => {
-            // Pines in the forest, round oaks everywhere else.
-            if [(0, -1), (0, 1), (-1, 0), (1, 0)].into_iter().any(|(dx, dy)| neighbor(map, pos, dx, dy) == Tile::Forest) {
-                forest_floor(&mut p);
-                p.grid(&PINE, TREE_LEGEND);
-            } else {
-                grass(&mut p);
-                p.grid(&OAK, TREE_LEGEND);
-            }
-        }
-        Tile::Mountain => {
-            p.fill(rgb(0x45403b));
-            p.grid(&MOUNTAIN, MOUNTAIN_LEGEND);
-        }
+        Tile::Marsh => marsh(&mut p),
+        Tile::Bog => draw_bog(&mut p),
+        Tile::Boardwalk => draw_boardwalk(&mut p),
+        Tile::Road => draw_road(&mut p),
+        Tile::Bridge => draw_bridge(&mut p),
+        Tile::Water => draw_water(&mut p),
+        Tile::Ruins => draw_ruins(&mut p),
+        Tile::Wall => draw_wall(&mut p),
+        Tile::Cave => draw_cave(&mut p),
+        Tile::Tree => draw_tree(&mut p),
+        Tile::Mountain => draw_mountain(&mut p),
+    }
+
+    if receives_shadow(tile) {
+        draw_cast_shadows(&mut p);
     }
 }
 
-fn neighbor(map: &ZoneMap, pos: Pos, dx: i32, dy: i32) -> Tile {
-    map.tile(Pos { x: pos.x + dx, y: pos.y + dy })
+/// Tall structures and cliffs cast a drop shadow south and east (light comes from top-left).
+fn casts_shadow(tile: Tile) -> bool {
+    matches!(
+        tile,
+        Tile::HouseWall | Tile::InnDoor | Tile::ShopDoor | Tile::CottageDoor | Tile::Roof | Tile::Wall | Tile::Mountain
+    )
 }
 
-fn cobbles(p: &mut Painter) {
-    p.fill(rgb(0x8f877b));
-    p.scatter(30, 7, 3, 2, rgb(0xa39b8f));
-    p.scatter(31, 4, 1, 1, rgb(0x716a5f));
+/// Low terrain tiles receive cast shadows from adjacent tall structures.
+fn receives_shadow(tile: Tile) -> bool {
+    !casts_shadow(tile) && tile != Tile::Bridge
 }
 
-/// Timber-framed plaster, with beams along the edges of the building.
+fn draw_cast_shadows(p: &mut Painter) {
+    let n = casts_shadow(p.neighbor(0, -1));
+    let w = casts_shadow(p.neighbor(-1, 0));
+    let nw = casts_shadow(p.neighbor(-1, -1));
+    if n {
+        p.rect(0, 0, 16, 2, rgba(0x0d0a14, 0.30));
+        p.rect(0, 2, 16, 2, rgba(0x0d0a14, 0.15));
+    }
+    if w {
+        let top = if n { 2 } else { 0 };
+        p.rect(0, top, 2, 16 - top, rgba(0x0d0a14, 0.18));
+        p.rect(2, top, 1, 16 - top, rgba(0x0d0a14, 0.09));
+    }
+    if !n && !w && nw {
+        p.rect(0, 0, 2, 2, rgba(0x0d0a14, 0.16));
+    }
+}
+
+fn draw_fence(p: &mut Painter) {
+    grass(p);
+    let (rail, rail_hi, post, post_hi) = (rgb(0x8b5a2b), rgb(0xa36e3b), rgb(0x6b4423), rgb(0x85552d));
+    let shadow = rgba(0x0d0a14, 0.22);
+    let fence = |dx, dy| p.neighbor(dx, dy) == Tile::Fence;
+    let horiz = fence(-1, 0) || fence(1, 0);
+    let vert = fence(0, -1) || fence(0, 1);
+    if horiz {
+        p.rect(0, 12, 16, 1, shadow);
+        p.rect(0, 6, 16, 1, rail_hi);
+        p.rect(0, 7, 16, 1, rail);
+        p.rect(0, 10, 16, 2, rail);
+    }
+    if vert {
+        p.rect(11, 0, 1, 16, shadow);
+        p.rect(6, 0, 1, 16, rail_hi);
+        p.rect(7, 0, 1, 16, rail);
+        p.rect(10, 0, 1, 16, rail);
+    }
+    p.rect(6, 12, 6, 2, shadow);
+    p.rect(6, 5, 5, 7, post);
+    p.rect(6, 5, 5, 1, post_hi);
+    p.rect(6, 5, 1, 7, post_hi);
+}
+
+fn draw_roof(p: &mut Painter) {
+    let (tile, shade, edge, lit) = (rgb(0xa0402e), rgb(0x7f3022), rgb(0x5e2318), rgb(0xc0583f));
+    p.fill(tile);
+    for (i, y) in (0..16).step_by(3).enumerate() {
+        p.rect(0, y + 2, 16, 1, shade);
+        let offset = if i % 2 == 0 { 2 } else { 6 };
+        for x in (offset..16).step_by(8) {
+            p.rect(x, y, 1, 2, shade);
+            if hash(p.pos, y * 19 + x + 5) % 3 == 0 {
+                p.rect(x + 1, y, 2, 1, rgb(0xb34b36));
+            }
+        }
+    }
+    if p.neighbor(0, -1) != Tile::Roof {
+        p.rect(0, 0, 16, 2, lit);
+        p.rect(0, 2, 16, 1, shade);
+    }
+    if p.neighbor(-1, 0) != Tile::Roof {
+        p.rect(0, 0, 1, 16, edge);
+    }
+    if p.neighbor(1, 0) != Tile::Roof {
+        p.rect(15, 0, 1, 16, edge);
+    }
+    p.rect(0, 14, 16, 1, shade);
+    p.rect(0, 15, 16, 1, edge);
+}
+
+/// Timber-framed plaster, with beams along the edges of the building and a roof overhang shadow.
 fn house_wall(p: &mut Painter) {
     let beam = rgb(0x5c3a1e);
     p.fill(rgb(0xe8dcc0));
+    p.scatter(40, 6, 2, 1, rgb(0xdfd1b2));
     p.rect(0, 0, 16, 1, beam);
+    p.rect(0, 1, 16, 2, rgba(0x1f140d, 0.24));
     p.rect(0, 14, 16, 2, rgb(0x78716c));
+    p.rect(0, 14, 16, 1, rgb(0x918983));
     let is_wall = |t: Tile| matches!(t, Tile::HouseWall | Tile::InnDoor | Tile::ShopDoor | Tile::CottageDoor);
-    if !is_wall(neighbor(p.map, p.pos, -1, 0)) {
+    if !is_wall(p.neighbor(-1, 0)) {
         p.rect(0, 0, 2, 14, beam);
     }
-    if !is_wall(neighbor(p.map, p.pos, 1, 0)) {
+    if !is_wall(p.neighbor(1, 0)) {
         p.rect(14, 0, 2, 14, beam);
     }
+}
+
+fn draw_cobbles(p: &mut Painter) {
+    let mortar = rgb(0x70695e);
+    let shades = [rgb(0x8a8276), rgb(0x948c80), rgb(0x9d9589)];
+    let hi = rgb(0xaba396);
+    p.fill(mortar);
+    for row in 0..4u32 {
+        let y = row * 4;
+        let offset = if row % 2 == 0 { 0 } else { 2 };
+        for col in 0..4u32 {
+            let x = (col * 4 + offset) % 16;
+            let r = hash(p.pos, 300 + row * 7 + col * 13);
+            let stone = shades[(r as usize) % shades.len()];
+            let w = (16 - x).min(3);
+            p.rect(x, y, w, 3, stone);
+            if r % 3 == 0 && w >= 2 {
+                p.rect(x, y, w - 1, 1, hi);
+            }
+            if x + 3 > 16 {
+                let wrap = (x + 3) - 16;
+                p.rect(0, y, wrap, 3, stone);
+            }
+        }
+    }
+
+    // Soft grassy curb fringe where cobbles meet lawn/grass.
+    let is_grassy = |t: Tile| matches!(t, Tile::Grass | Tile::Lawn | Tile::Flowers | Tile::FlowerBed | Tile::Fence);
+    let (gn, gs, gw, ge) = (
+        is_grassy(p.neighbor(0, -1)),
+        is_grassy(p.neighbor(0, 1)),
+        is_grassy(p.neighbor(-1, 0)),
+        is_grassy(p.neighbor(1, 0)),
+    );
+    let (g_main, g_dark) = (rgb(0x5b9a35), rgb(0x4a8229));
+    for i in 0..16u32 {
+        let r = hash(p.pos, 360 + i);
+        let depth = if r % 3 == 0 { 2 } else { 1 };
+        let c = if (r >> 4) % 3 == 0 { g_dark } else { g_main };
+        if gn && (r >> 2) % 4 != 0 {
+            p.rect(i, 0, 1, depth, c);
+        }
+        if gs && (r >> 3) % 4 != 0 {
+            p.rect(i, 16 - depth, 1, depth, c);
+        }
+        if gw && (r >> 5) % 4 != 0 {
+            p.rect(0, i, depth, 1, c);
+        }
+        if ge && (r >> 6) % 4 != 0 {
+            p.rect(16 - depth, i, depth, 1, c);
+        }
+    }
+    if gn && gw {
+        p.rect(0, 0, 2, 2, g_main);
+    }
+    if gn && ge {
+        p.rect(14, 0, 2, 2, g_main);
+    }
+    if gs && gw {
+        p.rect(0, 14, 2, 2, g_main);
+    }
+    if gs && ge {
+        p.rect(14, 14, 2, 2, g_main);
+    }
+}
+
+/// Ground colors used to softly blend a road's edges into whatever terrain borders it.
+fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
+    match neighbor {
+        Tile::Grass | Tile::Lawn | Tile::Flowers | Tile::FlowerBed | Tile::Fence => (rgb(0x5b9a35), rgb(0x4a8229)),
+        Tile::Forest => (rgb(0x2f5d22), rgb(0x244a1a)),
+        Tile::Ruins | Tile::Wall => (rgb(0x8a8580), rgb(0x6e6a65)),
+        Tile::Cave => (rgb(0x3a2e28), rgb(0x2b211c)),
+        Tile::Marsh => (rgb(0x4f6b3a), rgb(0x3d5530)),
+        Tile::Bog => (rgb(0x4a3f2a), rgb(0x3b3222)),
+        Tile::Water => (rgb(0x93734a), rgb(0x755e3b)),
+        Tile::Tree => match biome {
+            Biome::Forest => (rgb(0x2f5d22), rgb(0x244a1a)),
+            Biome::Ruins => (rgb(0x8a8580), rgb(0x6e6a65)),
+            Biome::Marsh => (rgb(0x4f6b3a), rgb(0x3d5530)),
+            _ => (rgb(0x5b9a35), rgb(0x4a8229)),
+        },
+        Tile::Mountain => match biome {
+            Biome::Cavern => (rgb(0x3a2e28), rgb(0x2b211c)),
+            _ => (rgb(0x6c6660), rgb(0x4e4944)),
+        },
+        _ => (rgb(0x93734a), rgb(0x7d613c)),
+    }
+}
+
+fn draw_road(p: &mut Painter) {
+    let is_path = |t: Tile| {
+        matches!(
+            t,
+            Tile::Road | Tile::Bridge | Tile::Cobbles | Tile::Waystone | Tile::InnDoor | Tile::ShopDoor | Tile::CottageDoor
+        )
+    };
+    let (tn, ts, tw, te) = (p.neighbor(0, -1), p.neighbor(0, 1), p.neighbor(-1, 0), p.neighbor(1, 0));
+    let (n, s, w, e) = (is_path(tn), is_path(ts), is_path(tw), is_path(te));
+    let (tnw, tne, tsw, tse) = (p.neighbor(-1, -1), p.neighbor(1, -1), p.neighbor(-1, 1), p.neighbor(1, 1));
+    let (nw, ne, sw, se) = (is_path(tnw), is_path(tne), is_path(tsw), is_path(tse));
+
+    let base = rgb(0xb89462);
+    let shoulder = rgb(0x9a794d);
+    p.fill(base);
+    p.rect(3, 3, 10, 10, rgb(0xc09d6b));
+    p.scatter(1, 8, 1, 1, rgb(0x93734a));
+    p.scatter(2, 5, 2, 1, rgb(0xcfae7f));
+
+    // Dirt shoulder + organic neighboring ground fringe on exposed cardinal edges.
+    if !n {
+        let (outer, accent) = edge_ground_colors(tn, p.biome);
+        p.rect(0, 2, 16, 1, shoulder);
+        for x in 0..16u32 {
+            let r = hash(p.pos, 410 + x);
+            let depth = 1 + (r % 2);
+            p.rect(x, 0, 1, depth, if (r >> 3) % 3 == 0 { accent } else { outer });
+        }
+    }
+    if !s {
+        let (outer, accent) = edge_ground_colors(ts, p.biome);
+        p.rect(0, 13, 16, 1, shoulder);
+        for x in 0..16u32 {
+            let r = hash(p.pos, 430 + x);
+            let depth = 1 + (r % 2);
+            p.rect(x, 16 - depth, 1, depth, if (r >> 3) % 3 == 0 { accent } else { outer });
+        }
+    }
+    if !w {
+        let (outer, accent) = edge_ground_colors(tw, p.biome);
+        p.rect(2, 0, 1, 16, shoulder);
+        for y in 0..16u32 {
+            let r = hash(p.pos, 450 + y);
+            let depth = 1 + (r % 2);
+            p.rect(0, y, depth, 1, if (r >> 3) % 3 == 0 { accent } else { outer });
+        }
+    }
+    if !e {
+        let (outer, accent) = edge_ground_colors(te, p.biome);
+        p.rect(13, 0, 1, 16, shoulder);
+        for y in 0..16u32 {
+            let r = hash(p.pos, 470 + y);
+            let depth = 1 + (r % 2);
+            p.rect(16 - depth, y, depth, 1, if (r >> 3) % 3 == 0 { accent } else { outer });
+        }
+    }
+
+    // Rounded convex outer corners.
+    if !n && !w {
+        let (outer, _) = edge_ground_colors(tn, p.biome);
+        p.rect(0, 0, 3, 2, outer);
+        p.rect(0, 2, 2, 1, outer);
+        p.rect(2, 2, 1, 1, shoulder);
+    }
+    if !n && !e {
+        let (outer, _) = edge_ground_colors(tn, p.biome);
+        p.rect(13, 0, 3, 2, outer);
+        p.rect(14, 2, 2, 1, outer);
+        p.rect(13, 2, 1, 1, shoulder);
+    }
+    if !s && !w {
+        let (outer, _) = edge_ground_colors(ts, p.biome);
+        p.rect(0, 14, 3, 2, outer);
+        p.rect(0, 13, 2, 1, outer);
+        p.rect(2, 13, 1, 1, shoulder);
+    }
+    if !s && !e {
+        let (outer, _) = edge_ground_colors(ts, p.biome);
+        p.rect(13, 14, 3, 2, outer);
+        p.rect(14, 13, 2, 1, outer);
+        p.rect(13, 13, 1, 1, shoulder);
+    }
+
+    // Concave inner corner tufts at road bends and plazas.
+    if n && w && !nw {
+        let (outer, _) = edge_ground_colors(tnw, p.biome);
+        p.rect(0, 0, 2, 2, outer);
+        p.rect(2, 0, 1, 1, shoulder);
+        p.rect(0, 2, 1, 1, shoulder);
+    }
+    if n && e && !ne {
+        let (outer, _) = edge_ground_colors(tne, p.biome);
+        p.rect(14, 0, 2, 2, outer);
+        p.rect(13, 0, 1, 1, shoulder);
+        p.rect(15, 2, 1, 1, shoulder);
+    }
+    if s && w && !sw {
+        let (outer, _) = edge_ground_colors(tsw, p.biome);
+        p.rect(0, 14, 2, 2, outer);
+        p.rect(2, 15, 1, 1, shoulder);
+        p.rect(0, 13, 1, 1, shoulder);
+    }
+    if s && e && !se {
+        let (outer, _) = edge_ground_colors(tse, p.biome);
+        p.rect(14, 14, 2, 2, outer);
+        p.rect(13, 15, 1, 1, shoulder);
+        p.rect(15, 13, 1, 1, shoulder);
+    }
+}
+
+fn draw_bridge(p: &mut Painter) {
+    // Water peeks above and below the bridge deck.
+    p.fill(rgb(0x2a66b8));
+    p.rect(0, 14, 16, 2, rgba(0x0d0a14, 0.35));
+
+    // Wooden planks.
+    p.rect(0, 2, 16, 12, rgb(0x9a6a3a));
+    for x in (3..SIZE as u32).step_by(4) {
+        p.rect(x, 2, 1, 12, rgb(0x6b4423));
+        if x >= 2 {
+            p.rect(x - 2, 4, 1, 8, rgb(0xaa7745));
+        }
+    }
+
+    // Top and bottom railings with posts.
+    p.rect(0, 1, 16, 1, rgb(0xb37e47));
+    p.rect(0, 2, 16, 1, rgb(0x5c3a1e));
+    p.rect(0, 13, 16, 1, rgb(0x7c4e27));
+    p.rect(0, 14, 16, 1, rgb(0x4a2e17));
+    for x in [1, 7, 13] {
+        p.rect(x, 1, 2, 2, rgb(0x4a2e17));
+        p.rect(x, 12, 2, 3, rgb(0x4a2e17));
+    }
+}
+
+fn draw_water(p: &mut Painter) {
+    let is_water = |t: Tile| matches!(t, Tile::Water | Tile::Bridge);
+    let (n, s, w, e) = (
+        is_water(p.neighbor(0, -1)),
+        is_water(p.neighbor(0, 1)),
+        is_water(p.neighbor(-1, 0)),
+        is_water(p.neighbor(1, 0)),
+    );
+    let (nw, ne, sw, se) = (
+        is_water(p.neighbor(-1, -1)),
+        is_water(p.neighbor(1, -1)),
+        is_water(p.neighbor(-1, 1)),
+        is_water(p.neighbor(1, 1)),
+    );
+
+    let ruins_basin = p.biome == Biome::Ruins;
+    let (deep, shallow, ripple, sparkle) = if ruins_basin {
+        (rgb(0x235aa6), rgb(0x316ec2), rgb(0x4c86cf), rgb(0x8ab9eb))
+    } else {
+        (rgb(0x2a66b8), rgb(0x4282d6), rgb(0x568ed8), rgb(0x9cc3f0))
+    };
+
+    p.fill(deep);
+    p.scatter(1, 4, 3, 1, ripple);
+    p.scatter(2, 2, 1, 1, sparkle);
+
+    // Shallow water band along exposed banks.
+    if !n {
+        p.rect(0, 2, 16, 3, shallow);
+    }
+    if !s {
+        p.rect(0, 12, 16, 2, shallow);
+    }
+    if !w {
+        p.rect(2, 0, 2, 16, shallow);
+    }
+    if !e {
+        p.rect(12, 0, 2, 16, shallow);
+    }
+
+    let (land, bank, rim) = if ruins_basin {
+        (rgb(0x8a8580), rgb(0x6e6a65), rgb(0x4b4743))
+    } else {
+        let land = match p.biome {
+            Biome::Forest => rgb(0x2f5d22),
+            Biome::Cavern => rgb(0x3a2e28),
+            Biome::Marsh => rgb(0x4f6b3a),
+            _ => rgb(0x5b9a35),
+        };
+        (land, rgb(0xa68b5b), rgb(0x755e3b))
+    };
+
+    // Cardinal banks / carved basin edges.
+    if !n {
+        p.rect(0, 0, 16, 1, land);
+        p.rect(0, 1, 16, 1, if ruins_basin { rgb(0xa39d96) } else { bank });
+        p.rect(0, 2, 16, 1, rim);
+        if ruins_basin {
+            p.rect(0, 3, 16, 1, rgba(0x0d0a14, 0.25));
+        } else {
+            for x in 0..16u32 {
+                if hash(p.pos, 510 + x) % 4 == 0 {
+                    p.rect(x, 3, 2.min(16 - x), 1, rgb(0x8abdf2));
+                }
+            }
+        }
+    }
+    if !s {
+        p.rect(0, 15, 16, 1, land);
+        p.rect(0, 14, 16, 1, bank);
+        p.rect(0, 13, 16, 1, rim);
+    }
+    if !w {
+        p.rect(0, 0, 1, 16, land);
+        p.rect(1, 0, 1, 16, if ruins_basin { rgb(0x9b958e) } else { bank });
+        p.rect(2, 0, 1, 16, rim);
+    }
+    if !e {
+        p.rect(15, 0, 1, 16, land);
+        p.rect(14, 0, 1, 16, bank);
+        p.rect(13, 0, 1, 16, rim);
+    }
+
+    // Rounded convex outer corners (e.g., pond corners).
+    if !n && !w {
+        p.rect(0, 0, 4, 2, land);
+        p.rect(0, 2, 2, 2, land);
+        p.rect(2, 2, 2, 1, bank);
+        p.rect(2, 3, 1, 1, bank);
+        p.rect(3, 3, 1, 1, rim);
+    }
+    if !n && !e {
+        p.rect(12, 0, 4, 2, land);
+        p.rect(14, 2, 2, 2, land);
+        p.rect(12, 2, 2, 1, bank);
+        p.rect(13, 3, 1, 1, bank);
+        p.rect(12, 3, 1, 1, rim);
+    }
+    if !s && !w {
+        p.rect(0, 14, 4, 2, land);
+        p.rect(0, 12, 2, 2, land);
+        p.rect(2, 13, 2, 1, bank);
+        p.rect(2, 12, 1, 1, bank);
+        p.rect(3, 12, 1, 1, rim);
+    }
+    if !s && !e {
+        p.rect(12, 14, 4, 2, land);
+        p.rect(14, 12, 2, 2, land);
+        p.rect(12, 13, 2, 1, bank);
+        p.rect(13, 12, 1, 1, bank);
+        p.rect(12, 12, 1, 1, rim);
+    }
+
+    // Rounded concave inner corner notches.
+    if n && w && !nw {
+        p.rect(0, 0, 1, 1, land);
+        p.rect(1, 0, 1, 1, bank);
+        p.rect(0, 1, 1, 1, bank);
+        p.rect(2, 0, 1, 1, rim);
+        p.rect(1, 1, 1, 1, rim);
+        p.rect(0, 2, 1, 1, rim);
+        p.rect(2, 1, 1, 1, shallow);
+        p.rect(1, 2, 1, 1, shallow);
+    }
+    if n && e && !ne {
+        p.rect(15, 0, 1, 1, land);
+        p.rect(14, 0, 1, 1, bank);
+        p.rect(15, 1, 1, 1, bank);
+        p.rect(13, 0, 1, 1, rim);
+        p.rect(14, 1, 1, 1, rim);
+        p.rect(15, 2, 1, 1, rim);
+        p.rect(13, 1, 1, 1, shallow);
+        p.rect(14, 2, 1, 1, shallow);
+    }
+    if s && w && !sw {
+        p.rect(0, 15, 1, 1, land);
+        p.rect(1, 15, 1, 1, bank);
+        p.rect(0, 14, 1, 1, bank);
+        p.rect(2, 15, 1, 1, rim);
+        p.rect(1, 14, 1, 1, rim);
+        p.rect(0, 13, 1, 1, rim);
+        p.rect(2, 14, 1, 1, shallow);
+        p.rect(1, 13, 1, 1, shallow);
+    }
+    if s && e && !se {
+        p.rect(15, 15, 1, 1, land);
+        p.rect(14, 15, 1, 1, bank);
+        p.rect(15, 14, 1, 1, bank);
+        p.rect(13, 15, 1, 1, rim);
+        p.rect(14, 14, 1, 1, rim);
+        p.rect(15, 13, 1, 1, rim);
+        p.rect(13, 14, 1, 1, shallow);
+        p.rect(14, 13, 1, 1, shallow);
+    }
+
+    // Shadow cast onto the river beneath a bridge.
+    if p.neighbor(0, -1) == Tile::Bridge {
+        p.rect(0, 0, 16, 2, rgba(0x0d0a14, 0.32));
+        p.rect(0, 2, 16, 1, rgba(0x0d0a14, 0.16));
+    }
+}
+
+fn draw_ruins(p: &mut Painter) {
+    let base = match hash(p.pos, 600) % 3 {
+        0 => rgb(0x8a8580),
+        1 => rgb(0x847f7a),
+        _ => rgb(0x908b85),
+    };
+    p.fill(base);
+    let seam = rgb(0x6e6a65);
+    p.rect(0, 7, 16, 1, seam);
+    p.rect(0, 15, 16, 1, seam);
+    p.rect(4, 0, 1, 7, seam);
+    p.rect(12, 8, 1, 7, seam);
+    p.scatter(1, 2, 1, 1, rgb(0x5f5a55));
+    p.scatter(2, 2, 1, 1, rgb(0x6b7f45));
+
+    // Extra moss creeping along adjacent ruin walls and water basins.
+    let damp = |t: Tile| matches!(t, Tile::Wall | Tile::Water);
+    let moss = rgb(0x5c723b);
+    if damp(p.neighbor(0, -1)) {
+        for x in 0..16u32 {
+            if hash(p.pos, 620 + x) % 5 == 0 {
+                p.rect(x, 0, 1, 2, moss);
+            }
+        }
+    }
+    if damp(p.neighbor(0, 1)) {
+        for x in 0..16u32 {
+            if hash(p.pos, 640 + x) % 5 == 0 {
+                p.rect(x, 14, 1, 2, moss);
+            }
+        }
+    }
+}
+
+fn draw_wall(p: &mut Painter) {
+    let (n, s, w, e) = (
+        p.neighbor(0, -1) == Tile::Wall,
+        p.neighbor(0, 1) == Tile::Wall,
+        p.neighbor(-1, 0) == Tile::Wall,
+        p.neighbor(1, 0) == Tile::Wall,
+    );
+    p.fill(rgb(0x58534d));
+    let mortar = rgb(0x3e3a36);
+    for band in 0..4u32 {
+        p.rect(0, band * 4 + 3, 16, 1, mortar);
+        let offsets = if band % 2 == 0 { [4, 12] } else { [0, 8] };
+        for x in offsets {
+            p.rect(x, band * 4, 1, 3, mortar);
+            if hash(p.pos, 700 + band * 11 + x) % 3 == 0 {
+                let bx = (x + 1).min(13);
+                p.rect(bx, band * 4, 3.min(16 - bx), 3, rgb(0x635d56));
+            }
+        }
+    }
+    if !n {
+        p.rect(0, 0, 16, 1, rgb(0x8e8880));
+        p.rect(0, 1, 16, 1, rgb(0x736d66));
+        p.rect(0, 2, 16, 1, rgb(0x47433e));
+    }
+    if !s {
+        p.rect(0, 14, 16, 1, rgb(0x44403b));
+        p.rect(0, 15, 16, 1, rgb(0x322f2b));
+        p.scatter(75, 2, 2, 1, rgb(0x5c723b));
+    }
+    if !w {
+        p.rect(0, 0, 1, 16, rgb(0x3b3733));
+        if n {
+            p.rect(1, 0, 1, 16, rgb(0x6d6760));
+        }
+    }
+    if !e {
+        p.rect(15, 0, 1, 16, rgb(0x3b3733));
+    }
+}
+
+fn draw_cave(p: &mut Painter) {
+    p.fill(rgb(0x3a2e28));
+    p.scatter(1, 10, 1, 1, rgb(0x2b211c));
+    p.scatter(2, 6, 1, 1, rgb(0x4d3e35));
+    p.scatter(5, 2, 2, 1, rgb(0x453830));
+
+    // Soft ambient darkening where the cavern floor meets rock walls.
+    let (wall_s, wall_e) = (p.neighbor(0, 1) == Tile::Mountain, p.neighbor(1, 0) == Tile::Mountain);
+    if wall_s {
+        p.rect(0, 15, 16, 1, rgba(0x0d0a14, 0.25));
+    }
+    if wall_e {
+        p.rect(15, 0, 1, 16, rgba(0x0d0a14, 0.20));
+    }
+
+    // Occasional glowing cyan crystal with a soft light halo.
+    if hash(p.pos, 3) % 4 == 0 {
+        let r = hash(p.pos, 4 * 64);
+        let x = 2 + r % 12;
+        let y = 2 + (r >> 8) % 11;
+        p.rect(x.saturating_sub(2), y.saturating_sub(1), 5.min(16 - x.saturating_sub(2)), 4.min(16 - y.saturating_sub(1)), rgba(0x67e8f9, 0.14));
+        p.rect(x.saturating_sub(1), y, 3.min(16 - x.saturating_sub(1)), 2.min(16 - y), rgba(0x67e8f9, 0.24));
+        p.rect(x, y, 1, 2, rgb(0x67e8f9));
+        p.rect(x, y, 1, 1, rgb(0xcffafe));
+    }
+}
+
+fn draw_tree(p: &mut Painter) {
+    let flipped = hash(p.pos, 77) % 2 == 0;
+    match p.biome {
+        Biome::Forest => {
+            forest_floor(p);
+            p.grid_flipped(&PINE, TREE_LEGEND, flipped);
+        }
+        Biome::Ruins => {
+            draw_ruins(p);
+            p.grid_flipped(&OAK, TREE_LEGEND, flipped);
+        }
+        // Dead, moss-hung snags rise out of the marsh.
+        Biome::Marsh => {
+            marsh(p);
+            p.grid_flipped(&SNAG, SNAG_LEGEND, flipped);
+        }
+        _ => {
+            grass(p);
+            p.grid_flipped(&OAK, TREE_LEGEND, flipped);
+        }
+    }
+}
+
+fn draw_mountain(p: &mut Painter) {
+    if p.biome == Biome::Cavern {
+        draw_cavern_wall(p);
+        return;
+    }
+
+    // Outdoor peaks rise over the biome's ground when exposed on the north side,
+    // or merge into solid ridge rock when stacked behind another mountain row.
+    if p.neighbor(0, -1) == Tile::Mountain {
+        p.fill(rgb(0x5e5954));
+    } else {
+        match p.biome {
+            Biome::Forest => forest_floor(p),
+            Biome::Ruins => draw_ruins(p),
+            Biome::Marsh => marsh(p),
+            _ => grass(p),
+        }
+    }
+    let flipped = hash(p.pos, 83) % 2 == 0;
+    p.grid_flipped(&MOUNTAIN, MOUNTAIN_LEGEND, flipped);
+    if p.neighbor(0, 1) != Tile::Mountain {
+        p.scatter(88, 4, 2, 1, rgb(0x57524c));
+    }
+}
+
+/// Craggy underground cliff walls for Troll Caverns.
+fn draw_cavern_wall(p: &mut Painter) {
+    let is_rock = |t: Tile| t == Tile::Mountain;
+    let (n, s, w, e) = (
+        is_rock(p.neighbor(0, -1)),
+        is_rock(p.neighbor(0, 1)),
+        is_rock(p.neighbor(-1, 0)),
+        is_rock(p.neighbor(1, 0)),
+    );
+
+    let (top, crevice, hi) = (rgb(0x4b423c), rgb(0x362f2a), rgb(0x635850));
+    let floor = rgb(0x3a2e28);
+    p.fill(top);
+    p.scatter(81, 8, 2, 1, crevice);
+    p.scatter(82, 5, 2, 1, hi);
+
+    // Southern exposed face shows a layered rocky cliff dropping down to the cavern floor.
+    if !s {
+        p.rect(0, 6, 16, 1, rgb(0x6e625a));
+        p.rect(0, 7, 16, 7, rgb(0x3b332e));
+        for x in 0..16u32 {
+            let r = hash(p.pos, 840 + x);
+            if r % 3 == 0 {
+                p.rect(x, 7, 1, 7, rgb(0x2d2622));
+            } else if r % 5 == 0 {
+                p.rect(x, 8, 1, 4, rgb(0x4e443d));
+            }
+        }
+        p.rect(0, 14, 16, 2, rgb(0x26201c));
+    }
+    if !n {
+        p.rect(0, 0, 16, 1, rgb(0x2c2521));
+        p.rect(0, 1, 16, 1, hi);
+    }
+    if !w {
+        p.rect(0, 0, 1, 16, rgb(0x2c2521));
+        p.rect(1, 1, 1, 14, hi);
+    }
+    if !e {
+        p.rect(15, 0, 1, 16, rgb(0x26201c));
+        p.rect(14, 1, 1, 14, crevice);
+    }
+
+    // Round off convex rock pillar corners so chambers feel organically carved.
+    if !n && !w {
+        p.rect(0, 0, 2, 2, floor);
+        p.rect(2, 0, 1, 1, floor);
+        p.rect(0, 2, 1, 1, floor);
+    }
+    if !n && !e {
+        p.rect(14, 0, 2, 2, floor);
+        p.rect(13, 0, 1, 1, floor);
+        p.rect(15, 2, 1, 1, floor);
+    }
+    if !s && !w {
+        p.rect(0, 14, 2, 2, floor);
+    }
+    if !s && !e {
+        p.rect(14, 14, 2, 2, floor);
+    }
+}
+
+fn draw_waystone(p: &mut Painter) {
+    let cardinals = [p.neighbor(0, -1), p.neighbor(0, 1), p.neighbor(-1, 0), p.neighbor(1, 0)];
+    let cobble_count = cardinals.iter().filter(|&&t| t == Tile::Cobbles).count();
+    let road_count = cardinals.iter().filter(|&&t| t == Tile::Road).count();
+    let boardwalk_count = cardinals.iter().filter(|&&t| t == Tile::Boardwalk).count();
+
+    if cobble_count >= 2 {
+        draw_cobbles(p);
+    } else if road_count >= 2 {
+        draw_road(p);
+    } else if boardwalk_count >= 2 {
+        draw_boardwalk(p);
+    } else {
+        match p.biome {
+            Biome::Forest => forest_floor(p),
+            Biome::Ruins => draw_ruins(p),
+            Biome::Cavern => draw_cave(p),
+            Biome::Meadow => grass(p),
+            Biome::Marsh => marsh(p),
+        }
+    }
+    // Small oval stone dais beneath the waystone.
+    p.rect(3, 12, 10, 3, rgb(0x6e6a65));
+    p.rect(4, 11, 8, 4, rgb(0x8a8580));
+    p.grid(&WAYSTONE, WAYSTONE_LEGEND);
 }
 
 fn grass(p: &mut Painter) {
     p.fill(rgb(0x5b9a35));
     p.scatter(10, 10, 1, 2, rgb(0x4a8229));
     p.scatter(11, 5, 1, 1, rgb(0x74b84a));
+}
+
+/// Soggy olive grass with reed tufts and little puddles.
+fn marsh(p: &mut Painter) {
+    p.fill(rgb(0x4f6b3a));
+    p.scatter(44, 8, 1, 1, rgb(0x3d5530));
+    p.scatter(45, 4, 1, 3, rgb(0x7c8f4a));
+    p.scatter(46, 2, 2, 1, rgb(0x5a7a6a));
+}
+
+/// Dark sucking mud with murky pools and the odd bubble. Its edges fray into the marsh around it.
+fn draw_bog(p: &mut Painter) {
+    p.fill(rgb(0x4a3f2a));
+    p.scatter(40, 3, 3, 2, rgb(0x3b5a4a));
+    p.scatter(41, 6, 1, 1, rgb(0x5e5036));
+    p.scatter(42, 2, 1, 1, rgb(0x8fae8a));
+    let (grass, reed) = (rgb(0x4f6b3a), rgb(0x3d5530));
+    let sides = [(0, -1), (0, 1), (-1, 0), (1, 0)].map(|(dx, dy)| p.neighbor(dx, dy) == Tile::Marsh);
+    for i in 0..16u32 {
+        let r = hash(p.pos, 480 + i);
+        let color = if r % 3 == 0 { reed } else { grass };
+        if r % 2 == 0 {
+            continue;
+        }
+        if sides[0] {
+            p.rect(i, 0, 1, 1, color);
+        }
+        if sides[1] {
+            p.rect(i, 15, 1, 1, color);
+        }
+        if sides[2] {
+            p.rect(0, i, 1, 1, color);
+        }
+        if sides[3] {
+            p.rect(15, i, 1, 1, color);
+        }
+    }
+}
+
+/// Weathered planks on stilts. Boards run across the direction of travel.
+fn draw_boardwalk(p: &mut Painter) {
+    let along = |t: Tile| matches!(t, Tile::Boardwalk | Tile::Waystone);
+    let vertical = (along(p.neighbor(0, -1)) || along(p.neighbor(0, 1))) && !(along(p.neighbor(-1, 0)) || along(p.neighbor(1, 0)));
+    marsh(p);
+    let (plank, seam, lit, post) = (rgb(0x8a6a42), rgb(0x5c4a30), rgb(0x9c7a4e), rgb(0x3f3222));
+    if vertical {
+        p.rect(2, 0, 12, 16, plank);
+        for y in (3..SIZE as u32).step_by(4) {
+            p.rect(2, y, 12, 1, seam);
+            p.rect(3, y - 2, 4, 1, lit);
+        }
+        p.rect(1, 0, 1, 16, post);
+        p.rect(14, 0, 1, 16, post);
+    } else {
+        p.rect(0, 2, 16, 12, plank);
+        for x in (3..SIZE as u32).step_by(4) {
+            p.rect(x, 2, 1, 12, seam);
+            p.rect(x - 2, 3, 1, 4, lit);
+        }
+        p.rect(0, 1, 16, 1, post);
+        p.rect(0, 14, 16, 1, post);
+    }
+    p.scatter(43, 3, 1, 1, post);
 }
 
 fn forest_floor(p: &mut Painter) {
@@ -616,6 +1387,33 @@ const PINE: Grid = [
     ".......tT.......",
     ".......tT.......",
     "......sttTs.....",
+];
+
+const SNAG_LEGEND: Legend = &[
+    ('t', rgb(0x5a4a36)), // dead wood
+    ('T', rgb(0x3a2e22)), // shaded wood
+    ('m', rgb(0x7c8f4a)), // hanging moss
+    ('s', rgb(0x34472a)), // shadow on the ground
+];
+
+#[rustfmt::skip]
+const SNAG: Grid = [
+    "................",
+    "......t.........",
+    "..t...t...t.....",
+    "...t..t..t......",
+    "....t.tTt.......",
+    ".....ttT...t....",
+    "......tT..t.....",
+    "....m.tTtt......",
+    "....m.tT.m......",
+    "......tT.m......",
+    "......tT........",
+    "......tT........",
+    ".....ttTt.......",
+    "....tttTTt......",
+    "...sssssssss....",
+    "................",
 ];
 
 const MOUNTAIN_LEGEND: Legend = &[
@@ -740,7 +1538,7 @@ mod tests {
 
     #[test]
     fn tile_grids_are_16_by_16_and_fully_colored() {
-        for (grid, legend) in [(&OAK, TREE_LEGEND), (&PINE, TREE_LEGEND), (&MOUNTAIN, MOUNTAIN_LEGEND), (&WELL, WELL_LEGEND), (&WAKING_DOOR, WAKING_DOOR_LEGEND), (&WAYSTONE, WAYSTONE_LEGEND)] {
+        for (grid, legend) in [(&OAK, TREE_LEGEND), (&PINE, TREE_LEGEND), (&MOUNTAIN, MOUNTAIN_LEGEND), (&WELL, WELL_LEGEND), (&WAKING_DOOR, WAKING_DOOR_LEGEND), (&WAYSTONE, WAYSTONE_LEGEND), (&SNAG, SNAG_LEGEND)] {
             for line in grid {
                 assert_eq!(line.chars().count(), SIZE, "{line:?}");
                 for ch in line.chars().filter(|&c| c != TRANSPARENT) {
@@ -760,5 +1558,24 @@ mod tests {
                 assert!(corner.y >= 0 && corner.y + VIEW_ROWS <= map.height, "{}", zone.name());
             }
         }
+    }
+
+    #[test]
+    fn each_zone_detects_its_biome() {
+        assert_eq!(Biome::of(Zone::Bramblewick.map()), Biome::Meadow);
+        assert_eq!(Biome::of(Zone::Greenhollow.map()), Biome::Meadow);
+        assert_eq!(Biome::of(Zone::Darkwood.map()), Biome::Forest);
+        assert_eq!(Biome::of(Zone::SunkenRuins.map()), Biome::Ruins);
+        assert_eq!(Biome::of(Zone::TrollCaverns.map()), Biome::Cavern);
+        assert_eq!(Biome::of(Zone::FenmireMarsh.map()), Biome::Marsh);
+    }
+
+    #[test]
+    fn image_blends_translucent_fills() {
+        let mut image = Image { width: 2, height: 2, rgb: vec![200, 100, 50].repeat(4) };
+        image.fill(Point::ORIGIN, Size::new(1.0, 1.0), Color::from_rgba8(0, 0, 0, 0.5));
+        // Semi-transparent black roughly halves the underlying color, while the neighboring pixel is untouched.
+        assert!(image.rgb[0] < 110 && image.rgb[0] > 90);
+        assert_eq!(&image.rgb[3..6], &[200, 100, 50]);
     }
 }

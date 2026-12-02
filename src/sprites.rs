@@ -16,8 +16,11 @@ use crate::ui::rarity_color;
 use crate::world::{Dir, Villager};
 
 pub const SIZE: usize = 16;
+/// Sprite widget size in sprite pixels, including 1px room on each side for the outline.
+pub const VIEW_SIZE: usize = SIZE + 2;
 pub(crate) const TRANSPARENT: char = '.';
 const TRIM: char = '*';
+const OUTLINE: Color = rgb(0x18141e);
 
 pub(crate) type Grid = [&'static str; SIZE];
 pub(crate) type Legend = &'static [(char, Color)];
@@ -85,20 +88,42 @@ impl Sprite {
         self
     }
 
-    /// Paints the sprite onto `surface` with its top-left corner at `origin`, `px` screen pixels per sprite pixel.
+    fn has_pixel(&self, x: i32, y: i32) -> bool {
+        (0..SIZE as i32).contains(&x)
+            && (0..SIZE as i32).contains(&y)
+            && self.pixels[y as usize][x as usize].is_some()
+    }
+
+    fn is_outline(&self, x: i32, y: i32) -> bool {
+        !self.has_pixel(x, y)
+            && [(-1, 0), (1, 0), (0, -1), (0, 1)]
+                .into_iter()
+                .any(|(dx, dy)| self.has_pixel(x + dx, y + dy))
+    }
+
+    /// Paints the sprite onto `surface` with its top-left corner at `origin`, `px` screen pixels
+    /// per sprite pixel, surrounded by a 1-sprite-pixel dark outline for contrast.
     pub fn draw(&self, surface: &mut dyn Surface, origin: Point, px: f32) {
+        let size = Size::new(px, px);
+        for y in -1..=SIZE as i32 {
+            for x in -1..=SIZE as i32 {
+                if self.is_outline(x, y) {
+                    surface.fill(Point::new(origin.x + x as f32 * px, origin.y + y as f32 * px), size, OUTLINE);
+                }
+            }
+        }
         for (y, row) in self.pixels.iter().enumerate() {
             for (x, pixel) in row.iter().enumerate() {
                 if let Some(color) = pixel {
-                    surface.fill(Point::new(origin.x + x as f32 * px, origin.y + y as f32 * px), Size::new(px, px), *color);
+                    surface.fill(Point::new(origin.x + x as f32 * px, origin.y + y as f32 * px), size, *color);
                 }
             }
         }
     }
 
-    /// A widget that draws this sprite, `scale` screen pixels per sprite pixel.
+    /// A widget that draws this sprite (with its 1px outline), `scale` screen pixels per sprite pixel.
     pub fn view<'a, Message: 'a>(self, scale: f32) -> Element<'a, Message> {
-        let side = Length::Fixed(SIZE as f32 * scale);
+        let side = Length::Fixed(VIEW_SIZE as f32 * scale);
         Canvas::new(self).width(side).height(side).into()
     }
 }
@@ -116,8 +141,8 @@ impl<Message> canvas::Program<Message> for Sprite {
     ) -> Vec<canvas::Geometry> {
         let mut frame = canvas::Frame::new(renderer, bounds.size());
         // Whole screen pixels per sprite pixel keep the edges crisp.
-        let px = (bounds.width.min(bounds.height) / SIZE as f32).floor().max(1.0);
-        self.draw(&mut frame, Point::ORIGIN, px);
+        let px = (bounds.width.min(bounds.height) / VIEW_SIZE as f32).floor().max(1.0);
+        self.draw(&mut frame, Point::new(px, px), px);
         vec![frame.into_geometry()]
     }
 }
@@ -648,6 +673,8 @@ pub fn monster(name: &str) -> Option<Sprite> {
         "Dire Wolf" => (&DIRE_WOLF, WOLF_LEGEND),
         "Orc Brute" => (&ORC_BRUTE, ORC_LEGEND),
         "Cave Troll" => (&CAVE_TROLL, TROLL_LEGEND),
+        "Marsh Leech" => (&MARSH_LEECH, LEECH_LEGEND),
+        "Bog Wraith" => (&BOG_WRAITH, WRAITH_LEGEND),
         _ => return None,
     };
     Some(Sprite::blank().paint(grid, legend, Color::BLACK))
@@ -796,6 +823,63 @@ const CAVE_TROLL: Grid = [
     "...dddd..dddd...",
 ];
 
+const LEECH_LEGEND: Legend = &[
+    ('l', rgb(0x4d5b2a)), // body
+    ('L', rgb(0x6b7c3a)), // stripe
+    ('d', rgb(0x2a3217)), // underside
+    ('m', rgb(0x7f1d1d)), // mouth
+    ('w', rgb(0xf5f5f4)), // teeth
+    ('s', rgb(0x86efac)), // slime
+];
+
+#[rustfmt::skip]
+const MARSH_LEECH: Grid = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "..........dddd..",
+    ".........dllllld",
+    "........dlLLLLlm",
+    ".....dddlllllldw",
+    "...ddlllLLLllldm",
+    "..dlllLLLllllld.",
+    ".dlLLLllllllldd.",
+    "dlllllldddddd...",
+    "dllldddd........",
+    ".ddd............",
+    "..s....s...s....",
+    "................",
+];
+
+const WRAITH_LEGEND: Legend = &[
+    ('c', rgb(0x3f6152)), // tattered shroud
+    ('C', rgb(0x5f8f7a)), // pale shroud
+    ('k', rgb(0x0f1a14)), // empty hood
+    ('e', rgb(0xbef264)), // eye
+    ('w', rgb(0x9fd8c0)), // marsh-light wisp
+];
+
+#[rustfmt::skip]
+const BOG_WRAITH: Grid = [
+    "......cccc......",
+    ".....cCCCCc.....",
+    "....cCkkkkCc....",
+    "....cCekkeCc....",
+    "....cCkkkkCc....",
+    "...ccCCkkCCcc...",
+    "..wcCCCCCCCCcw..",
+    ".w.cCCCCCCCCc.w.",
+    "...cCCcCCcCCc...",
+    "...cCCCCCCCCc...",
+    "....cCCcCCcCc...",
+    "....cCCCCCCCc...",
+    ".....cCcCcCc....",
+    ".....c.c.c.c....",
+    "....w..w..w..w..",
+    "................",
+];
+
 // ============================================================================
 // Villagers
 // ============================================================================
@@ -928,6 +1012,8 @@ mod tests {
             ("dire wolf", &DIRE_WOLF, WOLF_LEGEND),
             ("orc brute", &ORC_BRUTE, ORC_LEGEND),
             ("cave troll", &CAVE_TROLL, TROLL_LEGEND),
+            ("marsh leech", &MARSH_LEECH, LEECH_LEGEND),
+            ("bog wraith", &BOG_WRAITH, WRAITH_LEGEND),
             ("badger", &BADGER, BADGER_LEGEND),
             ("hare", &HARE, HARE_LEGEND),
             ("owl", &OWL, OWL_LEGEND),
@@ -964,6 +1050,20 @@ mod tests {
     fn every_monster_has_a_sprite() {
         for name in crate::monster::names() {
             assert!(monster(name).is_some(), "no sprite for {name}");
+        }
+    }
+
+    #[test]
+    fn outlines_hug_cardinal_edges_only() {
+        let mut sprite = Sprite::blank();
+        sprite.pixels[0][0] = Some(Color::WHITE);
+        // All four cardinal neighbors (including -1 outside the 16x16 grid) get an outline.
+        for (x, y) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+            assert!(sprite.is_outline(x, y), "expected outline at ({x}, {y})");
+        }
+        // The pixel itself and diagonal corners do not.
+        for (x, y) in [(0, 0), (-1, -1), (1, 1), (-1, 1), (1, -1)] {
+            assert!(!sprite.is_outline(x, y), "unexpected outline at ({x}, {y})");
         }
     }
 }

@@ -8,7 +8,7 @@ TfffTffffTfffff=fffffffffTfffT
 TffffffTffff======ffffTffffffT
 TfTffffffffT==W===ffffTfffffTT
 ==================fffffTffffTT
-TffffTfffffT======ffTffffffffT
+TffffTfffffT==================
 TfTffffffTfffff=ffffTffffffffT
 TfffffTfffffTff=fffffffTfffffT
 TffTfffffffffff=ffTffffffTfffT

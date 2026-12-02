@@ -88,8 +88,13 @@ pub enum Tile {
     Forest,
     Ruins,
     Cave,
+    /// Soggy marsh grass.
+    Marsh,
+    /// Deep, sucking mud. Wading through it, the hero is so slow that monsters move twice.
+    Bog,
     Road,
     Bridge,
+    Boardwalk,
     Cobbles,
     Lawn,
     FlowerBed,
@@ -111,8 +116,9 @@ pub enum Tile {
 impl Tile {
     /// The zone map legend.
     ///
-    /// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns: wild ground, where monsters roam.
-    /// `=` road, `H` bridge, `o` cobbles, `g` lawn, `p` flower bed: safe ground.
+    /// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns, `m` marsh, `b` bog: wild ground,
+    /// where monsters roam.
+    /// `=` road, `H` bridge, `B` boardwalk, `o` cobbles, `g` lawn, `p` flower bed: safe ground.
     /// `I` inn door, `S` shop door: walk in (or press the action button) to go inside.
     /// `h` cottage door, `A` the Waking Door, `O` well, `W` waystone: face them and press the action button.
     /// `T` tree, `~` water, `^` mountain, `#` ruin wall, `F` fence, `R` roof, `w` house wall: blocked.
@@ -123,8 +129,11 @@ impl Tile {
             'f' => Tile::Forest,
             ':' => Tile::Ruins,
             'c' => Tile::Cave,
+            'm' => Tile::Marsh,
+            'b' => Tile::Bog,
             '=' => Tile::Road,
             'H' => Tile::Bridge,
+            'B' => Tile::Boardwalk,
             'o' => Tile::Cobbles,
             'g' => Tile::Lawn,
             'p' => Tile::FlowerBed,
@@ -148,13 +157,25 @@ impl Tile {
     pub fn walkable(self) -> bool {
         matches!(
             self,
-            Tile::Grass | Tile::Flowers | Tile::Forest | Tile::Ruins | Tile::Cave | Tile::Road | Tile::Bridge | Tile::Cobbles | Tile::Lawn | Tile::FlowerBed
+            Tile::Grass
+                | Tile::Flowers
+                | Tile::Forest
+                | Tile::Ruins
+                | Tile::Cave
+                | Tile::Marsh
+                | Tile::Bog
+                | Tile::Road
+                | Tile::Bridge
+                | Tile::Boardwalk
+                | Tile::Cobbles
+                | Tile::Lawn
+                | Tile::FlowerBed
         )
     }
 
     /// Ground where monsters roam. Everywhere else that's walkable is safe.
     pub fn wild(self) -> bool {
-        matches!(self, Tile::Grass | Tile::Flowers | Tile::Forest | Tile::Ruins | Tile::Cave)
+        matches!(self, Tile::Grass | Tile::Flowers | Tile::Forest | Tile::Ruins | Tile::Cave | Tile::Marsh | Tile::Bog)
     }
 
     /// Part of Bramblewick.
@@ -239,11 +260,12 @@ pub enum Zone {
     Darkwood,
     SunkenRuins,
     TrollCaverns,
+    FenmireMarsh,
 }
 
 impl Zone {
     /// Roughly in the order the hero should take them on.
-    pub const ALL: [Zone; 5] = [Zone::Bramblewick, Zone::Greenhollow, Zone::Darkwood, Zone::SunkenRuins, Zone::TrollCaverns];
+    pub const ALL: [Zone; 6] = [Zone::Bramblewick, Zone::Greenhollow, Zone::Darkwood, Zone::SunkenRuins, Zone::TrollCaverns, Zone::FenmireMarsh];
 
     pub fn index(self) -> usize {
         self as usize
@@ -256,6 +278,7 @@ impl Zone {
             Zone::Darkwood => "Darkwood",
             Zone::SunkenRuins => "Sunken Ruins",
             Zone::TrollCaverns => "Troll Caverns",
+            Zone::FenmireMarsh => "Fenmire Marsh",
         }
     }
 
@@ -283,6 +306,7 @@ impl Zone {
             Zone::Darkwood => zone_file!("darkwood.txt"),
             Zone::SunkenRuins => zone_file!("sunken-ruins.txt"),
             Zone::TrollCaverns => zone_file!("troll-caverns.txt"),
+            Zone::FenmireMarsh => zone_file!("fenmire-marsh.txt"),
         }
     }
 
@@ -295,6 +319,7 @@ impl Zone {
             Zone::Darkwood => (36, 20),
             Zone::SunkenRuins => (36, 42),
             Zone::TrollCaverns => (39, 2),
+            Zone::FenmireMarsh => (70, 20),
         };
         Pos { x, y }
     }
@@ -317,15 +342,18 @@ impl Zone {
             exit(0, 9, Zone::Bramblewick, 25, 9),
             exit(15, 0, Zone::TrollCaverns, 12, 15),
             exit(15, 19, Zone::SunkenRuins, 15, 0),
+            exit(29, 10, Zone::FenmireMarsh, 0, 10),
         ];
         const SUNKEN_RUINS: &[Exit] = &[exit(15, 0, Zone::Darkwood, 15, 19), exit(0, 10, Zone::Greenhollow, 33, 11)];
         const TROLL_CAVERNS: &[Exit] = &[exit(12, 15, Zone::Darkwood, 15, 0)];
+        const FENMIRE_MARSH: &[Exit] = &[exit(0, 10, Zone::Darkwood, 29, 10)];
         match self {
             Zone::Bramblewick => BRAMBLEWICK,
             Zone::Greenhollow => GREENHOLLOW,
             Zone::Darkwood => DARKWOOD,
             Zone::SunkenRuins => SUNKEN_RUINS,
             Zone::TrollCaverns => TROLL_CAVERNS,
+            Zone::FenmireMarsh => FENMIRE_MARSH,
         }
     }
 
@@ -354,6 +382,7 @@ impl Zone {
             Zone::Darkwood => 2,
             Zone::SunkenRuins => 4,
             Zone::TrollCaverns => 7,
+            Zone::FenmireMarsh => 9,
         }
     }
 
@@ -364,6 +393,7 @@ impl Zone {
             Zone::Darkwood => "Danger: moderate",
             Zone::SunkenRuins => "Danger: high",
             Zone::TrollCaverns => "Danger: deadly",
+            Zone::FenmireMarsh => "Danger: dire",
         }
     }
 
@@ -375,6 +405,7 @@ impl Zone {
             Zone::Darkwood => &["Dire Wolf", "Goblin"],
             Zone::SunkenRuins => &["Skeleton", "Orc Brute"],
             Zone::TrollCaverns => &["Cave Troll", "Orc Brute"],
+            Zone::FenmireMarsh => &["Marsh Leech", "Bog Wraith"],
         }
     }
 
@@ -395,6 +426,7 @@ impl Zone {
             Zone::Darkwood => 6,
             Zone::SunkenRuins => 6,
             Zone::TrollCaverns => 3,
+            Zone::FenmireMarsh => 6,
         }
     }
 }
@@ -456,6 +488,7 @@ impl Villager {
                 "Aurelion has been silent for a hundred winters. Without him the Hush spreads: goblins in the meadow, dead things in the Sunken Ruins.",
                 "Beneath the peaks north of the Darkwood, the Troll King stirs. I fear you were brought here for him. Grow strong before you go looking.",
                 "The Sunken Ruins were once Castle Velmora, until the river turned. Old bones guard it still.",
+                "East of the Darkwood lies Fenmire, where the Hush pools like fog. Keep to the boardwalks. The bog swallows boots, and wraiths are patient.",
             ],
         }
     }
@@ -570,6 +603,11 @@ impl World {
         Zone::ALL.into_iter().filter(|&zone| self.is_lit(zone)).collect()
     }
 
+    /// Whether the hero is wading through bog, so monsters get two moves for each of their steps.
+    pub fn mired(&self) -> bool {
+        self.tile(self.hero) == Tile::Bog
+    }
+
     /// Whether the hero is facing a waystone, and so can travel.
     pub fn at_waystone(&self) -> bool {
         self.tile(self.hero.step(self.facing)) == Tile::Waystone
@@ -635,7 +673,8 @@ impl World {
         if self.steps.is_multiple_of(RESPAWN_STEPS) && self.roamers.len() < self.zone.population() {
             self.spawn(rng);
         }
-        match self.move_roamers(rng) {
+        let caught = self.move_roamers(rng).or_else(|| if self.mired() { self.move_roamers(rng) } else { None });
+        match caught {
             Some(i) => Event::Encounter { monster: self.roamers.remove(i).monster, ambush: true },
             None => Event::Moved,
         }
@@ -961,6 +1000,29 @@ mod tests {
         // Away from a waystone, there's no travelling.
         world.facing = Dir::Down;
         assert!(!world.travel(Zone::Darkwood, &mut rng));
+    }
+
+    #[test]
+    fn monsters_get_two_moves_while_the_hero_wades_through_bog() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::FenmireMarsh, Pos { x: 0, y: 10 }, &mut rng);
+        // The hero wades from (4, 4) to (5, 4), both bog, with a leech two steps south of (5, 4).
+        assert_eq!((world.tile(Pos { x: 4, y: 4 }), world.tile(Pos { x: 5, y: 4 })), (Tile::Bog, Tile::Bog));
+        let leech = Monster::spawn(&["Marsh Leech"], 0, &mut rng);
+        world.roamers = vec![Roamer { pos: Pos { x: 5, y: 6 }, monster: leech }];
+        world.hero = Pos { x: 4, y: 4 };
+        // On firm ground the leech would get one step and fall short. In the bog it gets two and
+        // catches the hero.
+        assert!(matches!(world.step(Dir::Right, &mut rng), Event::Encounter { ambush: true, .. }));
+
+        // Same setup, but stepping onto firm marsh grass: only one move, so no catch yet.
+        assert_eq!(world.tile(Pos { x: 3, y: 3 }), Tile::Marsh);
+        let leech = Monster::spawn(&["Marsh Leech"], 0, &mut rng);
+        world.roamers = vec![Roamer { pos: Pos { x: 3, y: 5 }, monster: leech }];
+        world.hero = Pos { x: 2, y: 3 };
+        assert!(matches!(world.step(Dir::Right, &mut rng), Event::Moved));
+        assert_eq!(world.roamers[0].pos, Pos { x: 3, y: 4 });
     }
 
     #[test]

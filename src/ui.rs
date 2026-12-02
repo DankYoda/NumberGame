@@ -13,7 +13,7 @@ use crate::hero::{Hero, Stats, HP_PER_LEVEL, STRENGTH_PER_LEVEL};
 use crate::monster::Intent;
 use crate::popups::Popups;
 use crate::shop::{sell_price, Supply, MAX_CARRY, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
-use crate::sprites::{self, Sprite, SIZE};
+use crate::sprites::{self, Sprite, VIEW_SIZE};
 use crate::tiles::{MapView, Minimap, WorldMap};
 use crate::world::{Building, Dir, Event, World, Zone};
 
@@ -31,6 +31,9 @@ pub enum Message {
     Interact,
     /// Step back out of the inn or shop.
     Leave,
+    /// Look in the bag and change gear while out in the world.
+    OpenBag,
+    CloseBag,
     /// Look at the world map.
     OpenMap,
     CloseMap,
@@ -57,6 +60,8 @@ pub enum Screen {
     World,
     /// Inside the inn or the shop.
     Inside(Building),
+    /// Looking through the bag while out in the world.
+    Bag,
     /// Looking at the world map. `travel` is true when the hero is at a waystone and can travel;
     /// `cursor` is which lit waystone is chosen.
     Map { travel: bool, cursor: usize },
@@ -110,6 +115,16 @@ impl Game {
             }
             Message::Leave => {
                 if matches!(self.screen, Screen::Inside(_)) {
+                    self.screen = Screen::World;
+                }
+            }
+            Message::OpenBag => {
+                if matches!(self.screen, Screen::World) {
+                    self.screen = Screen::Bag;
+                }
+            }
+            Message::CloseBag => {
+                if matches!(self.screen, Screen::Bag) {
                     self.screen = Screen::World;
                 }
             }
@@ -251,6 +266,7 @@ impl Game {
         let movement = match self.screen {
             Screen::World => keyboard::listen().filter_map(movement_key),
             Screen::Map { .. } => keyboard::listen().filter_map(map_key),
+            Screen::Bag => keyboard::listen().filter_map(bag_key),
             _ => Subscription::none(),
         };
         Subscription::batch([animation, movement])
@@ -260,6 +276,7 @@ impl Game {
         let content = match &self.screen {
             Screen::World => world_view(&self.hero, &self.world, &self.world_log),
             Screen::Map { travel, cursor } => map_view(&self.world, *travel, *cursor),
+            Screen::Bag => bag_view(&self.hero, self.wins),
             Screen::Inside(Building::Inn) => inn_view(&self.hero, self.wins),
             Screen::Inside(Building::Shop) => shop_view(&self.hero),
             Screen::Battle(battle) => battle_view(&self.hero, battle, self.wins, &self.popups, self.now),
@@ -272,7 +289,7 @@ impl Game {
 // World
 // ============================================================================
 
-/// Arrow keys and WASD walk around the map; space is the action button; M shows the world map.
+/// Arrow keys and WASD walk around the map; space is the action button; M shows the world map; I opens the bag.
 fn movement_key(event: keyboard::Event) -> Option<Message> {
     let keyboard::Event::KeyPressed { key, .. } = event else {
         return None;
@@ -284,6 +301,7 @@ fn movement_key(event: keyboard::Event) -> Option<Message> {
         Key::Named(Named::ArrowRight) | Key::Character("d" | "D") => Dir::Right,
         Key::Named(Named::Space) => return Some(Message::Interact),
         Key::Character("m" | "M") => return Some(Message::OpenMap),
+        Key::Character("i" | "I") => return Some(Message::OpenBag),
         _ => return None,
     };
     Some(Message::Move(dir))
@@ -299,6 +317,17 @@ fn map_key(event: keyboard::Event) -> Option<Message> {
         Key::Named(Named::ArrowUp) | Key::Character("w" | "W") => Some(Message::MapCursor(Dir::Up)),
         Key::Named(Named::ArrowDown) | Key::Character("s" | "S") => Some(Message::MapCursor(Dir::Down)),
         Key::Named(Named::Space | Named::Enter) => Some(Message::TravelSelected),
+        _ => None,
+    }
+}
+
+/// In the bag: I or Escape closes it.
+fn bag_key(event: keyboard::Event) -> Option<Message> {
+    let keyboard::Event::KeyPressed { key, .. } = event else {
+        return None;
+    };
+    match key.as_ref() {
+        Key::Character("i" | "I") | Key::Named(Named::Escape) => Some(Message::CloseBag),
         _ => None,
     }
 }
@@ -324,8 +353,12 @@ fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String]) -> Element<'
     } else {
         progress_bar::danger
     };
+    let mut place = column![text(world.place_name()).size(26), danger].spacing(2);
+    if world.mired() {
+        place = place.push(text("Wading through bog: monsters move twice as fast").size(12).color(Color::from_rgb8(0xc0, 0x8a, 0x4a)));
+    }
     let header = row![
-        column![text(world.place_name()).size(26), danger].spacing(2),
+        place,
         space::horizontal(),
         column![
             text(format!("Lv. {} · HP {}/{}", hero.level, hero.hp, hero.max_hp)).size(14),
@@ -355,7 +388,8 @@ fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String]) -> Element<'
     let hint = text(
         "Arrow keys or WASD to move, space to interact. Walk into a monster to fight it, and watch out: nearby monsters give chase. \
          Roads are safe. Press space to talk to the villager you're facing or look at things, and walk into doors to go inside. Rest at the inn to heal. \
-         Follow a road off the edge of the map to reach the next area. Press M for the world map. Press space at a waystone to light it, and travel between lit waystones.",
+         Follow a road off the edge of the map to reach the next area. Press M for the world map and I for your bag. Press space at a waystone to light it, and travel between lit waystones. \
+         Bog is slow going: monsters get two moves for each step you take through it.",
     )
     .size(12);
 
@@ -412,33 +446,58 @@ fn building_header<'a>(building: Building, hero: &Hero) -> Element<'a, Message> 
 }
 
 fn inn_view<'a>(hero: &'a Hero, wins: u32) -> Element<'a, Message> {
-    let mut page = column![building_header(Building::Inn, hero)].spacing(18);
-    page = page.push(
+    let page = column![
+        building_header(Building::Inn, hero),
         text(
             "Mother Brisk sets down a bowl of stew and shoos you up to a feather bed. \
              You sleep like a stone and wake fully healed.",
         )
         .size(14),
-    );
-
-    let xp_needed = hero.xp_to_next_level();
-    page = page.push(panel(row![
-        sprites::hero(hero).view(SPRITE_SCALE),
-        column![
-            text(format!("Hero · Level {} · {wins} battles won", hero.level)).size(18),
-            stats_line(hero.max_hp, &hero.stats()),
-            row![
-                progress_bar(0.0..=xp_needed as f32, hero.xp as f32).girth(8).style(progress_bar::primary),
-                text(format!("XP {}/{xp_needed}", hero.xp)).size(12),
-            ]
-            .spacing(10)
-            .align_y(Center),
-        ]
-        .spacing(8),
+        hero_panel(hero, wins),
+        equipped_panel(hero),
+        bag_panel(hero, BagMode::Equip),
     ]
-    .spacing(14)
-    .align_y(Center)));
+    .spacing(18);
+    scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+}
 
+fn shop_view<'a>(hero: &'a Hero) -> Element<'a, Message> {
+    let page = column![
+        building_header(Building::Shop, hero),
+        text("Copper pots hang from every beam. A squirrel in spectacles peers at you over the counter. \"Buying or selling?\"")
+            .size(14),
+        supplies_panel(hero),
+        bag_panel(hero, BagMode::Sell),
+    ]
+    .spacing(18);
+    scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+}
+
+/// The hero's sprite, level, stats and XP.
+fn hero_panel<'a>(hero: &'a Hero, wins: u32) -> Element<'a, Message> {
+    let xp_needed = hero.xp_to_next_level();
+    panel(
+        row![
+            sprites::hero(hero).view(SPRITE_SCALE),
+            column![
+                text(format!("Hero · Level {} · {wins} battles won", hero.level)).size(18),
+                stats_line(hero.max_hp, &hero.stats()),
+                row![
+                    progress_bar(0.0..=xp_needed as f32, hero.xp as f32).girth(8).style(progress_bar::primary),
+                    text(format!("XP {}/{xp_needed}", hero.xp)).size(12),
+                ]
+                .spacing(10)
+                .align_y(Center),
+            ]
+            .spacing(8),
+        ]
+        .spacing(14)
+        .align_y(Center),
+    )
+}
+
+/// What the hero is wearing, with a button to take each piece off.
+fn equipped_panel<'a>(hero: &'a Hero) -> Element<'a, Message> {
     let equipped = [Slot::Weapon, Slot::Armor, Slot::Helmet].map(|slot| {
         let details: Element<'_, Message> = match hero.equipped(slot) {
             Some(item) => column![item_name(&item, 15), text(item.summary()).size(12)].spacing(2).into(),
@@ -453,35 +512,54 @@ fn inn_view<'a>(hero: &'a Hero, wins: u32) -> Element<'a, Message> {
         .align_y(Center)
         .into()
     });
-    page = page.push(panel(column![text("Equipped").size(18), Column::with_children(equipped).spacing(10)].spacing(8)));
-    page = page.push(bag_panel(hero, Building::Inn));
-
-    scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+    panel(column![text("Equipped").size(18), Column::with_children(equipped).spacing(10)].spacing(8))
 }
 
-fn shop_view<'a>(hero: &'a Hero) -> Element<'a, Message> {
-    let page = column![
-        building_header(Building::Shop, hero),
-        text("Copper pots hang from every beam. A squirrel in spectacles peers at you over the counter. \"Buying or selling?\"")
-            .size(14),
-        supplies_panel(hero),
-        bag_panel(hero, Building::Shop),
+/// The supplies the hero is carrying into the next fight.
+fn pack_panel<'a>(hero: &Hero) -> Element<'a, Message> {
+    let rows = Supply::ALL.map(|supply| {
+        row![
+            column![text(supply.name()).size(15), text(supply.description()).size(12)].spacing(2).width(Fill),
+            text(format!("{}/{MAX_CARRY}", hero.pack.count(supply))).size(14),
+        ]
+        .spacing(10)
+        .align_y(Center)
+        .into()
+    });
+    panel(column![text("Supplies").size(18), Column::with_children(rows).spacing(10)].spacing(8))
+}
+
+fn bag_view<'a>(hero: &'a Hero, wins: u32) -> Element<'a, Message> {
+    let header = row![
+        text("Bag").size(30),
+        space::horizontal(),
+        gold_text(hero.gold, 16),
+        button(text("Close (I)").size(16)).padding([8, 20]).on_press(Message::CloseBag),
     ]
-    .spacing(18);
+    .spacing(16)
+    .align_y(Center);
+    let page = column![header, hero_panel(hero, wins), equipped_panel(hero), bag_panel(hero, BagMode::Equip), pack_panel(hero)].spacing(18);
     scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
 }
 
-/// The hero's spare gear: equip it at the inn, sell it at the shop.
-fn bag_panel<'a>(hero: &'a Hero, building: Building) -> Element<'a, Message> {
+/// What the bag's buttons do.
+#[derive(Clone, Copy)]
+enum BagMode {
+    Equip,
+    Sell,
+}
+
+/// The hero's spare gear, to equip or to sell at the shop.
+fn bag_panel<'a>(hero: &'a Hero, mode: BagMode) -> Element<'a, Message> {
     let current = hero.stats();
     let bag_rows: Vec<Element<'_, Message>> = hero
         .bag
         .iter()
         .enumerate()
         .map(|(i, item)| {
-            let action: Element<'_, Message> = match building {
-                Building::Inn => button(text("Equip").size(12)).on_press(Message::Equip(i)).into(),
-                Building::Shop => button(text(format!("Sell {}g", sell_price(item))).size(12)).style(button::secondary).on_press(Message::Sell(i)).into(),
+            let action: Element<'_, Message> = match mode {
+                BagMode::Equip => button(text("Equip").size(12)).on_press(Message::Equip(i)).into(),
+                BagMode::Sell => button(text(format!("Sell {}g", sell_price(item))).size(12)).style(button::secondary).on_press(Message::Sell(i)).into(),
             };
             row![
                 column![
@@ -499,9 +577,9 @@ fn bag_panel<'a>(hero: &'a Hero, building: Building) -> Element<'a, Message> {
         })
         .collect();
 
-    let title = match building {
-        Building::Inn => format!("Bag ({})", hero.bag.len()),
-        Building::Shop => format!("Sell gear ({})", hero.bag.len()),
+    let title = match mode {
+        BagMode::Equip => format!("Bag ({})", hero.bag.len()),
+        BagMode::Sell => format!("Sell gear ({})", hero.bag.len()),
     };
     let bag = if bag_rows.is_empty() {
         column![text(title).size(18), text("Empty. Win battles to find loot.").size(14)]
@@ -780,7 +858,7 @@ fn combatant_panel<'a>(
 /// A battle sprite with its hit flash and floating damage numbers on top.
 fn animated_sprite<'a>(sprite: Sprite, target: Target, popups: &Popups, now: Instant) -> Element<'a, Message> {
     let sprite = if popups.flashing(target, now) { sprite.tint(Color::WHITE, 0.85) } else { sprite };
-    stack![sprite.view(SPRITE_SCALE), popups.view(target, now, SIZE as f32 * SPRITE_SCALE)].into()
+    stack![sprite.view(SPRITE_SCALE), popups.view(target, now, VIEW_SIZE as f32 * SPRITE_SCALE)].into()
 }
 
 const GOLD: Color = Color::from_rgb8(0xf5, 0xc5, 0x18);

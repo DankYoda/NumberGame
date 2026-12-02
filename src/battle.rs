@@ -2,7 +2,7 @@ use rand::Rng;
 
 use crate::gear::{Item, CATALOG};
 use crate::hero::Hero;
-use crate::monster::{Intent, Monster, Quirk};
+use crate::monster::{Intent, Monster, Quirk, DRAIN_FRACTION, ETHEREAL_DODGE};
 use crate::shop::{Pack, Supply, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
 use crate::status::Effect;
 
@@ -334,6 +334,10 @@ impl Battle {
             self.log.push("You miss!".to_string());
             return false;
         }
+        if self.monster.quirk == Quirk::Ethereal && rng.random_bool(ETHEREAL_DODGE) {
+            self.log.push(format!("Your blow passes straight through the {}!", self.monster.name));
+            return false;
+        }
         let critical = rng.random_bool(CRIT_CHANCE);
         let damage = self.damage_to_monster(if critical { power * 1.5 } else { power }, rng);
         self.hit_monster(damage, critical);
@@ -481,6 +485,12 @@ impl Battle {
         } else {
             format!("You take {damage} damage.")
         });
+        if self.monster.quirk == Quirk::Drains {
+            let drained = self.monster.heal((damage as f32 * DRAIN_FRACTION).round() as u32);
+            if drained > 0 {
+                self.log.push(format!("The {} drains {drained} HP from you.", self.monster.name));
+            }
+        }
     }
 
     fn hit_monster(&mut self, damage: u32, critical: bool) {
@@ -668,6 +678,34 @@ mod tests {
         battle.intent = Intent::Light;
         battle.take_turn(&mut hero, Action::Attack);
         assert!(!battle.braced, "bracing is used up by the next strike");
+    }
+
+    #[test]
+    fn draining_monsters_heal_when_they_hit() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        hero.max_hp = 10_000;
+        hero.hp = 10_000;
+        let mut battle = Battle::new(&hero, Monster::spawn(&["Marsh Leech"], 0, &mut rng), Pack::default());
+        battle.distance = 0;
+        battle.monster.hp = 1;
+        for _ in 0..50 {
+            battle.intent = Intent::Light;
+            battle.monster_acts(&mut hero, &mut rng);
+        }
+        assert!(battle.monster.hp > 1, "the leech never drained anything");
+        assert!(hero.hp < 10_000);
+    }
+
+    #[test]
+    fn some_blows_pass_through_ethereal_monsters() {
+        let mut rng = rand::rng();
+        let hero = Hero::new(&mut rng);
+        let mut battle = Battle::new(&hero, Monster::spawn(&["Bog Wraith"], 0, &mut rng), Pack::default());
+        battle.monster.max_hp = 1_000_000;
+        battle.monster.hp = 1_000_000;
+        let landed = (0..400).filter(|_| battle.hero_strike(String::new(), 10.0, 100, 1.0, &mut rng)).count();
+        assert!((200..380).contains(&landed), "{landed} of 400 landed");
     }
 
     #[test]

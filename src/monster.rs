@@ -8,6 +8,10 @@ use crate::status::Statuses;
 const ENRAGE_DAMAGE: f32 = 1.3;
 /// Fraction of max HP a regenerating monster heals each turn.
 const REGEN_FRACTION: f32 = 0.03;
+/// Fraction of the damage it deals that a draining monster heals.
+pub const DRAIN_FRACTION: f32 = 0.5;
+/// Chance the hero's strike passes straight through an ethereal monster.
+pub const ETHEREAL_DODGE: f64 = 0.25;
 
 /// What makes each monster fight differently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +26,10 @@ pub enum Quirk {
     Berserker,
     /// Heals a little every turn.
     Regenerates,
+    /// Heals by draining the hero.
+    Drains,
+    /// Some strikes pass straight through it.
+    Ethereal,
 }
 
 impl Quirk {
@@ -32,6 +40,8 @@ impl Quirk {
             Quirk::Pouncer => "Hunter: can pounce for two bites",
             Quirk::Berserker => "Berserker: enrages when badly hurt",
             Quirk::Regenerates => "Regenerates HP every turn",
+            Quirk::Drains => "Bloodsucker: heals by half the damage it deals",
+            Quirk::Ethereal => "Ethereal: a quarter of your blows pass straight through it",
         }
     }
 }
@@ -62,12 +72,14 @@ struct Template {
     quirk: Quirk,
 }
 
-const BESTIARY: [Template; 5] = [
+const BESTIARY: [Template; 7] = [
     Template { name: "Goblin", hp: 30, attack: 7, armor: 0.0, speed: 12, xp: 10, gold: 12, attack_name: "Stab", heavy_name: "Frenzied Stab", quirk: Quirk::Thief },
     Template { name: "Skeleton", hp: 36, attack: 8, armor: 2.0, speed: 9, xp: 12, gold: 8, attack_name: "Rusty Slash", heavy_name: "Bone Crush", quirk: Quirk::Brittle },
     Template { name: "Dire Wolf", hp: 32, attack: 9, armor: 0.0, speed: 18, xp: 15, gold: 10, attack_name: "Bite", heavy_name: "Savage Maul", quirk: Quirk::Pouncer },
     Template { name: "Orc Brute", hp: 50, attack: 11, armor: 3.0, speed: 7, xp: 22, gold: 16, attack_name: "Club", heavy_name: "Overhead Smash", quirk: Quirk::Berserker },
     Template { name: "Cave Troll", hp: 60, attack: 12, armor: 4.0, speed: 5, xp: 35, gold: 25, attack_name: "Punch", heavy_name: "Boulder Toss", quirk: Quirk::Regenerates },
+    Template { name: "Marsh Leech", hp: 40, attack: 9, armor: 1.0, speed: 8, xp: 24, gold: 14, attack_name: "Latch", heavy_name: "Deep Drain", quirk: Quirk::Drains },
+    Template { name: "Bog Wraith", hp: 34, attack: 11, armor: 0.0, speed: 14, xp: 28, gold: 18, attack_name: "Chill Touch", heavy_name: "Drowning Wail", quirk: Quirk::Ethereal },
 ];
 
 /// Every monster's name, in bestiary order.
