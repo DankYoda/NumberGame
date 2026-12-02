@@ -11,6 +11,7 @@ use crate::gear::{Item, Rarity, Slot};
 use crate::hero::{Hero, Stats, HP_PER_LEVEL, STRENGTH_PER_LEVEL};
 use crate::monster::Intent;
 use crate::popups::Popups;
+use crate::shop::{sell_price, Supply};
 use crate::sprites::{self, Sprite, SIZE};
 
 const LOG_LINES_SHOWN: usize = 9;
@@ -27,15 +28,17 @@ pub enum Message {
     ReturnToCamp,
     Equip(usize),
     Unequip(Slot),
-    Drop(usize),
+    /// Sell a bag item to the shop.
+    Sell(usize),
+    Buy(Supply),
     NewGame,
     /// Animation clock, only running while hit flashes or damage numbers are showing.
     Tick(Instant),
 }
 
 pub enum Screen {
-    /// Between battles. `found` and `level_ups` come from the battle just won.
-    Camp { found: Vec<Item>, level_ups: Vec<u32> },
+    /// Between battles. `found`, `gold_found` and `level_ups` come from the battle just won.
+    Camp { found: Vec<Item>, gold_found: u32, level_ups: Vec<u32> },
     Battle(Battle),
 }
 
@@ -53,7 +56,7 @@ impl Default for Game {
         Game {
             hero: Hero::new(&mut rand::rng()),
             wins: 0,
-            screen: Screen::Camp { found: Vec::new(), level_ups: Vec::new() },
+            screen: Screen::Camp { found: Vec::new(), gold_found: 0, level_ups: Vec::new() },
             popups: Popups::default(),
             now: Instant::now(),
         }
@@ -65,7 +68,8 @@ impl Game {
         match message {
             Message::Fight => {
                 self.hero.hp = self.hero.max_hp; // rest at camp
-                self.screen = Screen::Battle(Battle::new(&self.hero, self.wins));
+                let provisions = std::mem::take(&mut self.hero.provisions);
+                self.screen = Screen::Battle(Battle::new(&self.hero, self.wins, provisions));
             }
             Message::Act(action) => {
                 if let Screen::Battle(battle) = &mut self.screen {
@@ -80,15 +84,19 @@ impl Game {
                         let found = std::mem::take(&mut battle.loot);
                         self.hero.bag.extend(found.iter().cloned());
                         let level_ups = self.hero.gain_xp(battle.monster.xp);
+                        self.hero.gold += battle.gold;
                         self.wins += 1;
-                        self.screen = Screen::Camp { found, level_ups };
+                        self.screen = Screen::Camp { found, gold_found: battle.gold, level_ups };
                         self.popups.clear();
                     }
                 }
             }
             Message::Equip(index) => self.hero.equip_from_bag(index),
             Message::Unequip(slot) => self.hero.unequip(slot),
-            Message::Drop(index) => self.hero.drop_from_bag(index),
+            Message::Sell(index) => {
+                self.hero.sell_from_bag(index);
+            }
+            Message::Buy(supply) => self.hero.buy(supply),
             Message::NewGame => *self = Game::default(),
             Message::Tick(now) => {
                 self.now = now;
@@ -107,7 +115,7 @@ impl Game {
 
     pub fn view(&self) -> Element<'_, Message> {
         let content = match &self.screen {
-            Screen::Camp { found, level_ups } => camp_view(&self.hero, self.wins, found, level_ups),
+            Screen::Camp { found, gold_found, level_ups } => camp_view(&self.hero, self.wins, found, *gold_found, level_ups),
             Screen::Battle(battle) => battle_view(&self.hero, battle, self.wins, &self.popups, self.now),
         };
         container(content).padding(24).width(Fill).height(Fill).into()
@@ -118,10 +126,11 @@ impl Game {
 // Camp
 // ============================================================================
 
-fn camp_view<'a>(hero: &'a Hero, wins: u32, found: &'a [Item], level_ups: &[u32]) -> Element<'a, Message> {
+fn camp_view<'a>(hero: &'a Hero, wins: u32, found: &'a [Item], gold_found: u32, level_ups: &[u32]) -> Element<'a, Message> {
     let header = row![
         text("Camp").size(30),
         space::horizontal(),
+        gold_text(hero.gold, 16),
         text(format!("Battles won: {wins}")).size(16),
         button(text("Fight!").size(18)).padding([10, 24]).on_press(Message::Fight),
     ]
@@ -140,8 +149,11 @@ fn camp_view<'a>(hero: &'a Hero, wins: u32, found: &'a [Item], level_ups: &[u32]
     if wins == 0 && found.is_empty() {
         page = page.push(text("Your adventure begins. Gear up, then head out to fight.").size(14));
     }
-    if !found.is_empty() {
-        let lines = found.iter().map(|item| item_name(item, 15).into());
+    if !found.is_empty() || gold_found > 0 {
+        let mut lines: Vec<Element<'_, Message>> = found.iter().map(|item| item_name(item, 15)).collect();
+        if gold_found > 0 {
+            lines.push(text(format!("+{gold_found} gold")).size(15).color(GOLD).into());
+        }
         page = page.push(panel(column![text("Loot found!").size(18), Column::with_children(lines).spacing(4)].spacing(8)));
     }
 
@@ -195,7 +207,7 @@ fn camp_view<'a>(hero: &'a Hero, wins: u32, found: &'a [Item], level_ups: &[u32]
                 .spacing(2)
                 .width(Fill),
                 button(text("Equip").size(12)).on_press(Message::Equip(i)),
-                button(text("Drop").size(12)).style(button::danger).on_press(Message::Drop(i)),
+                button(text(format!("Sell {}g", sell_price(item))).size(12)).style(button::secondary).on_press(Message::Sell(i)),
             ]
             .spacing(8)
             .align_y(Center)
@@ -210,8 +222,37 @@ fn camp_view<'a>(hero: &'a Hero, wins: u32, found: &'a [Item], level_ups: &[u32]
         column![bag_title, Column::with_children(bag_rows).spacing(12)]
     };
     page = page.push(panel(bag.spacing(8)));
+    page = page.push(shop_panel(hero));
 
     scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+}
+
+/// Supplies for the next battle, bought with gold.
+fn shop_panel<'a>(hero: &Hero) -> Element<'a, Message> {
+    let rows = Supply::ALL.map(|supply| {
+        let label = if hero.provisions.has_room_for(supply) { format!("Buy {}g", supply.price()) } else { "Packed".to_string() };
+        row![
+            column![text(supply.name()).size(15), text(supply.description()).size(12)].spacing(2).width(Fill),
+            button(text(label).size(12)).on_press_maybe(hero.can_buy(supply).then_some(Message::Buy(supply))),
+        ]
+        .spacing(10)
+        .align_y(Center)
+        .into()
+    });
+    let packed = hero.provisions.labels();
+    let packed = if packed.is_empty() {
+        "Nothing packed yet. Supplies last for the next battle only.".to_string()
+    } else {
+        format!("Packed for the next battle: {}", packed.join(", "))
+    };
+    panel(
+        column![
+            row![text("Shop").size(18), space::horizontal(), gold_text(hero.gold, 15)].align_y(Center),
+            Column::with_children(rows).spacing(10),
+            text(packed).size(12),
+        ]
+        .spacing(8),
+    )
 }
 
 /// "ATK +6  SPD -4 ..." for the stats that would change.
@@ -277,6 +318,13 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32, popups: &Popup
     let mut hero_info = format!("{weapon}\nStamina {pips} {}/{MAX_STAMINA}", battle.stamina);
     if battle.braced {
         hero_info += &format!("\nBraced: next strike +{:.0}%", (BRACE_BONUS - 1.0) * 100.0);
+    }
+    let buffs: Vec<&str> = [(battle.provisions.whetstone, Supply::Whetstone), (battle.provisions.tonic, Supply::IronbarkTonic)]
+        .into_iter()
+        .filter_map(|(active, supply)| active.then_some(supply.name()))
+        .collect();
+    if !buffs.is_empty() {
+        hero_info += &format!("\n{}", buffs.join(" · "));
     }
     let hero_panel = combatant_panel(hero_name, hero_info, hero.hp, hero.max_hp, Some(animated_sprite(sprites::hero(hero), Target::Hero, popups, now)), false);
 
@@ -347,7 +395,7 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32, popups: &Popup
             let loot = battle.loot.iter().map(|item| item_name(item, 15).into());
             column![
                 text("Victory!").size(28),
-                text(format!("+{} XP · You found:", battle.monster.xp)).size(14),
+                text(format!("+{} XP · +{} gold · You found:", battle.monster.xp, battle.gold)).size(14),
                 Column::with_children(loot).spacing(4).align_x(Center),
                 button("Return to camp").padding(10).on_press(Message::ReturnToCamp),
             ]
@@ -434,6 +482,12 @@ fn combatant_panel<'a>(
 fn animated_sprite<'a>(sprite: Sprite, target: Target, popups: &Popups, now: Instant) -> Element<'a, Message> {
     let sprite = if popups.flashing(target, now) { sprite.tint(Color::WHITE, 0.85) } else { sprite };
     stack![sprite.view(SPRITE_SCALE), popups.view(target, now, SIZE as f32 * SPRITE_SCALE)].into()
+}
+
+const GOLD: Color = Color::from_rgb8(0xf5, 0xc5, 0x18);
+
+fn gold_text<'a>(gold: u32, size: u32) -> Element<'a, Message> {
+    text(format!("{gold} gold")).size(size).color(GOLD).into()
 }
 
 fn panel<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {

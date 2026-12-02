@@ -13,9 +13,21 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
   - **Power Attack**: 1.6x damage, but only 70% accuracy.
   - **Defend**: take half damage this turn. Always goes first.
   - **Potion**: heal 35% of max HP (3 per battle). Always goes first.
-- Winning drops 1 or 2 pieces of loot. Back at camp you can equip, unequip, or drop gear.
+- Winning drops 1 or 2 pieces of loot plus some gold. Back at camp you can equip, unequip, or sell gear.
   Each bag item shows how your stats would change if you equipped it.
 - You fully heal between battles. If you lose, you start over with a new hero.
+
+## Gold and the shop
+
+- Every monster drops gold (tougher ones drop more). Spare gear sells for 5 to 80 gold by rarity.
+- The camp shop sells supplies that last for **the next battle only**:
+
+| Supply | Price | Effect |
+| --- | --- | --- |
+| Healing Potion | 15 | +1 potion (up to 3 extra) |
+| Whetstone | 30 | +25% damage |
+| Ironbark Tonic | 30 | -25% damage taken |
+| Stamina Draught | 20 | Start at full stamina |
 
 ## XP and levels
 

@@ -57,17 +57,19 @@ struct Template {
     min_wins: u32,
     /// XP for beating it (before scaling).
     xp: u32,
+    /// Gold for beating it (before scaling).
+    gold: u32,
     attack_name: &'static str,
     heavy_name: &'static str,
     quirk: Quirk,
 }
 
 const BESTIARY: [Template; 5] = [
-    Template { name: "Goblin", hp: 30, attack: 7, armor: 0.0, speed: 12, min_wins: 0, xp: 10, attack_name: "Stab", heavy_name: "Frenzied Stab", quirk: Quirk::Thief },
-    Template { name: "Skeleton", hp: 36, attack: 8, armor: 2.0, speed: 9, min_wins: 0, xp: 12, attack_name: "Rusty Slash", heavy_name: "Bone Crush", quirk: Quirk::Brittle },
-    Template { name: "Dire Wolf", hp: 32, attack: 9, armor: 0.0, speed: 18, min_wins: 1, xp: 15, attack_name: "Bite", heavy_name: "Savage Maul", quirk: Quirk::Pouncer },
-    Template { name: "Orc Brute", hp: 50, attack: 11, armor: 3.0, speed: 7, min_wins: 2, xp: 22, attack_name: "Club", heavy_name: "Overhead Smash", quirk: Quirk::Berserker },
-    Template { name: "Cave Troll", hp: 70, attack: 13, armor: 4.0, speed: 5, min_wins: 4, xp: 35, attack_name: "Punch", heavy_name: "Boulder Toss", quirk: Quirk::Regenerates },
+    Template { name: "Goblin", hp: 30, attack: 7, armor: 0.0, speed: 12, min_wins: 0, xp: 10, gold: 12, attack_name: "Stab", heavy_name: "Frenzied Stab", quirk: Quirk::Thief },
+    Template { name: "Skeleton", hp: 36, attack: 8, armor: 2.0, speed: 9, min_wins: 0, xp: 12, gold: 8, attack_name: "Rusty Slash", heavy_name: "Bone Crush", quirk: Quirk::Brittle },
+    Template { name: "Dire Wolf", hp: 32, attack: 9, armor: 0.0, speed: 18, min_wins: 1, xp: 15, gold: 10, attack_name: "Bite", heavy_name: "Savage Maul", quirk: Quirk::Pouncer },
+    Template { name: "Orc Brute", hp: 50, attack: 11, armor: 3.0, speed: 7, min_wins: 2, xp: 22, gold: 16, attack_name: "Club", heavy_name: "Overhead Smash", quirk: Quirk::Berserker },
+    Template { name: "Cave Troll", hp: 70, attack: 13, armor: 4.0, speed: 5, min_wins: 4, xp: 35, gold: 25, attack_name: "Punch", heavy_name: "Boulder Toss", quirk: Quirk::Regenerates },
 ];
 
 /// Every monster's name, in bestiary order.
@@ -85,6 +87,8 @@ pub struct Monster {
     pub speed: u32,
     /// XP the hero earns for winning.
     pub xp: u32,
+    /// Average gold the hero earns for winning.
+    pub gold: u32,
     pub attack_name: &'static str,
     pub heavy_name: &'static str,
     pub quirk: Quirk,
@@ -109,12 +113,18 @@ impl Monster {
             armor: t.armor,
             speed: t.speed,
             xp: (t.xp as f32 * scale).round() as u32,
+            gold: (t.gold as f32 * scale).round() as u32,
             attack_name: t.attack_name,
             heavy_name: t.heavy_name,
             quirk: t.quirk,
             enraged: false,
             statuses: Statuses::default(),
         }
+    }
+
+    /// Gold dropped on defeat: its average, give or take 25%.
+    pub fn roll_gold(&self, rng: &mut impl Rng) -> u32 {
+        (self.gold as f32 * rng.random_range(0.75..=1.25)).round().max(1.0) as u32
     }
 
     /// Picks the next move. `potions` is how many the hero has left to steal; `distance` is how far

@@ -3,6 +3,7 @@ mod gear;
 mod hero;
 mod monster;
 mod popups;
+mod shop;
 mod status;
 mod sprites;
 mod ui;

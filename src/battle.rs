@@ -3,6 +3,7 @@ use rand::Rng;
 use crate::gear::{Item, CATALOG};
 use crate::hero::Hero;
 use crate::monster::{Intent, Monster, Quirk};
+use crate::shop::Provisions;
 use crate::status::Effect;
 
 pub const STARTING_POTIONS: u32 = 3;
@@ -85,6 +86,10 @@ pub struct Battle {
     pub outcome: Option<Outcome>,
     /// Gear rolled when the battle is won.
     pub loot: Vec<Item>,
+    /// Gold rolled when the battle is won.
+    pub gold: u32,
+    /// Supplies bought at camp for this battle.
+    pub provisions: Provisions,
     /// What the monster will do this turn. Shown to the player in advance.
     pub intent: Intent,
     /// The hero's next strike gets `BRACE_BONUS`.
@@ -98,20 +103,23 @@ pub struct Battle {
 }
 
 impl Battle {
-    pub fn new(hero: &Hero, wins: u32) -> Self {
+    pub fn new(hero: &Hero, wins: u32, provisions: Provisions) -> Self {
         let mut rng = rand::rng();
         let monster = Monster::spawn(wins, &mut rng);
-        let intent = monster.choose_intent(STARTING_POTIONS, START_DISTANCE, &mut rng);
+        let potions = STARTING_POTIONS + provisions.extra_potions;
+        let intent = monster.choose_intent(potions, START_DISTANCE, &mut rng);
         let mut battle = Battle {
             log: vec![format!("A {} appears!", monster.name)],
             monster,
-            potions: STARTING_POTIONS,
+            potions,
             turn: 0,
             outcome: None,
             loot: Vec::new(),
+            gold: 0,
+            provisions,
             intent,
             braced: false,
-            stamina: STARTING_STAMINA,
+            stamina: if provisions.draught { MAX_STAMINA } else { STARTING_STAMINA },
             distance: START_DISTANCE,
             hits: Vec::new(),
             defending: false,
@@ -120,6 +128,10 @@ impl Battle {
             battle.log.push("It's still at a distance. Your bow can reach it.".to_string());
         } else {
             battle.log.push("It's still at a distance. Close in or let it come to you.".to_string());
+        }
+        let packed = provisions.labels();
+        if !packed.is_empty() {
+            battle.log.push(format!("Supplies from camp: {}.", packed.join(", ")));
         }
         battle
     }
@@ -158,11 +170,16 @@ impl Battle {
         self.stamina = (self.stamina + amount).min(MAX_STAMINA);
     }
 
-    /// Power of a normal attack right now, counting weapon effectiveness, bracing and point-blank shots.
+    /// The hero's attack against this monster, before any per-strike modifiers.
+    fn base_power(&self, hero: &Hero) -> f32 {
+        hero.stats().attack as f32 * self.monster.weapon_multiplier(hero.weapon.as_ref()) * self.provisions.damage_multiplier()
+    }
+
+    /// Power of a normal attack right now, counting weapon effectiveness, supplies, bracing and point-blank shots.
     pub fn strike_power(&self, hero: &Hero) -> f32 {
         let brace = if self.braced { BRACE_BONUS } else { 1.0 };
         let point_blank = if self.point_blank(hero) { POINT_BLANK_MULTIPLIER } else { 1.0 };
-        hero.stats().attack as f32 * self.monster.weapon_multiplier(hero.weapon.as_ref()) * brace * point_blank
+        self.base_power(hero) * brace * point_blank
     }
 
     /// Runs one full turn: the hero's action plus the monster's.
@@ -318,8 +335,7 @@ impl Battle {
         if hero.is_defeated() || self.monster.is_defeated() {
             return;
         }
-        let effectiveness = self.monster.weapon_multiplier(hero.weapon.as_ref());
-        let power = hero.stats().attack as f32 * effectiveness * RIPOSTE_POWER;
+        let power = self.base_power(hero) * RIPOSTE_POWER;
         let damage = self.damage_to_monster(power, rng);
         self.hit_monster(damage, false);
         self.log.push(format!("You riposte for {damage} damage!"));
@@ -406,7 +422,7 @@ impl Battle {
             return;
         }
 
-        let mut damage = power * rng.random_range(0.85..=1.0) * stats.damage_taken_multiplier();
+        let mut damage = power * rng.random_range(0.85..=1.0) * stats.damage_taken_multiplier() * self.provisions.damage_taken_multiplier();
         if self.defending {
             damage *= if self.intent == Intent::Heavy { HEAVY_GUARD } else { GUARD };
         }
@@ -469,7 +485,8 @@ impl Battle {
             self.log.push("You collapse...".to_string());
         } else if self.monster.is_defeated() {
             self.outcome = Some(Outcome::Won);
-            self.log.push(format!("The {} is defeated! You gain {} XP.", self.monster.name, self.monster.xp));
+            self.gold = self.monster.roll_gold(rng);
+            self.log.push(format!("The {} is defeated! You gain {} XP and {} gold.", self.monster.name, self.monster.xp, self.gold));
             self.loot.push(CATALOG.roll_loot(rng));
             if rng.random_bool(BONUS_LOOT_CHANCE) {
                 self.loot.push(CATALOG.roll_loot(rng));
@@ -513,7 +530,7 @@ mod tests {
     fn battle_ends_and_winning_drops_loot() {
         let mut rng = rand::rng();
         let mut hero = Hero::new(&mut rng);
-        let mut battle = Battle::new(&hero, 0);
+        let mut battle = Battle::new(&hero, 0, Provisions::default());
         fight(&mut battle, &mut hero);
 
         match battle.outcome {
@@ -529,7 +546,7 @@ mod tests {
         let wins = (0..200)
             .filter(|_| {
                 let mut hero = Hero::new(&mut rng);
-                let mut battle = Battle::new(&hero, 0);
+                let mut battle = Battle::new(&hero, 0, Provisions::default());
                 fight(&mut battle, &mut hero);
                 battle.outcome == Some(Outcome::Won)
             })
@@ -547,7 +564,7 @@ mod tests {
                 let mut hero = Hero::new(&mut rng);
                 hero.max_hp = 10_000;
                 hero.hp = 10_000;
-                let mut battle = Battle::new(&hero, 0);
+                let mut battle = Battle::new(&hero, 0, Provisions::default());
                 battle.distance = 0;
                 battle.intent = Intent::Light;
                 battle.defending = defending;
@@ -562,7 +579,7 @@ mod tests {
     fn sturdy_battle(hero: &mut Hero) -> Battle {
         hero.max_hp = 10_000;
         hero.hp = 10_000;
-        let mut battle = Battle::new(hero, 0);
+        let mut battle = Battle::new(hero, 0, Provisions::default());
         battle.monster.max_hp = 10_000;
         battle.monster.hp = 10_000;
         battle.distance = 0;
@@ -747,6 +764,35 @@ mod tests {
             }
         }
         panic!("the monster never landed a hit in 20 turns");
+    }
+
+    #[test]
+    fn winning_pays_gold() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        // Keep swinging at a 1 HP monster until a hit lands (attacks are 95% accurate).
+        while battle.outcome.is_none() {
+            battle.monster.hp = 1;
+            battle.take_turn(&mut hero, Action::Attack);
+        }
+        assert_eq!(battle.outcome, Some(Outcome::Won));
+        assert!(battle.gold > 0);
+    }
+
+    #[test]
+    fn provisions_shape_the_battle() {
+        use crate::shop::{TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
+        let hero = Hero::new(&mut rand::rng());
+        let plain = Battle::new(&hero, 0, Provisions::default());
+        let packed = Provisions { extra_potions: 2, whetstone: true, tonic: true, draught: true };
+        let mut stocked = Battle::new(&hero, 0, packed);
+        stocked.monster.quirk = plain.monster.quirk; // same weapon effectiveness
+
+        assert_eq!(stocked.potions, plain.potions + 2);
+        assert_eq!(stocked.stamina, MAX_STAMINA);
+        assert_eq!(stocked.strike_power(&hero), plain.strike_power(&hero) * WHETSTONE_BONUS);
+        assert_eq!(stocked.provisions.damage_taken_multiplier(), TONIC_DAMAGE_TAKEN);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use rand::Rng;
 
 use crate::gear::{Armor, Item, Slot, Weapon, CATALOG};
+use crate::shop::{sell_price, Provisions, Supply};
 
 const BASE_HP: u32 = 60;
 const BASE_STRENGTH: u32 = 4;
@@ -58,12 +59,15 @@ pub struct Hero {
     pub armor: Option<Armor>,
     pub helmet: Option<Armor>,
     pub bag: Vec<Item>,
+    pub gold: u32,
+    /// Supplies bought at camp for the next battle.
+    pub provisions: Provisions,
 }
 
 impl Hero {
     pub fn new(rng: &mut impl Rng) -> Self {
         let (weapon, armor) = CATALOG.starter_kit(rng);
-        Hero { level: 1, xp: 0, max_hp: BASE_HP, hp: BASE_HP, weapon, armor, helmet: None, bag: Vec::new() }
+        Hero { level: 1, xp: 0, max_hp: BASE_HP, hp: BASE_HP, weapon, armor, helmet: None, bag: Vec::new(), gold: 0, provisions: Provisions::default() }
     }
 
     pub fn strength(&self) -> u32 {
@@ -133,9 +137,25 @@ impl Hero {
         self.bag.extend(removed);
     }
 
-    pub fn drop_from_bag(&mut self, index: usize) {
-        if index < self.bag.len() {
-            self.bag.remove(index);
+    /// Sells the bag item at `index`. Returns the gold earned.
+    pub fn sell_from_bag(&mut self, index: usize) -> u32 {
+        if index >= self.bag.len() {
+            return 0;
+        }
+        let price = sell_price(&self.bag.remove(index));
+        self.gold += price;
+        price
+    }
+
+    pub fn can_buy(&self, supply: Supply) -> bool {
+        self.gold >= supply.price() && self.provisions.has_room_for(supply)
+    }
+
+    /// Buys `supply` for the next battle if there's gold and room for it.
+    pub fn buy(&mut self, supply: Supply) {
+        if self.can_buy(supply) {
+            self.gold -= supply.price();
+            self.provisions.add(supply);
         }
     }
 
@@ -165,7 +185,7 @@ mod tests {
     }
 
     fn bare_hero() -> Hero {
-        Hero { level: 1, xp: 0, max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new() }
+        Hero { level: 1, xp: 0, max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new(), gold: 0, provisions: Provisions::default() }
     }
 
     #[test]
@@ -208,6 +228,22 @@ mod tests {
         let levels = hero.gain_xp(xp_to_next_level(1) + xp_to_next_level(2));
         assert_eq!(levels, vec![2, 3]);
         assert_eq!(hero.xp, 0);
+    }
+
+    #[test]
+    fn selling_and_buying_move_gold() {
+        let mut hero = bare_hero();
+        hero.bag.push(Item::Weapon(sword("Spare")));
+        assert!(!hero.can_buy(Supply::Whetstone));
+
+        hero.gold = Supply::Whetstone.price() - sell_price(&hero.bag[0]);
+        hero.sell_from_bag(0);
+        assert!(hero.bag.is_empty());
+        assert!(hero.can_buy(Supply::Whetstone));
+
+        hero.buy(Supply::Whetstone);
+        assert_eq!(hero.gold, 0);
+        assert!(hero.provisions.whetstone);
     }
 
     #[test]
