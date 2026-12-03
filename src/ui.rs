@@ -5,6 +5,7 @@ use iced::widget::{opaque, responsive, sensor, stack};
 use iced::{Center, Color, Element, Fill, Subscription, Theme};
 
 use crate::dialogue::Dialogue;
+use crate::notices::Notices;
 use crate::battle::{
     Action, Battle, Outcome, ATTACK_STAMINA_GAIN, BRACE_BONUS, DEFEND_STAMINA_GAIN, MAX_STAMINA, POWER_ATTACK_ACCURACY,
     POWER_ATTACK_COST, POWER_ATTACK_MULTIPLIER, RETREAT_COST,
@@ -21,7 +22,6 @@ use crate::walk::Walk;
 use crate::world::{Building, Dir, Event, World, Zone};
 
 const LOG_LINES_SHOWN: usize = 7;
-const WORLD_LOG_LINES_SHOWN: usize = 4;
 /// Screen pixels per sprite pixel.
 const SPRITE_SCALE: f32 = 5.0;
 
@@ -87,8 +87,8 @@ pub struct Game {
     hero: Hero,
     wins: u32,
     world: World,
-    /// What's happened out in the world lately: fights won, level ups, and so on.
-    world_log: Vec<String>,
+    /// Brief messages over the map about what just happened: fights won, level ups, and so on.
+    notices: Notices,
     screen: Screen,
     /// Hit flashes and floating damage numbers.
     popups: Popups,
@@ -103,11 +103,13 @@ impl Default for Game {
         Game {
             hero: Hero::new(&mut rand::rng()),
             wins: 0,
-            world_log: vec![
-                "You stumble through an old stone arch and land on cobbles. The air smells of woodsmoke and pine.".to_string(),
-                "This is Bramblewick, in the land of Eldmere, and the beasts here can talk. Someone should explain.".to_string(),
-                "Press H at any time out in the world to see the controls.".to_string(),
-            ],
+            notices: {
+                let (mut notices, now) = (Notices::default(), Instant::now());
+                notices.push("You stumble through an old stone arch and land on cobbles. The air smells of woodsmoke and pine.", now);
+                notices.push("This is Bramblewick, in the land of Eldmere, and the beasts here can talk. Someone should explain.", now);
+                notices.push("Press H at any time out in the world to see the controls.", now);
+                notices
+            },
             screen: Screen::World,
             popups: Popups::default(),
             walk: Walk::new(&world, Instant::now()),
@@ -200,7 +202,7 @@ impl Game {
                     self.screen = Screen::World;
                 } else if self.world.travel(zone, &mut rand::rng()) {
                     self.walk.snap(&self.world);
-                    self.world_log.push(format!("The waystone's light folds around you, and you step out in {}.", zone.name()));
+                    self.notices.push(format!("The waystone's light folds around you, and you step out in {}.", zone.name()), Instant::now());
                     self.screen = Screen::World;
                 }
             }
@@ -217,16 +219,16 @@ impl Game {
                     if battle.outcome == Some(Outcome::Won) {
                         let found = std::mem::take(&mut battle.loot);
                         let names: Vec<String> = found.iter().map(|item| item.name().to_string()).collect();
-                        self.world_log.push(format!(
+                        self.notices.push(format!(
                             "Defeated the {}: +{} XP, +{} gold. Found {}.",
                             battle.monster.name,
                             battle.monster.xp,
                             battle.gold,
                             names.join(" and ")
-                        ));
+                        ), Instant::now());
                         self.hero.bag.extend(found);
                         for level in self.hero.gain_xp(battle.monster.xp) {
-                            self.world_log.push(format!("Level up! You reached level {level} (+{HP_PER_LEVEL} max HP, +{STRENGTH_PER_LEVEL} ATK)."));
+                            self.notices.push(format!("Level up! You reached level {level} (+{HP_PER_LEVEL} max HP, +{STRENGTH_PER_LEVEL} ATK)."), Instant::now());
                         }
                         self.hero.gold += battle.gold;
                         self.hero.pack = std::mem::take(&mut battle.pack); // unused supplies come along
@@ -295,13 +297,12 @@ impl Game {
                     Zone::Quillhaven => "You pass through the gate of Quillhaven. Chimney smoke curls over the palisade, and a porcupine salutes you.".to_string(),
                     _ => format!("You enter {}. {}.", zone.name(), zone.danger_label()),
                 };
-                self.world_log.push(line);
+                self.notices.push(line, Instant::now());
             }
             Event::Waystone { newly_lit } => {
                 if newly_lit {
-                    self.world_log.push(
-                        "You touch the waystone and its runes flare blue. From any lit waystone, you can now travel here.".to_string(),
-                    );
+                    self.notices.push(
+                        "You touch the waystone and its runes flare blue. From any lit waystone, you can now travel here.".to_string(), Instant::now());
                 }
                 self.open_map();
             }
@@ -338,7 +339,8 @@ impl Game {
         let walking = matches!(self.screen, Screen::World) && self.walk.busy(Instant::now());
         let in_battle = matches!(self.screen, Screen::Battle(_));
         let typing = matches!(&self.screen, Screen::Talking(talk) if !talk.typed(Instant::now()));
-        let animation = if in_battle || self.popups.is_active() || walking || typing {
+        let fading = !in_battle && self.notices.active(Instant::now());
+        let animation = if in_battle || self.popups.is_active() || walking || typing || fading {
             // About 60 frames a second.
             time::every(Duration::from_millis(16)).map(Message::Tick)
         } else {
@@ -369,8 +371,8 @@ impl Game {
         };
         let content = match &self.screen {
             Screen::Battle(battle) => battle_view(self.world.zone, &self.hero, battle, self.wins, &self.popups, self.now),
-            Screen::Talking(talk) => world_view(&self.hero, &self.world, &self.world_log, &self.walk, Some(talk), self.now),
-            _ => world_view(&self.hero, &self.world, &self.world_log, &self.walk, None, self.now),
+            Screen::Talking(talk) => world_view(&self.hero, &self.world, &self.notices, &self.walk, Some(talk), self.now),
+            _ => world_view(&self.hero, &self.world, &self.notices, &self.walk, None, self.now),
         };
         // The world map runs right to the edges of the window; other screens get a margin.
         let padding = if matches!(self.screen, Screen::Battle(_)) { 24 } else { 0 };
@@ -492,7 +494,7 @@ fn overlay<'a>(menu: Element<'a, Message>, max_width: f32) -> Element<'a, Messag
 fn world_view<'a>(
     hero: &'a Hero,
     world: &'a World,
-    log: &'a [String],
+    notices: &'a Notices,
     walk: &'a Walk,
     talk: Option<&'a Dialogue>,
     now: Instant,
@@ -542,9 +544,12 @@ fn world_view<'a>(
         let minimap = container(Minimap::new(world, visible).view()).padding(4).style(hud_box);
         container(minimap).padding(8).width(Fill).align_right(Fill).into()
     });
+    // What just happened shows briefly in the top-left corner.
+    let notices = Column::with_children(notices.shown(now).into_iter().map(|(line, alpha)| notice(line, alpha))).spacing(6);
     let mut map = stack![
         MapView::gliding(world, sprites::hero_facing(hero, world.facing), walk.hero(world, now), walk.roamers(world, now)).view(),
         minimap,
+        container(notices).padding(8),
     ];
     // While someone's talking, their speech box takes the bottom of the map. Otherwise the place name sits in the
     // bottom-left corner and the hero's level, HP, gold and XP in the bottom-right.
@@ -557,10 +562,28 @@ fn world_view<'a>(
     // Exploring reveals whatever's on screen, so the world needs to know how much fits.
     let map = sensor(map).on_show(Message::MapResized).on_resize(Message::MapResized);
 
-    let lines = log.iter().rev().take(WORLD_LOG_LINES_SHOWN).rev().map(|line| text(line).size(13).into());
-    let log = container(Column::with_children(lines).spacing(2)).padding(10).width(Fill).style(container::bordered_box);
 
-    column![map, container(log).padding(12)].into()
+    map.into()
+}
+
+/// A notice over the map, faded to `alpha` as it goes.
+fn notice<'a>(line: &'a str, alpha: f32) -> Element<'a, Message> {
+    container(text(line).size(14).color(Color { a: alpha, ..Color::WHITE }))
+        .padding([6, 10])
+        .max_width(460)
+        .style(move |theme| {
+            let style = hud_box(theme);
+            let fade = |color: Color| Color { a: color.a * alpha, ..color };
+            container::Style {
+                background: style.background.map(|background| match background {
+                    iced::Background::Color(color) => fade(color).into(),
+                    other => other,
+                }),
+                border: iced::Border { color: fade(style.border.color), ..style.border },
+                ..style
+            }
+        })
+        .into()
 }
 
 /// What a villager is saying, typing out a page at a time, with their name on top. An arrow in the corner

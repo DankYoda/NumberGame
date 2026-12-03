@@ -3,6 +3,7 @@ mod dialogue;
 mod gear;
 mod hero;
 mod monster;
+mod notices;
 mod png;
 mod popups;
 mod shop;
