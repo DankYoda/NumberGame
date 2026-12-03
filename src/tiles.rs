@@ -1276,7 +1276,78 @@ pub fn export_png(world: &World, hero: Sprite, path: &std::path::Path, scale: us
         draw_entity_shadow(&mut image, origin, px);
         sprite.draw(&mut image, origin, px);
     }
+    // Every town's villagers, not just those where the hero is (they're drawn above with the rest).
+    for npc in world.npcs.iter().filter(|npc| npc.zone != world.zone) {
+        let origin = at(npc.zone, npc.pos);
+        draw_entity_shadow(&mut image, origin, px);
+        sprites::villager(npc.villager).draw(&mut image, origin, px);
+    }
+    // Every area's name across its top, so the picture works as a map.
+    for zone in Zone::ALL {
+        let map = zone.map();
+        let top_left = at(zone, Pos { x: 0, y: 0 });
+        let zone_width = (map.width as usize * tile) as f32;
+        draw_label(&mut image, zone.name(), Point::new(top_left.x + zone_width / 2.0, top_left.y + tile as f32 * 0.35), px * 2.0);
+    }
     std::fs::write(path, png::encode_rgb(width, height, &image.rgb))
+}
+
+/// Writes `text` in capitals in a chunky pixel font, centered on `top_center`, on a dark
+/// see-through box. `dot` is the size of one font pixel.
+fn draw_label(surface: &mut dyn Surface, text: &str, top_center: Point, dot: f32) {
+    let glyphs: Vec<&[&str; 7]> = text.chars().map(glyph).collect();
+    let advance = 6.0 * dot;
+    let width = glyphs.len() as f32 * advance - dot;
+    let left = (top_center.x - width / 2.0).round();
+    let pad = 2.0 * dot;
+    surface.fill(Point::new(left - pad, top_center.y - pad), Size::new(width + 2.0 * pad, 7.0 * dot + 2.0 * pad), rgba(0x0d0a14, 0.72));
+    for (i, rows) in glyphs.iter().enumerate() {
+        let x0 = left + i as f32 * advance;
+        for (y, row) in rows.iter().enumerate() {
+            for (x, ch) in row.chars().enumerate() {
+                if ch == '#' {
+                    let at = Point::new(x0 + x as f32 * dot, top_center.y + y as f32 * dot);
+                    surface.fill(Point::new(at.x + dot * 0.5, at.y + dot * 0.5), Size::new(dot, dot), rgb(0x0d0a14));
+                    surface.fill(at, Size::new(dot, dot), rgb(0xfde68a));
+                }
+            }
+        }
+    }
+}
+
+/// A 5 x 7 pixel-font glyph for `ch`, in capitals. Anything without one prints as a blank.
+fn glyph(ch: char) -> &'static [&'static str; 7] {
+    match ch.to_ascii_uppercase() {
+        'A' => &[".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+        'B' => &["####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."],
+        'C' => &[".###.", "#...#", "#....", "#....", "#....", "#...#", ".###."],
+        'D' => &["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."],
+        'E' => &["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
+        'F' => &["#####", "#....", "#....", "####.", "#....", "#....", "#...."],
+        'G' => &[".###.", "#...#", "#....", "#.###", "#...#", "#...#", ".####"],
+        'H' => &["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+        'I' => &[".###.", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."],
+        'J' => &["..###", "...#.", "...#.", "...#.", "...#.", "#..#.", ".##.."],
+        'K' => &["#...#", "#..#.", "#.#..", "##...", "#.#..", "#..#.", "#...#"],
+        'L' => &["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
+        'M' => &["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"],
+        'N' => &["#...#", "#...#", "##..#", "#.#.#", "#..##", "#...#", "#...#"],
+        'O' => &[".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+        'P' => &["####.", "#...#", "#...#", "####.", "#....", "#....", "#...."],
+        'Q' => &[".###.", "#...#", "#...#", "#...#", "#.#.#", "#..#.", ".##.#"],
+        'R' => &["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
+        'S' => &[".####", "#....", "#....", ".###.", "....#", "....#", "####."],
+        'T' => &["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
+        'U' => &["#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+        'V' => &["#...#", "#...#", "#...#", "#...#", "#...#", ".#.#.", "..#.."],
+        'W' => &["#...#", "#...#", "#...#", "#.#.#", "#.#.#", "#.#.#", ".#.#."],
+        'X' => &["#...#", "#...#", ".#.#.", "..#..", ".#.#.", "#...#", "#...#"],
+        'Y' => &["#...#", "#...#", ".#.#.", "..#..", "..#..", "..#..", "..#.."],
+        'Z' => &["#####", "....#", "...#.", "..#..", ".#...", "#....", "#####"],
+        '-' => &[".....", ".....", ".....", "#####", ".....", ".....", "....."],
+        '\'' => &["..#..", "..#..", ".#...", ".....", ".....", ".....", "....."],
+        _ => &[".....", ".....", ".....", ".....", ".....", ".....", "....."],
+    }
 }
 
 // ============================================================================
@@ -3212,6 +3283,19 @@ mod tests {
             let far = Point::new(layout.corner.x + cols as f32 * layout.tile, layout.corner.y + rows as f32 * layout.tile);
             assert!(layout.corner.x >= 0.0 && far.x <= room.width && far.y <= room.height, "{room:?} -> {layout:?}");
             assert!(layout.tile <= WORLD_MAP_MAX_TILE);
+        }
+    }
+
+    #[test]
+    fn the_map_font_can_write_every_area_name() {
+        let blank = glyph(' ');
+        for zone in Zone::ALL {
+            for ch in zone.name().chars().filter(|&ch| ch != ' ') {
+                assert_ne!(glyph(ch), blank, "no glyph for {ch:?} in {}", zone.name());
+            }
+        }
+        for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ-'".chars() {
+            assert!(glyph(ch).iter().all(|row| row.len() == 5), "{ch:?} isn't 5 wide");
         }
     }
 

@@ -253,6 +253,6 @@ cargo test
 More commands are in `docs/build-commands.md`:
 
 - **Map export:** `cargo run -- --export-map docs/world-map.png` saves a picture of every area, laid out as on
-  the world map.
+  the world map, with each area's name and every town's villagers.
 - **Balance report:** `cargo test balance_report --release -- --ignored --nocapture` simulates fights against
   every area's monsters and boss.
