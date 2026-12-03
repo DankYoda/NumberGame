@@ -430,8 +430,8 @@ const HERO_BACK: Grid = [
 ];
 
 const HERO_FEMALE_LEGEND: Legend = &[
-    ('h', rgb(0xa84824)), // warm auburn hair
-    ('H', rgb(0xd47644)), // hair highlight
+    ('h', rgb(0xd9a826)), // golden blonde hair
+    ('H', rgb(0xfde047)), // hair highlight
     ('s', rgb(0xf5caa0)), // skin
     ('r', rgb(0xe58a8a)), // rosy cheek
     ('e', rgb(0x1f2937)), // eye
