@@ -12,15 +12,16 @@ use crate::battle::{
     POWER_ATTACK_COST, POWER_ATTACK_MULTIPLIER, RETREAT_COST,
 };
 use crate::gear::{Item, Rarity, Slot};
-use crate::hero::{GearSpot, Hero, Stats, HP_PER_LEVEL, POISON_STEP, STRENGTH_PER_LEVEL};
+use crate::hero::{GearSpot, Gender, Hero, Stats, HP_PER_LEVEL, POISON_STEP, STRENGTH_PER_LEVEL};
 use crate::monster::Intent;
 use crate::popups::Popups;
+use crate::save::{SaveData, SaveStore, SlotState, SLOT_COUNT};
 use crate::shop::{sell_price, temper_price, Supply, MAX_CARRY, SALVE_PRICE, SALVE_STEPS, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
 use crate::sprites;
 use crate::stage::BattleStage;
 use crate::tiles::{tiles_in_view, visible_tiles, MapView, Minimap, WorldMap};
 use crate::walk::Walk;
-use crate::world::{Building, Dir, Event, World, Zone};
+use crate::world::{Building, Dir, Event, World, WorldSave, Zone};
 
 const LOG_LINES_SHOWN: usize = 7;
 /// Screen pixels per sprite pixel.
@@ -72,6 +73,28 @@ pub enum Message {
     /// Close the ending screen and carry on playing.
     KeepExploring,
     NewGame,
+    /// Open the character creator to start a fresh hero in `slot`.
+    OpenNewHero { slot: usize, carry_bank: u32 },
+    /// Pick Male or Female on the character creator.
+    SelectGender(Gender),
+    /// Pick which save slot a brand-new adventure writes to.
+    SelectNewSlot(usize),
+    /// Begin playing with the chosen hero gender in the chosen slot.
+    StartNewHero,
+    /// Return to the title / save select screen.
+    BackToTitle,
+    /// Open or close the in-game pause & save menu.
+    OpenMenu,
+    CloseMenu,
+    /// Save the current adventure to `slot`, or quick-save to the active slot.
+    SaveToSlot(usize),
+    QuickSave,
+    /// Load the adventure stored in `slot`.
+    LoadSlot(usize),
+    /// Ask to confirm deleting a save slot, cancel, or confirm deletion.
+    AskDeleteSlot(usize),
+    CancelDeleteSlot,
+    DeleteSlot(usize),
     /// The map on screen appeared or changed size.
     MapResized(iced::Size),
     /// Animation clock, only running while hit flashes, damage numbers or a step on the map are showing.
@@ -79,8 +102,14 @@ pub enum Message {
 }
 
 pub enum Screen {
+    /// Start screen showing the save slots.
+    Title { confirm_delete: Option<usize> },
+    /// Character creation: pick Male or Female before entering Eldmere.
+    NewHero { slot: usize, gender: Gender, carry_bank: u32, can_go_back: bool },
     /// Walking around the map.
     World,
+    /// Pause, save, and load menu opened with Escape.
+    Menu { confirm_delete: Option<usize>, status: Option<(String, bool)> },
     /// Inside the inn or the shop.
     Inside(Building),
     /// Looking through the bag while out in the world.
@@ -88,8 +117,8 @@ pub enum Screen {
     /// Looking at the world map. `travel` is true when the hero is at a waystone and can travel;
     /// `cursor` is which lit waystone is chosen.
     Map { travel: bool, cursor: usize },
-    /// Reading the controls.
-    Help,
+    /// Reading the controls. `from_menu` returns to the pause menu on close.
+    Help { from_menu: bool },
     /// A villager is talking, or the hero is looking at something. The map stays on screen.
     Talking(Dialogue),
     Battle(Battle),
@@ -113,28 +142,40 @@ pub struct Game {
     bank: u32,
     /// Waves of the Pit beaten in the current run. Leaving the Pit ends the run.
     arena_streak: u32,
+    /// Where save slots live on disk, and the latest snapshot of each slot.
+    saves: SaveStore,
+    slots: [SlotState; SLOT_COUNT],
+    /// Which save slot the active adventure is linked to.
+    active_slot: usize,
 }
 
 impl Default for Game {
     fn default() -> Self {
-        let world = World::new(&mut rand::rng());
+        let now = Instant::now();
+        let mut rng = rand::rng();
+        let world = World::new(&mut rng);
+        let saves = SaveStore::new();
+        let slots = saves.load_all();
+        let has_any_save = slots.iter().any(|slot| !matches!(slot, SlotState::Empty));
+        let screen = if has_any_save {
+            Screen::Title { confirm_delete: None }
+        } else {
+            Screen::NewHero { slot: 0, gender: Gender::Male, carry_bank: 0, can_go_back: false }
+        };
         Game {
-            hero: Hero::new(&mut rand::rng()),
+            hero: Hero::new(&mut rng),
             wins: 0,
-            notices: {
-                let (mut notices, now) = (Notices::default(), Instant::now());
-                notices.push("You stumble through an old stone arch and land on cobbles. The air smells of woodsmoke and pine.", now);
-                notices.push("This is Bramblewick, in the land of Eldmere, and the beasts here can talk. Someone should explain.", now);
-                notices.push("Press H at any time out in the world to see the controls.", now);
-                notices
-            },
-            screen: Screen::World,
+            notices: Notices::default(),
+            screen,
             popups: Popups::default(),
-            walk: Walk::new(&world, Instant::now()),
+            walk: Walk::new(&world, now),
             world,
-            now: Instant::now(),
+            now,
             bank: 0,
             arena_streak: 0,
+            saves,
+            slots,
+            active_slot: 0,
         }
     }
 }
@@ -170,6 +211,7 @@ impl Game {
                     }
                     self.arena_streak = 0;
                     self.screen = Screen::World;
+                    self.autosave();
                 }
             }
             Message::OpenBag => {
@@ -180,16 +222,24 @@ impl Game {
             Message::CloseBag => {
                 if matches!(self.screen, Screen::Bag) {
                     self.screen = Screen::World;
+                    self.autosave();
                 }
             }
             Message::OpenHelp => {
-                if matches!(self.screen, Screen::World) {
-                    self.screen = Screen::Help;
+                match self.screen {
+                    Screen::World => self.screen = Screen::Help { from_menu: false },
+                    Screen::Menu { .. } => self.screen = Screen::Help { from_menu: true },
+                    _ => {}
                 }
             }
             Message::CloseHelp => {
-                if matches!(self.screen, Screen::Help) {
-                    self.screen = Screen::World;
+                if let Screen::Help { from_menu } = self.screen {
+                    self.screen = if from_menu {
+                        self.refresh_slots();
+                        Screen::Menu { confirm_delete: None, status: None }
+                    } else {
+                        Screen::World
+                    };
                 }
             }
             Message::OpenMap => {
@@ -228,6 +278,7 @@ impl Game {
                     self.walk.snap(&self.world);
                     self.notices.push(format!("The waystone's light folds around you, and you step out in {}.", zone.name()), Instant::now());
                     self.screen = Screen::World;
+                    self.autosave();
                 }
             }
             Message::Act(action) => {
@@ -265,6 +316,7 @@ impl Game {
                             (None, Some(zone)) => self.boss_won(zone, &boss_name),
                             (None, None) => self.screen = Screen::World,
                         }
+                        self.autosave();
                     }
                 }
             }
@@ -305,6 +357,7 @@ impl Game {
                         self.arena_streak = 0;
                         self.popups.clear();
                         self.screen = Screen::Inside(Building::Arena);
+                        self.autosave();
                     }
                 }
             }
@@ -324,13 +377,109 @@ impl Game {
                 self.hero.gold += amount;
             }
             Message::NewGame => {
-                let (view, bank) = (self.world.view(), self.bank);
-                *self = Game::default();
-                self.world.set_view(view);
-                // The vault keeps its gold for whoever comes next.
-                self.bank = bank;
-                if bank > 0 {
-                    self.notices.push(format!("{bank} gold waits for you in the Deepcoin Vault, deep in Burrowdeep."), Instant::now());
+                self.popups.clear();
+                self.arena_streak = 0;
+                self.refresh_slots();
+                self.screen = Screen::NewHero {
+                    slot: self.active_slot,
+                    gender: self.hero.gender,
+                    carry_bank: self.bank,
+                    can_go_back: true,
+                };
+            }
+            Message::OpenNewHero { slot, carry_bank } => {
+                self.screen = Screen::NewHero {
+                    slot: slot.min(SLOT_COUNT - 1),
+                    gender: Gender::Male,
+                    carry_bank,
+                    can_go_back: true,
+                };
+            }
+            Message::SelectGender(gender) => {
+                if let Screen::NewHero { gender: chosen, .. } = &mut self.screen {
+                    *chosen = gender;
+                }
+            }
+            Message::SelectNewSlot(slot) => {
+                if let Screen::NewHero { slot: chosen, .. } = &mut self.screen {
+                    *chosen = slot.min(SLOT_COUNT - 1);
+                }
+            }
+            Message::StartNewHero => {
+                if let Screen::NewHero { slot, gender, carry_bank, .. } = self.screen {
+                    self.begin_new_adventure(slot, gender, carry_bank);
+                }
+            }
+            Message::BackToTitle => {
+                if matches!(self.screen, Screen::NewHero { can_go_back: false, .. }) {
+                    return;
+                }
+                if matches!(self.screen, Screen::Menu { .. }) {
+                    self.autosave();
+                }
+                self.popups.clear();
+                self.arena_streak = 0;
+                self.refresh_slots();
+                self.screen = Screen::Title { confirm_delete: None };
+            }
+            Message::OpenMenu => {
+                if matches!(self.screen, Screen::World) {
+                    self.refresh_slots();
+                    self.screen = Screen::Menu { confirm_delete: None, status: None };
+                }
+            }
+            Message::CloseMenu => {
+                if matches!(self.screen, Screen::Menu { .. }) {
+                    self.screen = Screen::World;
+                }
+            }
+            Message::SaveToSlot(slot) => {
+                let result = self.save_to(slot);
+                if let Screen::Menu { confirm_delete, status } = &mut self.screen {
+                    *confirm_delete = None;
+                    *status = Some(match result {
+                        Ok(()) => (format!("Saved to Slot {}.", slot + 1), false),
+                        Err(err) => (err, true),
+                    });
+                }
+            }
+            Message::QuickSave => {
+                if matches!(self.screen, Screen::World) {
+                    let slot = self.active_slot;
+                    match self.save_to(slot) {
+                        Ok(()) => self.notices.push(format!("Game saved to Slot {}.", slot + 1), Instant::now()),
+                        Err(err) => self.notices.push(format!("Save failed: {err}"), Instant::now()),
+                    }
+                }
+            }
+            Message::LoadSlot(slot) => {
+                self.load_from(slot);
+            }
+            Message::AskDeleteSlot(slot) => match &mut self.screen {
+                Screen::Title { confirm_delete } | Screen::Menu { confirm_delete, .. } => {
+                    *confirm_delete = Some(slot);
+                }
+                _ => {}
+            },
+            Message::CancelDeleteSlot => match &mut self.screen {
+                Screen::Title { confirm_delete } | Screen::Menu { confirm_delete, .. } => {
+                    *confirm_delete = None;
+                }
+                _ => {}
+            },
+            Message::DeleteSlot(slot) => {
+                let res = self.saves.delete(slot);
+                self.refresh_slots();
+                match &mut self.screen {
+                    Screen::Title { confirm_delete } => *confirm_delete = None,
+                    Screen::Menu { confirm_delete, status } => {
+                        *confirm_delete = None;
+                        *status = Some(match res {
+                            Ok(()) => (format!("Deleted Slot {}.", slot + 1), false),
+                            Err(err) => (err, true),
+                        });
+                    }
+                    _ => {}
                 }
             }
             Message::MapResized(size) => self.world.set_view(tiles_in_view(size)),
@@ -392,17 +541,20 @@ impl Game {
                 if let Some(boss) = self.world.boss_here().filter(|boss| !boss.is_heart()) {
                     self.notices.push(format!("The {} guards this place.", boss.name), Instant::now());
                 }
+                self.autosave();
             }
             Event::Waystone { newly_lit } => {
                 if newly_lit {
                     self.notices.push(
                         "You touch the waystone and its runes flare blue. From any lit waystone, you can now travel here.".to_string(), Instant::now());
+                    self.autosave();
                 }
                 self.open_map();
             }
             Event::Enter(building) => {
                 if building == Building::Inn {
                     self.hero.rest();
+                    self.autosave();
                 }
                 self.screen = Screen::Inside(building);
             }
@@ -473,11 +625,82 @@ impl Game {
         self.screen = Screen::Map { travel, cursor };
     }
 
+    /// Starts a fresh hero of `gender` in `slot`, carrying over `carry_bank` gold in the vault.
+    fn begin_new_adventure(&mut self, slot: usize, gender: Gender, carry_bank: u32) {
+        let view = self.world.view();
+        let now = Instant::now();
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.set_view(view);
+        self.hero = Hero::with_gender(gender, &mut rng);
+        self.wins = 0;
+        self.bank = carry_bank;
+        self.arena_streak = 0;
+        self.popups.clear();
+        self.walk = Walk::new(&world, now);
+        self.world = world;
+        self.now = now;
+        self.active_slot = slot;
+        self.notices = Notices::default();
+        self.notices.push("You stumble through an old stone arch and land on cobbles. The air smells of woodsmoke and pine.", now);
+        self.notices.push("This is Bramblewick, in the land of Eldmere, and the beasts here can talk. Someone should explain.", now);
+        self.notices.push("Press H for controls, or Esc to open the save menu.", now);
+        if carry_bank > 0 {
+            self.notices.push(format!("{carry_bank} gold waits for you in the Deepcoin Vault, deep in Burrowdeep."), now);
+        }
+        self.screen = Screen::World;
+        self.autosave();
+    }
+
+    fn refresh_slots(&mut self) {
+        self.slots = self.saves.load_all();
+    }
+
+    fn save_to(&mut self, slot: usize) -> Result<(), String> {
+        let data = SaveData::capture(&self.hero, self.wins, self.bank, &self.world);
+        self.saves.save(slot, &data)?;
+        self.active_slot = slot;
+        self.slots[slot] = SlotState::Occupied(data);
+        Ok(())
+    }
+
+    fn autosave(&mut self) {
+        if let Err(err) = self.save_to(self.active_slot) {
+            self.notices.push(format!("Autosave failed: {err}"), Instant::now());
+        }
+    }
+
+    fn load_from(&mut self, slot: usize) {
+        let state = self.saves.load(slot);
+        let SlotState::Occupied(data) = state else {
+            self.refresh_slots();
+            return;
+        };
+        let view = self.world.view();
+        let now = Instant::now();
+        let mut rng = rand::rng();
+        let mut world = World::from_save(&data.world, &mut rng);
+        world.set_view(view);
+        self.hero = data.hero.clone();
+        self.wins = data.wins;
+        self.bank = data.bank;
+        self.arena_streak = 0;
+        self.popups.clear();
+        self.walk = Walk::new(&world, now);
+        self.world = world;
+        self.now = now;
+        self.active_slot = slot;
+        self.slots[slot] = SlotState::Occupied(data);
+        self.notices = Notices::default();
+        self.notices.push(format!("Loaded Slot {} ({}).", slot + 1, self.world.place_name()), now);
+        self.screen = Screen::World;
+    }
+
     pub fn subscription(&self) -> Subscription<Message> {
         let walking = matches!(self.screen, Screen::World) && self.walk.busy(Instant::now());
         let in_battle = matches!(self.screen, Screen::Battle(_));
         let typing = matches!(&self.screen, Screen::Talking(talk) if !talk.typed(Instant::now()));
-        let fading = !in_battle && self.notices.active(Instant::now());
+        let fading = !in_battle && !matches!(self.screen, Screen::Title { .. } | Screen::NewHero { .. }) && self.notices.active(Instant::now());
         let animation = if in_battle || self.popups.is_active() || walking || typing || fading {
             // About 60 frames a second.
             time::every(Duration::from_millis(16)).map(Message::Tick)
@@ -486,9 +709,11 @@ impl Game {
         };
         let movement = match self.screen {
             Screen::World => keyboard::listen().filter_map(movement_key),
+            Screen::NewHero { .. } => keyboard::listen().filter_map(new_hero_key),
+            Screen::Menu { .. } => keyboard::listen().filter_map(menu_key),
             Screen::Map { .. } => keyboard::listen().filter_map(map_key),
             Screen::Bag => keyboard::listen().filter_map(bag_key),
-            Screen::Help => keyboard::listen().filter_map(help_key),
+            Screen::Help { .. } => keyboard::listen().filter_map(help_key),
             Screen::Inside(_) => keyboard::listen().filter_map(building_key),
             Screen::Talking(_) => keyboard::listen().filter_map(talk_key),
             _ => Subscription::none(),
@@ -499,8 +724,15 @@ impl Game {
     pub fn view(&self) -> Element<'_, Message> {
         // Menus opened from the world (the bag, the inn, the shop, the world map) float over it rather than replacing it.
         let menu = match &self.screen {
+            Screen::Title { confirm_delete } => Some((title_view(&self.slots, *confirm_delete), MENU_WIDTH)),
+            Screen::NewHero { slot, gender, carry_bank, can_go_back } => {
+                Some((new_hero_view(*slot, *gender, *carry_bank, *can_go_back, &self.slots), MENU_WIDTH))
+            }
+            Screen::Menu { confirm_delete, status } => {
+                Some((pause_menu_view(&self.hero, self.world.zone, self.active_slot, &self.slots, *confirm_delete, status.as_ref()), MENU_WIDTH))
+            }
             Screen::Bag => Some((bag_view(&self.hero, self.wins), MENU_WIDTH)),
-            Screen::Help => Some((help_view(), MENU_WIDTH)),
+            Screen::Help { .. } => Some((help_view(), MENU_WIDTH)),
             Screen::Inside(Building::Inn) => Some((inn_view(self.world.zone, &self.hero, self.wins), MENU_WIDTH)),
             Screen::Inside(Building::Shop) => Some((shop_view(self.world.zone, &self.hero), MENU_WIDTH)),
             Screen::Inside(Building::Forge) => Some((forge_view(self.world.zone, &self.hero), MENU_WIDTH)),
@@ -510,10 +742,12 @@ impl Game {
             Screen::Map { travel, cursor } => Some((map_view(&self.world, *travel, *cursor), MAP_MENU_WIDTH)),
             _ => None,
         };
+        let show_hud = !matches!(self.screen, Screen::Title { .. } | Screen::NewHero { .. });
+        let can_load_save = self.slots[self.active_slot].is_occupied();
         let content = match &self.screen {
-            Screen::Battle(battle) => battle_view(self.world.zone, &self.hero, battle, self.wins, &self.popups, self.now),
-            Screen::Talking(talk) => world_view(&self.hero, &self.world, &self.notices, &self.walk, Some(talk), self.now),
-            _ => world_view(&self.hero, &self.world, &self.notices, &self.walk, None, self.now),
+            Screen::Battle(battle) => battle_view(self.world.zone, &self.hero, battle, self.wins, &self.popups, self.now, self.active_slot, can_load_save),
+            Screen::Talking(talk) => world_view(&self.hero, &self.world, &self.notices, &self.walk, Some(talk), self.now, true),
+            _ => world_view(&self.hero, &self.world, &self.notices, &self.walk, None, self.now, show_hud),
         };
         // The world map runs right to the edges of the window; other screens get a margin.
         let padding = if matches!(self.screen, Screen::Battle(_)) { 24 } else { 0 };
@@ -538,6 +772,8 @@ fn movement_key(event: keyboard::Event) -> Option<Message> {
         keyboard::Event::KeyPressed { repeat: true, .. } => None,
         keyboard::Event::KeyPressed { key, .. } => match key.as_ref() {
             Key::Named(Named::Space) => Some(Message::Interact),
+            Key::Named(Named::Escape) => Some(Message::OpenMenu),
+            Key::Named(Named::F5) => Some(Message::QuickSave),
             Key::Character("m" | "M") => Some(Message::OpenMap),
             Key::Character("i" | "I") => Some(Message::OpenBag),
             Key::Character("h" | "H" | "?") => Some(Message::OpenHelp),
@@ -602,6 +838,28 @@ fn talk_key(event: keyboard::Event) -> Option<Message> {
     matches!(key.as_ref(), Key::Named(Named::Space | Named::Enter)).then_some(Message::Interact)
 }
 
+/// On the hero creation screen: left/right switches Male or Female, enter/space begins, Esc goes back.
+fn new_hero_key(event: keyboard::Event) -> Option<Message> {
+    let keyboard::Event::KeyPressed { key, repeat: false, .. } = event else {
+        return None;
+    };
+    match key.as_ref() {
+        Key::Named(Named::ArrowLeft) | Key::Character("a" | "A") => Some(Message::SelectGender(Gender::Male)),
+        Key::Named(Named::ArrowRight) | Key::Character("d" | "D") => Some(Message::SelectGender(Gender::Female)),
+        Key::Named(Named::Enter | Named::Space) => Some(Message::StartNewHero),
+        Key::Named(Named::Escape) => Some(Message::BackToTitle),
+        _ => None,
+    }
+}
+
+/// In the pause & save menu: Escape resumes the game.
+fn menu_key(event: keyboard::Event) -> Option<Message> {
+    let keyboard::Event::KeyPressed { key, .. } = event else {
+        return None;
+    };
+    matches!(key.as_ref(), Key::Named(Named::Escape)).then_some(Message::CloseMenu)
+}
+
 /// Inside the inn or shop: Escape steps back out.
 fn building_key(event: keyboard::Event) -> Option<Message> {
     let keyboard::Event::KeyPressed { key, .. } = event else {
@@ -639,7 +897,12 @@ fn world_view<'a>(
     walk: &'a Walk,
     talk: Option<&'a Dialogue>,
     now: Instant,
+    show_hud: bool,
 ) -> Element<'a, Message> {
+    if !show_hud {
+        let map = MapView::gliding(world, sprites::hero_facing(hero, world.facing), walk.hero(world, now), walk.roamers(world, now)).view();
+        return sensor(map).on_show(Message::MapResized).on_resize(Message::MapResized).into();
+    }
     let danger: Element<'_, Message> = match world.wilds() {
         Some(zone) => {
             let color = match zone.danger() {
@@ -783,6 +1046,293 @@ fn hud_box(_: &Theme) -> container::Style {
 }
 
 // ============================================================================
+// Title, Hero creation, and Save menu
+// ============================================================================
+
+fn title_view<'a>(slots: &'a [SlotState; SLOT_COUNT], confirm_delete: Option<usize>) -> Element<'a, Message> {
+    let header = column![
+        text("Eldmere").size(34),
+        text("Choose a save slot to continue your journey, or start a new adventure.").size(14),
+    ]
+    .spacing(4);
+
+    let cards = (0..SLOT_COUNT).map(|slot| slot_card(slot, &slots[slot], SlotCardMode::Title, false, confirm_delete == Some(slot)));
+    let page = column![header, Column::with_children(cards).spacing(12)].spacing(18);
+    scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+}
+
+fn new_hero_view<'a>(
+    slot: usize,
+    selected: Gender,
+    carry_bank: u32,
+    can_go_back: bool,
+    slots: &'a [SlotState; SLOT_COUNT],
+) -> Element<'a, Message> {
+    let mut header = row![text("Choose Your Hero").size(30), space::horizontal()].align_y(Center);
+    if can_go_back {
+        header = header.push(button(text("Back (Esc)").size(16)).padding([8, 20]).on_press(Message::BackToTitle));
+    }
+
+    let gender_card = |gender: Gender| -> Element<'a, Message> {
+        let is_chosen = gender == selected;
+        let sprites = row![
+            sprites::hero_preview(gender, Dir::Down).view(6.0),
+            sprites::hero_preview(gender, Dir::Right).view(6.0),
+        ]
+        .spacing(12)
+        .align_y(Center);
+        let badge = if is_chosen {
+            text("Selected").size(13).color(GOLD)
+        } else {
+            text("Click to choose").size(13).color(Color::from_rgb8(0x9a, 0x9a, 0x9a))
+        };
+        let card = column![sprites, text(gender.name()).size(20), badge]
+            .spacing(10)
+            .align_x(Center)
+            .width(Fill);
+        button(container(card).padding([18, 14]).width(Fill))
+            .width(Fill)
+            .style(move |theme: &Theme, status| {
+                let palette = theme.extended_palette();
+                let (border_color, border_width, alpha) = if is_chosen {
+                    (GOLD, 3.0, 0.88)
+                } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                    (Color::from_rgb8(0xa8, 0xa2, 0x9e), 2.0, 0.82)
+                } else {
+                    (Color::from_rgb8(0x57, 0x52, 0x4c), 1.5, 0.68)
+                };
+                button::Style {
+                    background: Some(Color { a: alpha, ..palette.background.weak.color }.into()),
+                    text_color: palette.background.weak.text,
+                    border: iced::Border { color: border_color, width: border_width, radius: 8.0.into() },
+                    ..button::Style::default()
+                }
+            })
+            .on_press(Message::SelectGender(gender))
+            .into()
+    };
+
+    let slot_picker = row((0..SLOT_COUNT).map(|i| -> Element<'a, Message> {
+        let label = match &slots[i] {
+            SlotState::Empty => format!("Slot {}", i + 1),
+            SlotState::Occupied(_) => format!("Slot {} (overwrite)", i + 1),
+            SlotState::Corrupted(_) => format!("Slot {} (clear)", i + 1),
+        };
+        let style = if i == slot { button::primary } else { button::secondary };
+        button(text(label).size(13)).padding([6, 12]).style(style).on_press(Message::SelectNewSlot(i)).into()
+    }))
+    .spacing(8);
+
+    let mut page = column![
+        header,
+        text("Pick your hero before stepping through the Waking Door into Bramblewick.").size(14),
+        row(Gender::ALL.map(gender_card)).spacing(16),
+    ]
+    .spacing(16);
+
+    if carry_bank > 0 {
+        page = page.push(
+            panel(
+                text(format!("{carry_bank} gold from the Deepcoin Vault will wait for your new hero in Burrowdeep."))
+                    .size(14)
+                    .color(GOLD),
+            ),
+        );
+    }
+
+    let start_label = if slots[slot].is_occupied() {
+        format!("Overwrite Slot {} & Begin", slot + 1)
+    } else {
+        format!("Begin Adventure (Slot {})", slot + 1)
+    };
+    page = page
+        .push(panel(
+            row![text("Save Slot").size(15), space::horizontal(), slot_picker]
+                .spacing(12)
+                .align_y(Center),
+        ))
+        .push(
+            row![
+                text("Use Left / Right arrows or click to choose, then press Enter to begin.").size(12),
+                space::horizontal(),
+                button(text(start_label).size(16)).padding([10, 24]).on_press(Message::StartNewHero),
+            ]
+            .spacing(12)
+            .align_y(Center),
+        );
+
+    scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+}
+
+fn pause_menu_view<'a>(
+    hero: &'a Hero,
+    zone: Zone,
+    active_slot: usize,
+    slots: &'a [SlotState; SLOT_COUNT],
+    confirm_delete: Option<usize>,
+    status: Option<&'a (String, bool)>,
+) -> Element<'a, Message> {
+    let header = row![
+        text("Game Menu").size(30),
+        space::horizontal(),
+        button(text("Resume (Esc)").size(16)).padding([8, 20]).on_press(Message::CloseMenu),
+    ]
+    .align_y(Center);
+
+    let actions = panel(
+        column![
+            row![
+                text(format!("Active: Slot {} · {} · Lv. {} · {}", active_slot + 1, hero.gender.name(), hero.level, zone.name())).size(15),
+                space::horizontal(),
+                gold_text(hero.gold, 15),
+            ]
+            .align_y(Center),
+            row![
+                button(text(format!("Save to Slot {}", active_slot + 1)).size(14))
+                    .padding([8, 16])
+                    .on_press(Message::SaveToSlot(active_slot)),
+                button(text("How to Play (H)").size(14))
+                    .padding([8, 16])
+                    .style(button::secondary)
+                    .on_press(Message::OpenHelp),
+                space::horizontal(),
+                button(text("Title Screen").size(14))
+                    .padding([8, 16])
+                    .style(button::secondary)
+                    .on_press(Message::BackToTitle),
+            ]
+            .spacing(10)
+            .align_y(Center),
+            text("Progress autosaves at towns, inns, waystones, and after battles. Press F5 in the world to quick save.").size(12),
+        ]
+        .spacing(10),
+    );
+
+    let mut page = column![header, actions].spacing(14);
+    if let Some((msg, is_error)) = status {
+        let color = if *is_error { Color::from_rgb8(0xef, 0x44, 0x44) } else { Color::from_rgb8(0x3f, 0xb9, 0x50) };
+        page = page.push(text(msg).size(14).color(color));
+    }
+
+    let cards = (0..SLOT_COUNT).map(|slot| slot_card(slot, &slots[slot], SlotCardMode::InGame, slot == active_slot, confirm_delete == Some(slot)));
+    page = page.push(text("Save Slots").size(18)).push(Column::with_children(cards).spacing(12));
+    scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+}
+
+#[derive(Clone, Copy)]
+enum SlotCardMode {
+    Title,
+    InGame,
+}
+
+fn slot_card<'a>(
+    slot: usize,
+    state: &'a SlotState,
+    mode: SlotCardMode,
+    is_active: bool,
+    confirming_delete: bool,
+) -> Element<'a, Message> {
+    let slot_tag = if is_active { format!("Slot {} (current)", slot + 1) } else { format!("Slot {}", slot + 1) };
+    match state {
+        SlotState::Empty => {
+            let action: Element<'a, Message> = match mode {
+                SlotCardMode::Title => button(text("New Game").size(14))
+                    .padding([8, 18])
+                    .on_press(Message::OpenNewHero { slot, carry_bank: 0 })
+                    .into(),
+                SlotCardMode::InGame => button(text("Save here").size(13))
+                    .padding([8, 14])
+                    .style(button::secondary)
+                    .on_press(Message::SaveToSlot(slot))
+                    .into(),
+            };
+            panel(
+                row![
+                    column![text(slot_tag).size(17), text("Empty slot").size(13).color(Color::from_rgb8(0x9a, 0x9a, 0x9a))]
+                        .spacing(3)
+                        .width(Fill),
+                    action,
+                ]
+                .spacing(12)
+                .align_y(Center),
+            )
+        }
+        SlotState::Corrupted(err) => {
+            let mut controls = row![].spacing(8).align_y(Center);
+            if matches!(mode, SlotCardMode::InGame) {
+                controls = controls.push(button(text("Overwrite").size(13)).padding([8, 14]).on_press(Message::SaveToSlot(slot)));
+            }
+            controls = controls.push(button(text("Clear").size(13)).padding([8, 14]).style(button::danger).on_press(Message::DeleteSlot(slot)));
+            panel(
+                row![
+                    column![
+                        text(format!("{slot_tag} · Unreadable save")).size(17).color(Color::from_rgb8(0xef, 0x44, 0x44)),
+                        text(err).size(12),
+                    ]
+                    .spacing(3)
+                    .width(Fill),
+                    controls,
+                ]
+                .spacing(12)
+                .align_y(Center),
+            )
+        }
+        SlotState::Occupied(save) => {
+            let title = arena::title(save.hero.arena_best).map_or(String::new(), |t| format!(" · {t}"));
+            let bosses = if save.world.heart_beaten() {
+                "Crater's Heart defeated".to_string()
+            } else {
+                format!("{}/{} bosses", save.world.mini_bosses_beaten(), WorldSave::total_mini_bosses())
+            };
+            let vault = if save.bank > 0 { format!(" · {}g in vault", save.bank) } else { String::new() };
+            let details = column![
+                text(format!("{slot_tag} · Level {} · {}{title}", save.hero.level, save.hero.gender.name())).size(16),
+                text(format!("{} · {} battle(s) won · {bosses}", save.world.zone.name(), save.wins)).size(13),
+                text(format!("HP {}/{} · {}g{vault}", save.hero.hp, save.hero.max_hp, save.hero.gold))
+                    .size(12)
+                    .color(GOLD),
+            ]
+            .spacing(3)
+            .width(Fill);
+
+            let actions: Element<'a, Message> = if confirming_delete {
+                row![
+                    button(text("Confirm delete").size(13)).padding([8, 12]).style(button::danger).on_press(Message::DeleteSlot(slot)),
+                    button(text("Cancel").size(13)).padding([8, 12]).style(button::secondary).on_press(Message::CancelDeleteSlot),
+                ]
+                .spacing(8)
+                .align_y(Center)
+                .into()
+            } else {
+                match mode {
+                    SlotCardMode::Title => row![
+                        button(text("Continue").size(14)).padding([8, 18]).on_press(Message::LoadSlot(slot)),
+                        button(text("Delete").size(13)).padding([8, 12]).style(button::secondary).on_press(Message::AskDeleteSlot(slot)),
+                    ]
+                    .spacing(8)
+                    .align_y(Center)
+                    .into(),
+                    SlotCardMode::InGame => row![
+                        button(text("Save").size(13)).padding([8, 12]).on_press(Message::SaveToSlot(slot)),
+                        button(text("Load").size(13)).padding([8, 12]).style(button::secondary).on_press(Message::LoadSlot(slot)),
+                        button(text("Delete").size(13)).padding([8, 12]).style(button::secondary).on_press(Message::AskDeleteSlot(slot)),
+                    ]
+                    .spacing(8)
+                    .align_y(Center)
+                    .into(),
+                }
+            };
+
+            panel(
+                row![sprites::hero_facing(&save.hero, Dir::Down).view(3.5), details, actions]
+                    .spacing(12)
+                    .align_y(Center),
+            )
+        }
+    }
+}
+
+// ============================================================================
 // World map
 // ============================================================================
 
@@ -845,7 +1395,8 @@ fn help_view<'a>() -> Element<'a, Message> {
         ("M", "World map. At a lit waystone, pick another with the arrow keys and press space to travel there."),
         ("I", "Your bag: equip gear and check your supplies."),
         ("H", "This help screen."),
-        ("Esc", "Close a menu, or step back out of a building."),
+        ("F5", "Quick save to your current save slot. Progress also autosaves as you play."),
+        ("Esc", "Open the pause & save menu, close a menu, or step back out of a building."),
     ]
     .map(|(keys, what)| -> Element<'a, Message> {
         row![container(keycap(keys)).width(170), text(what).size(14).width(Fill)].spacing(12).align_y(Center).into()
@@ -1055,7 +1606,8 @@ fn hero_panel<'a>(hero: &'a Hero, wins: u32) -> Element<'a, Message> {
             sprites::hero(hero).view(SPRITE_SCALE),
             column![
                 text(format!(
-                    "Hero · Level {} · {wins} battles won{}",
+                    "Hero ({}) · Level {} · {wins} battles won{}",
+                    hero.gender.name(),
                     hero.level,
                     arena::title(hero.arena_best).map_or(String::new(), |title| format!(" · {title}"))
                 ))
@@ -1238,7 +1790,16 @@ fn stat_changes(current: &Stats, new: &Stats) -> String {
 // Battle
 // ============================================================================
 
-fn battle_view<'a>(zone: Zone, hero: &'a Hero, battle: &'a Battle, wins: u32, popups: &Popups, now: Instant) -> Element<'a, Message> {
+fn battle_view<'a>(
+    zone: Zone,
+    hero: &'a Hero,
+    battle: &'a Battle,
+    wins: u32,
+    popups: &Popups,
+    now: Instant,
+    active_slot: usize,
+    can_load_save: bool,
+) -> Element<'a, Message> {
     let stage = BattleStage::new(zone, hero, battle, popups, now).view();
 
     let weapon = hero.weapon.as_ref().map_or("Unarmed".to_string(), |w| w.name.clone());
@@ -1407,15 +1968,32 @@ fn battle_view<'a>(zone: Zone, hero: &'a Hero, battle: &'a Battle, wins: u32, po
         .align_x(Center)
         .width(Fill)
         .into(),
-        Some(Outcome::Lost) => column![
-            text("Defeated...").size(28),
-            text(format!("You won {wins} battle(s) before falling.")).size(14),
-            button("Start a new hero").padding(10).on_press(Message::NewGame),
-        ]
-        .spacing(10)
-        .align_x(Center)
-        .width(Fill)
-        .into(),
+        Some(Outcome::Lost) => {
+            let mut choices = row![].spacing(12).align_y(Center);
+            if can_load_save {
+                choices = choices.push(
+                    button(text(format!("Load last save (Slot {})", active_slot + 1)).size(15))
+                        .padding([10, 18])
+                        .on_press(Message::LoadSlot(active_slot)),
+                );
+            }
+            let new_hero_style = if can_load_save { button::secondary } else { button::primary };
+            choices = choices.push(
+                button(text("Start a new hero").size(15))
+                    .padding([10, 18])
+                    .style(new_hero_style)
+                    .on_press(Message::NewGame),
+            );
+            column![
+                text("Defeated...").size(28),
+                text(format!("You won {wins} battle(s) before falling.")).size(14),
+                choices,
+            ]
+            .spacing(10)
+            .align_x(Center)
+            .width(Fill)
+            .into()
+        }
     };
 
     column![

@@ -7,6 +7,7 @@ mod monster;
 mod notices;
 mod png;
 mod popups;
+mod save;
 mod shop;
 mod stage;
 mod status;

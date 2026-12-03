@@ -11,7 +11,7 @@ use iced::widget::canvas::{self, Canvas};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
 
 use crate::gear::{Armor, Weapon};
-use crate::hero::Hero;
+use crate::hero::{Gender, Hero};
 use crate::ui::rarity_color;
 use crate::world::{Dir, Villager};
 
@@ -177,12 +177,31 @@ pub fn hero_facing(hero: &Hero, dir: Dir) -> Sprite {
     }
 }
 
-fn hero_view(hero: &Hero, view: View) -> Sprite {
-    let body = match view {
-        View::Side => &HERO_BODY,
-        View::Front => &HERO_FRONT,
-        View::Back => &HERO_BACK,
+/// Preview of a bare hero of `gender` facing `dir`, for character creation.
+pub fn hero_preview(gender: Gender, dir: Dir) -> Sprite {
+    let view = match dir {
+        Dir::Right | Dir::Left => View::Side,
+        Dir::Down => View::Front,
+        Dir::Up => View::Back,
     };
+    let (body, legend) = hero_body_layer(gender, view);
+    let sprite = Sprite::blank().paint(body, legend, Color::BLACK);
+    if dir == Dir::Left { sprite.flipped() } else { sprite }
+}
+
+fn hero_body_layer(gender: Gender, view: View) -> (&'static Grid, Legend) {
+    match (gender, view) {
+        (Gender::Male, View::Side) => (&HERO_BODY, HERO_LEGEND),
+        (Gender::Male, View::Front) => (&HERO_FRONT, HERO_LEGEND),
+        (Gender::Male, View::Back) => (&HERO_BACK, HERO_LEGEND),
+        (Gender::Female, View::Side) => (&HERO_FEMALE_BODY, HERO_FEMALE_LEGEND),
+        (Gender::Female, View::Front) => (&HERO_FEMALE_FRONT, HERO_FEMALE_LEGEND),
+        (Gender::Female, View::Back) => (&HERO_FEMALE_BACK, HERO_FEMALE_LEGEND),
+    }
+}
+
+fn hero_view(hero: &Hero, view: View) -> Sprite {
+    let (body, legend) = hero_body_layer(hero.gender, view);
     let mut sprite = Sprite::blank();
     // Seen from behind, the weapon is held in front of the hero, so the body covers it.
     let weapon = hero.weapon.as_ref().map(|weapon| (weapon_layer(weapon), rarity_color(weapon.rarity)));
@@ -191,10 +210,13 @@ fn hero_view(hero: &Hero, view: View) -> Sprite {
             sprite = sprite.paint(grid, WEAPON_LEGEND, trim);
         }
     }
-    sprite = sprite.paint(body, HERO_LEGEND, Color::BLACK);
+    sprite = sprite.paint(body, legend, Color::BLACK);
     if let Some(armor) = &hero.armor {
-        let (grid, legend) = armor_layer(armor);
+        let (grid, legend) = armor_layer(armor, hero.gender);
         sprite = sprite.paint(grid, legend, rarity_color(armor.rarity));
+    }
+    if hero.gender == Gender::Female && view == View::Back {
+        sprite = sprite.paint(&HERO_FEMALE_BACK_HAIR, HERO_FEMALE_LEGEND, Color::BLACK);
     }
     if let Some(helmet) = &hero.helmet {
         let (grid, legend) = helmet_layer(helmet, view);
@@ -208,11 +230,14 @@ fn hero_view(hero: &Hero, view: View) -> Sprite {
     sprite
 }
 
-fn armor_layer(armor: &Armor) -> (&'static Grid, Legend) {
-    match armor.class.to_lowercase().as_str() {
-        "light" => (&ARMOR_LIGHT, LEATHER),
-        "heavy" => (&ARMOR_HEAVY, PLATE),
-        _ => (&ARMOR_MEDIUM, CHAIN),
+fn armor_layer(armor: &Armor, gender: Gender) -> (&'static Grid, Legend) {
+    match (armor.class.to_lowercase().as_str(), gender) {
+        ("light", Gender::Male) => (&ARMOR_LIGHT, LEATHER),
+        ("light", Gender::Female) => (&ARMOR_LIGHT_FEMALE, LEATHER),
+        ("heavy", Gender::Male) => (&ARMOR_HEAVY, PLATE),
+        ("heavy", Gender::Female) => (&ARMOR_HEAVY_FEMALE, PLATE),
+        (_, Gender::Male) => (&ARMOR_MEDIUM, CHAIN),
+        (_, Gender::Female) => (&ARMOR_MEDIUM_FEMALE, CHAIN),
     }
 }
 
@@ -241,27 +266,28 @@ fn weapon_layer(weapon: &Weapon) -> &'static Grid {
 }
 
 const HERO_LEGEND: Legend = &[
-    ('h', rgb(0x6b4226)), // hair
+    ('h', rgb(0x52321b)), // short dark brown hair
     ('s', rgb(0xf1c27d)), // skin
     ('e', rgb(0x1f2937)), // eye
-    ('c', rgb(0x3b6ea5)), // tunic
+    ('c', rgb(0x2f649e)), // blue tunic
+    ('C', rgb(0x234c78)), // tunic shading
     ('b', rgb(0x5c3a1e)), // belt
-    ('p', rgb(0x4b5563)), // trousers
-    ('k', rgb(0x3f2a17)), // boots
+    ('p', rgb(0x3f4956)), // trousers
+    ('k', rgb(0x3b2614)), // heavy boots
 ];
 
 #[rustfmt::skip]
 const HERO_BODY: Grid = [
     "................",
-    "................",
     ".....hhhh.......",
     "....hhhhhh......",
+    "....hssssh......",
     "....hssses......",
     "....hsssss......",
+    "....ssssss......",
     ".....ssss.......",
-    "......ss........",
-    "....cccccc......",
-    "...sccccccs.....",
+    "...cccccccc.....",
+    "..scCccccCcs....",
     "...sccccccs.....",
     "....bbbbbb......",
     "....pppppp......",
@@ -273,16 +299,16 @@ const HERO_BODY: Grid = [
 #[rustfmt::skip]
 const HERO_FRONT: Grid = [
     "................",
-    "................",
     ".....hhhh.......",
     "....hhhhhh......",
     "....hssssh......",
+    "....hssssh......",
     "....hesseh......",
+    "....ssssss......",
     ".....ssss.......",
-    "......ss........",
-    "....cccccc......",
-    "...sccccccs.....",
-    "...sccccccs.....",
+    "...cccccccc.....",
+    "..scCccccCcs....",
+    "..s.cccccc.s....",
     "....bbbbbb......",
     "....pppppp......",
     "....pp..pp......",
@@ -293,21 +319,114 @@ const HERO_FRONT: Grid = [
 #[rustfmt::skip]
 const HERO_BACK: Grid = [
     "................",
-    "................",
     ".....hhhh.......",
     "....hhhhhh......",
     "....hhhhhh......",
     "....hhhhhh......",
+    "....hhhhhh......",
     ".....hhhh.......",
-    "......ss........",
-    "....cccccc......",
-    "...sccccccs.....",
-    "...sccccccs.....",
+    ".....ssss.......",
+    "...cccccccc.....",
+    "..sccccccccs....",
+    "..s.cccccc.s....",
     "....bbbbbb......",
     "....pppppp......",
     "....pp..pp......",
     "....pp..pp......",
     "...kkk..kkk.....",
+];
+
+const HERO_FEMALE_LEGEND: Legend = &[
+    ('h', rgb(0xa84824)), // warm auburn hair
+    ('H', rgb(0xd47644)), // hair highlight
+    ('s', rgb(0xf5caa0)), // skin
+    ('r', rgb(0xe58a8a)), // rosy cheek
+    ('e', rgb(0x1f2937)), // eye
+    ('c', rgb(0xa83256)), // rose-crimson tunic
+    ('C', rgb(0xd45d7e)), // tunic highlight / pleats
+    ('b', rgb(0x6b3e1f)), // slender belt
+    ('p', rgb(0x374151)), // leggings
+    ('k', rgb(0x4a2c18)), // boots
+];
+
+#[rustfmt::skip]
+const HERO_FEMALE_BODY: Grid = [
+    "................",
+    "................",
+    "....hhhhh.......",
+    "...hHHhhhh......",
+    "..hhhssses......",
+    "..hhhssrs.......",
+    ".hhhh.ss........",
+    ".hhh..ss........",
+    ".hh..cccc.......",
+    ".h...cCcccs.....",
+    ".....bbbb.......",
+    "....cccccc......",
+    "...cccccccc.....",
+    "...cCccccCc.....",
+    ".....p..p.......",
+    "....kk..kk......",
+];
+
+#[rustfmt::skip]
+const HERO_FEMALE_FRONT: Grid = [
+    "................",
+    "................",
+    "....hhhhhh......",
+    "...hhHHHHhh.....",
+    "..hhhsssshhh....",
+    "..hhhessehhh....",
+    "..hhhrssrhhh....",
+    "..hhh.ss.hhh....",
+    "..hh.cssc.hh....",
+    "..h.sCccCs.h....",
+    "....sbbbbs......",
+    "....cccccc......",
+    "...cccccccc.....",
+    "...cCccccCc.....",
+    ".....p..p.......",
+    "....kk..kk......",
+];
+
+#[rustfmt::skip]
+const HERO_FEMALE_BACK: Grid = [
+    "................",
+    "................",
+    "....hhhhhh......",
+    "...hhHHHHhh.....",
+    "..hhhhhhhhhh....",
+    "..hhhhhhhhhh....",
+    "..hhhhhhhhhh....",
+    "..hhhhhhhhhh....",
+    "..hhhhhhhhhh....",
+    "..h.hhhhhh.h....",
+    "....shhhhs......",
+    "....cccccc......",
+    "...cccccccc.....",
+    "...cCccccCc.....",
+    ".....p..p.......",
+    "....kk..kk......",
+];
+
+#[rustfmt::skip]
+const HERO_FEMALE_BACK_HAIR: Grid = [
+    "................",
+    "................",
+    "....hhhhhh......",
+    "...hhHHHHhh.....",
+    "..hhhhhhhhhh....",
+    "..hhhhhhhhhh....",
+    "..hhhhhhhhhh....",
+    "..hhhhhhhhhh....",
+    "..hhhhhhhhhh....",
+    "..h.hhhhhh.h....",
+    ".....hhhh.......",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
 ];
 
 const LEATHER: Legend = &[('a', rgb(0x8b5a2b)), ('d', rgb(0x5c3a1e))];
@@ -324,11 +443,71 @@ const ARMOR_LIGHT: Grid = [
     "................",
     "................",
     "................",
-    "....aaaaaa......",
-    "....adaada......",
+    "...aaaaaaaa.....",
+    "...aadaadaa.....",
     "....aaaaaa......",
     "....******......",
     "................",
+    "................",
+    "................",
+    "................",
+];
+
+#[rustfmt::skip]
+const ARMOR_LIGHT_FEMALE: Grid = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    ".....aaaa.......",
+    ".....adda.......",
+    ".....****.......",
+    "....aaaaaa......",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+
+#[rustfmt::skip]
+const ARMOR_MEDIUM_FEMALE: Grid = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "....aaaaaa......",
+    ".....adad.......",
+    ".....****.......",
+    "....aaaaaa......",
+    "...adadadad.....",
+    "................",
+    "................",
+    "................",
+];
+
+#[rustfmt::skip]
+const ARMOR_HEAVY_FEMALE: Grid = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "....d....d......",
+    "...daaaaaad.....",
+    "....da**ad......",
+    ".....****.......",
+    "....aaaaaa......",
+    "...daaaaaad.....",
     "................",
     "................",
     "................",
@@ -1817,13 +1996,20 @@ mod tests {
             ("hero body", &HERO_BODY, HERO_LEGEND),
             ("hero front", &HERO_FRONT, HERO_LEGEND),
             ("hero back", &HERO_BACK, HERO_LEGEND),
+            ("female hero body", &HERO_FEMALE_BODY, HERO_FEMALE_LEGEND),
+            ("female hero front", &HERO_FEMALE_FRONT, HERO_FEMALE_LEGEND),
+            ("female hero back", &HERO_FEMALE_BACK, HERO_FEMALE_LEGEND),
+            ("female hero back hair", &HERO_FEMALE_BACK_HAIR, HERO_FEMALE_LEGEND),
             ("medium helmet front", &HELMET_MEDIUM_FRONT, CHAIN),
             ("medium helmet back", &HELMET_MEDIUM_BACK, CHAIN),
             ("heavy helmet front", &HELMET_HEAVY_FRONT, PLATE),
             ("heavy helmet back", &HELMET_HEAVY_BACK, PLATE),
             ("light armor", &ARMOR_LIGHT, LEATHER),
+            ("light armor female", &ARMOR_LIGHT_FEMALE, LEATHER),
             ("medium armor", &ARMOR_MEDIUM, CHAIN),
+            ("medium armor female", &ARMOR_MEDIUM_FEMALE, CHAIN),
             ("heavy armor", &ARMOR_HEAVY, PLATE),
+            ("heavy armor female", &ARMOR_HEAVY_FEMALE, PLATE),
             ("light helmet", &HELMET_LIGHT, LEATHER),
             ("medium helmet", &HELMET_MEDIUM, CHAIN),
             ("heavy helmet", &HELMET_HEAVY, PLATE),
@@ -1889,15 +2075,20 @@ mod tests {
 
     #[test]
     fn the_hero_looks_different_facing_each_way() {
-        let hero = Hero::new(&mut rand::rng());
-        let sprites = Dir::ALL.map(|dir| hero_facing(&hero, dir));
-        for (i, a) in sprites.iter().enumerate() {
-            for b in &sprites[i + 1..] {
-                assert_ne!(a, b);
+        for gender in Gender::ALL {
+            let hero = Hero::with_gender(gender, &mut rand::rng());
+            let sprites = Dir::ALL.map(|dir| hero_facing(&hero, dir));
+            for (i, a) in sprites.iter().enumerate() {
+                for b in &sprites[i + 1..] {
+                    assert_ne!(a, b);
+                }
             }
+            assert_eq!(hero_facing(&hero, Dir::Left), hero_facing(&hero, Dir::Right).flipped());
+            assert_eq!(hero_facing(&hero, Dir::Right), self::hero(&hero));
         }
-        assert_eq!(hero_facing(&hero, Dir::Left), hero_facing(&hero, Dir::Right).flipped());
-        assert_eq!(hero_facing(&hero, Dir::Right), self::hero(&hero));
+        for dir in Dir::ALL {
+            assert_ne!(hero_preview(Gender::Male, dir), hero_preview(Gender::Female, dir));
+        }
     }
 
     #[test]

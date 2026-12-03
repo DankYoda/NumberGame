@@ -7,7 +7,7 @@ use crate::status::Effect;
 use std::sync::LazyLock;
 
 use rand::Rng;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 const WEAPONS_JSON: &str = include_str!("../assets/gear/Weapons.json");
 const ARMORS_JSON: &str = include_str!("../assets/gear/Armors.json");
@@ -21,7 +21,7 @@ pub static CATALOG: LazyLock<Catalog> = LazyLock::new(|| Catalog::from_json().ex
 // ============================================================================
 
 /// Variant names match the `"rarity"` strings in the JSON exactly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Rarity {
     Common,
     Uncommon,
@@ -85,7 +85,7 @@ impl Rarity {
 // Items
 // ============================================================================
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Weapon {
     pub name: String,
     /// Sword, Dagger, Longbow, ...
@@ -121,7 +121,7 @@ impl Weapon {
 }
 
 /// Body armor and helmets share the same stats.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Armor {
     pub name: String,
     /// light, medium, or heavy
@@ -156,7 +156,7 @@ impl Slot {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Item {
     Weapon(Weapon),
     Armor(Armor),

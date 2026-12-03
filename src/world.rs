@@ -17,6 +17,7 @@
 use std::sync::LazyLock;
 
 use rand::Rng;
+use serde::{Deserialize, Serialize};
 
 use crate::monster::{Monster, HEART};
 
@@ -39,7 +40,7 @@ const MIRAGE_RANGE: u32 = 2;
 /// New monsters appear at least this far from the hero.
 const SPAWN_DISTANCE: u32 = 7;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Pos {
     pub x: i32,
     pub y: i32,
@@ -57,7 +58,7 @@ impl Pos {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Dir {
     Up,
     Down,
@@ -332,7 +333,7 @@ pub struct Exit {
     pub arrive: Pos,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Zone {
     Bramblewick,
     Greenhollow,
@@ -762,7 +763,7 @@ impl Building {
 }
 
 /// The talking beasts who live in the towns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Villager {
     /// Mother Brisk, the badger who keeps the inn in Bramblewick.
     Badger,
@@ -1009,8 +1010,49 @@ pub struct World {
     vanished: Vec<Pos>,
 }
 
+/// The persistent state of the world, stored in a save file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldSave {
+    pub zone: Zone,
+    pub hero: Pos,
+    pub facing: Dir,
+    #[serde(default)]
+    pub lit: Vec<Zone>,
+    #[serde(default)]
+    pub beaten: Vec<Zone>,
+    /// Each zone with explored tiles, stored as `'1'` / `'0'` in [`ZoneMap::index`] order.
+    #[serde(default)]
+    pub explored: Vec<(Zone, String)>,
+    /// Villagers the hero has spoken to and how many lines they've delivered.
+    #[serde(default)]
+    pub npc_said: Vec<(Villager, usize)>,
+    #[serde(default)]
+    pub steps: u32,
+    #[serde(default)]
+    pub sinking: bool,
+    #[serde(default)]
+    pub vanished: Vec<Pos>,
+}
+
+impl WorldSave {
+    /// How many wild-zone mini bosses have been beaten in this save.
+    pub fn mini_bosses_beaten(&self) -> usize {
+        self.beaten.iter().filter(|&&z| z != Zone::StarfallCrater && z.boss().is_some()).count()
+    }
+
+    /// Total number of wild-zone mini bosses in the world.
+    pub fn total_mini_bosses() -> usize {
+        Zone::ALL.iter().filter(|&&z| z != Zone::StarfallCrater && z.boss().is_some()).count()
+    }
+
+    /// Whether The Crater's Heart has been defeated in this save.
+    pub fn heart_beaten(&self) -> bool {
+        self.beaten.contains(&Zone::StarfallCrater)
+    }
+}
+
 impl World {
-    pub fn new(rng: &mut impl Rng) -> Self {
+    fn blank() -> Self {
         let npcs = [
             (Zone::Bramblewick, Villager::Badger, Pos { x: 4, y: 7 }),
             (Zone::Bramblewick, Villager::Hare, Pos { x: 15, y: 10 }),
@@ -1034,7 +1076,7 @@ impl World {
         .map(|(zone, villager, pos)| Npc { zone, pos, villager, said: 0 })
         .into();
         let explored = Zone::ALL.iter().map(|zone| vec![false; zone.map().tiles.len()]).collect();
-        let mut world = World {
+        World {
             zone: Zone::Bramblewick,
             hero: World::start(),
             facing: Dir::Up,
@@ -1047,7 +1089,73 @@ impl World {
             steps: 0,
             sinking: false,
             vanished: Vec::new(),
-        };
+        }
+    }
+
+    pub fn new(rng: &mut impl Rng) -> Self {
+        let mut world = Self::blank();
+        world.populate(rng);
+        world.look_around();
+        world
+    }
+
+    /// Captures the world's persistent state for saving to disk.
+    pub fn to_save(&self) -> WorldSave {
+        let lit = Zone::ALL.into_iter().filter(|&z| self.is_lit(z)).collect();
+        let beaten = Zone::ALL.into_iter().filter(|&z| self.boss_beaten(z)).collect();
+        let explored = Zone::ALL
+            .into_iter()
+            .filter_map(|z| {
+                let tiles = &self.explored[z.index()];
+                tiles.iter().any(|&seen| seen).then(|| {
+                    let bits: String = tiles.iter().map(|&seen| if seen { '1' } else { '0' }).collect();
+                    (z, bits)
+                })
+            })
+            .collect();
+        let npc_said = self.npcs.iter().filter(|npc| npc.said > 0).map(|npc| (npc.villager, npc.said)).collect();
+        WorldSave {
+            zone: self.zone,
+            hero: self.hero,
+            facing: self.facing,
+            lit,
+            beaten,
+            explored,
+            npc_said,
+            steps: self.steps,
+            sinking: self.sinking,
+            vanished: self.vanished.clone(),
+        }
+    }
+
+    /// Restores a world from saved state, populating fresh monsters out of sight of the hero.
+    pub fn from_save(save: &WorldSave, rng: &mut impl Rng) -> Self {
+        let mut world = Self::blank();
+        if save.zone.map().contains(save.hero) {
+            world.zone = save.zone;
+            world.hero = save.hero;
+        }
+        world.facing = save.facing;
+        for &zone in &save.lit {
+            world.lit[zone.index()] = true;
+        }
+        for &zone in &save.beaten {
+            world.beaten[zone.index()] = true;
+        }
+        for (zone, bits) in &save.explored {
+            let tiles = &mut world.explored[zone.index()];
+            for (slot, ch) in tiles.iter_mut().zip(bits.chars()) {
+                *slot = ch == '1';
+            }
+        }
+        for &(villager, said) in &save.npc_said {
+            if let Some(npc) = world.npcs.iter_mut().find(|npc| npc.villager == villager) {
+                npc.said = said;
+            }
+        }
+        world.steps = save.steps;
+        world.sinking = save.sinking;
+        world.vanished = save.vanished.iter().copied().filter(|&p| world.map().contains(p)).collect();
         world.populate(rng);
         world.look_around();
         world

@@ -1,4 +1,5 @@
 use rand::Rng;
+use serde::{Deserialize, Serialize};
 
 use crate::gear::{Armor, Item, Slot, Weapon, CATALOG};
 use crate::shop::{sell_price, temper_price, Pack, Supply, SALVE_PRICE, SALVE_STEPS};
@@ -64,7 +65,29 @@ pub fn mitigation(protection: f32) -> f32 {
     100.0 / (100.0 + protection * 8.0)
 }
 
+/// Whether the hero is male or female, chosen when starting a new game.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Gender {
+    #[default]
+    Male,
+    Female,
+}
+
+impl Gender {
+    pub const ALL: [Gender; 2] = [Gender::Male, Gender::Female];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Gender::Male => "Male",
+            Gender::Female => "Female",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Hero {
+    #[serde(default)]
+    pub gender: Gender,
     pub level: u32,
     /// XP earned toward the next level.
     pub xp: u32,
@@ -78,17 +101,25 @@ pub struct Hero {
     /// Supplies bought in town, carried into every battle until used.
     pub pack: Pack,
     /// Turns or steps of poison left.
+    #[serde(default)]
     pub poison: u32,
     /// Steps across ash left before Emberhold's cooling salve wears off.
+    #[serde(default)]
     pub cooled: u32,
     /// The most waves of the Pit this hero has beaten in one go.
+    #[serde(default)]
     pub arena_best: u32,
 }
 
 impl Hero {
     pub fn new(rng: &mut impl Rng) -> Self {
+        Self::with_gender(Gender::Male, rng)
+    }
+
+    pub fn with_gender(gender: Gender, rng: &mut impl Rng) -> Self {
         let (weapon, armor) = CATALOG.starter_kit(rng);
         Hero {
+            gender,
             level: 1,
             xp: 0,
             max_hp: BASE_HP,
@@ -369,7 +400,7 @@ mod tests {
     }
 
     fn bare_hero() -> Hero {
-        Hero { level: 1, xp: 0, max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new(), gold: 0, pack: Pack::default(), poison: 0, cooled: 0, arena_best: 0 }
+        Hero { gender: Gender::Male, level: 1, xp: 0, max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new(), gold: 0, pack: Pack::default(), poison: 0, cooled: 0, arena_best: 0 }
     }
 
     #[test]

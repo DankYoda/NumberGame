@@ -1,5 +1,7 @@
 //! The village shop: spend gold on supplies that help in the next fight, or sell spare gear.
 
+use serde::{Deserialize, Serialize};
+
 use crate::gear::{Item, Rarity};
 
 /// Most of any one supply you can carry.
@@ -64,7 +66,7 @@ impl Supply {
 }
 
 /// Supplies you're carrying. Whatever you don't use stays in your pack after the fight.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pack {
     pub potions: u32,
     pub whetstones: u32,
