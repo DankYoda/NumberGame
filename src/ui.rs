@@ -20,7 +20,7 @@ use crate::shop::{sell_price, temper_price, Supply, MAX_CARRY, SALVE_PRICE, SALV
 use crate::sprites;
 use crate::stage::BattleStage;
 use crate::tiles::{tiles_in_view, visible_tiles, MapView, Minimap, WorldMap};
-use crate::walk::Walk;
+use crate::walk::{Walk, MAX_SPRINT_ENERGY};
 use crate::world::{Building, Dir, Event, World, WorldSave, Zone};
 
 const LOG_LINES_SHOWN: usize = 7;
@@ -39,6 +39,8 @@ pub enum Message {
     Walk(Dir),
     /// A direction key came back up.
     StopWalking(Dir),
+    /// Shift key held or released on the world map to sprint.
+    Sprint(bool),
     /// Press the action button: interact with whatever the hero is facing.
     Interact,
     /// Step back out of the inn or shop.
@@ -205,6 +207,11 @@ impl Game {
                 }
             }
             Message::StopWalking(dir) => self.walk.release(dir),
+            Message::Sprint(held) => {
+                if matches!(self.screen, Screen::World) {
+                    self.walk.set_sprint(held, Instant::now());
+                }
+            }
             Message::Interact => match &mut self.screen {
                 Screen::World => {
                     let event = self.world.interact();
@@ -554,7 +561,8 @@ impl Game {
                         .min(Duration::from_millis(200))
                         .as_millis() as u32;
                     self.last_roam_tick = now;
-                    let event = self.world.tick_roamers(elapsed_ms, &mut rand::rng());
+                    let sprinting = self.walk.is_sprinting(now);
+                    let event = self.world.tick_roamers(elapsed_ms, self.hero.level, sprinting, &mut rand::rng());
                     self.walk.sync_roamers(&self.world, now);
                     if let Some(event) = event {
                         self.handle_world_event(event);
@@ -849,14 +857,19 @@ impl Game {
 // World
 // ============================================================================
 
-/// Arrow keys and WASD walk around the map; space is the action button; M shows the world map; I opens the bag.
+/// Arrow keys and WASD walk around the map; hold Shift to sprint; space is the action button; M shows the world map; I opens the bag.
 /// Holding a direction keeps walking that way.
 fn movement_key(event: keyboard::Event) -> Option<Message> {
     match event {
-        keyboard::Event::KeyReleased { key, .. } => direction(&key).map(Message::StopWalking),
+        keyboard::Event::ModifiersChanged(modifiers) => Some(Message::Sprint(modifiers.shift())),
+        keyboard::Event::KeyReleased { key, .. } => match key.as_ref() {
+            Key::Named(Named::Shift) => Some(Message::Sprint(false)),
+            _ => direction(&key).map(Message::StopWalking),
+        },
         // Held keys are tracked by press and release, so the operating system's key repeat isn't needed.
         keyboard::Event::KeyPressed { repeat: true, .. } => None,
         keyboard::Event::KeyPressed { key, .. } => match key.as_ref() {
+            Key::Named(Named::Shift) => Some(Message::Sprint(true)),
             Key::Named(Named::Space) => Some(Message::Interact),
             Key::Named(Named::Escape) => Some(Message::OpenMenu),
             Key::Named(Named::F5) => Some(Message::QuickSave),
@@ -865,7 +878,6 @@ fn movement_key(event: keyboard::Event) -> Option<Message> {
             Key::Character("h" | "H" | "?") => Some(Message::OpenHelp),
             _ => direction(&key).map(Message::Walk),
         },
-        _ => None,
     }
 }
 
@@ -1009,7 +1021,7 @@ fn world_view<'a>(
     show_hud: bool,
 ) -> Element<'a, Message> {
     if !show_hud {
-        let map = MapView::gliding(world, sprites::hero_facing(hero, world.facing), walk.hero(world, now), walk.roamers(world, now)).view();
+        let map = MapView::gliding(world, sprites::hero_facing(hero, world.facing), walk.hero(world, now), false, walk.roamers(world, now)).view();
         return sensor(map).on_show(Message::MapResized).on_resize(Message::MapResized).into();
     }
     let danger: Element<'_, Message> = match world.wilds() {
@@ -1059,12 +1071,28 @@ fn world_view<'a>(
         place = place.push(text(tide).size(12).color(Color::from_rgb8(0x7d, 0xd3, 0xfc)));
     }
     let xp_needed = hero.xp_to_next_level();
+    let sprint_energy = walk.sprint_energy(now);
+    let sprint_exhausted = walk.sprint_exhausted(now);
+    let sprint_label = if sprint_exhausted {
+        "Winded..."
+    } else if walk.is_sprinting(now) {
+        "Sprinting!"
+    } else {
+        "Sprint (Shift)"
+    };
+    let sprint_style: fn(&Theme) -> progress_bar::Style = if sprint_exhausted {
+        progress_bar::danger
+    } else {
+        progress_bar::warning
+    };
     let vitals = column![
         row![text(format!("Lv. {} · HP {}/{}", hero.level, hero.hp, hero.max_hp)).size(14).color(Color::WHITE), gold_text(hero.gold, 14)]
             .spacing(12),
         progress_bar(0.0..=hero.max_hp as f32, hero.hp as f32).girth(8).length(180).style(hp_style),
         text(format!("XP {}/{xp_needed}", hero.xp)).size(12).color(Color::WHITE),
         progress_bar(0.0..=xp_needed as f32, hero.xp as f32).girth(6).length(180).style(progress_bar::primary),
+        text(sprint_label).size(11).color(if sprint_exhausted { Color::from_rgb8(0xf8, 0x71, 0x71) } else { Color::from_rgb8(0xfd, 0xe6, 0x8a) }),
+        progress_bar(0.0..=MAX_SPRINT_ENERGY, sprint_energy).girth(5).length(180).style(sprint_style),
     ]
     .spacing(4)
     .align_x(iced::Right);
@@ -1079,7 +1107,7 @@ fn world_view<'a>(
     // What just happened shows briefly in the top-left corner.
     let notices = Column::with_children(notices.shown(now).into_iter().map(|(line, alpha)| notice(line, alpha))).spacing(6);
     let mut map = stack![
-        MapView::gliding(world, sprites::hero_facing(hero, world.facing), walk.hero(world, now), walk.roamers(world, now)).view(),
+        MapView::gliding(world, sprites::hero_facing(hero, world.facing), walk.hero(world, now), walk.is_sprinting(now), walk.roamers(world, now)).view(),
         minimap,
         container(notices).padding(8),
     ];
@@ -1500,6 +1528,7 @@ fn help_view<'a>() -> Element<'a, Message> {
 
     let controls = [
         ("Arrow keys / WASD", "Walk. Hold a direction to keep going."),
+        ("Shift", "Hold while walking to sprint (uses Sprint energy, which recharges when you slow down)."),
         ("Space", "Talk to whoever you're facing, look at things, or light a waystone. In a conversation or after a battle, carry on."),
         ("M", "World map. At a lit waystone, pick another with the arrow keys and press space to travel there."),
         ("I", "Your bag: equip gear and check your supplies."),
@@ -1516,7 +1545,9 @@ fn help_view<'a>() -> Element<'a, Message> {
 
     let tips = [
         "Walk into doors to go inside. Rest at an inn to heal fully. HP carries over between fights.",
-        "Monsters roam the wilds on their own. When one spots you (!), it gives chase — if it catches you, it ambushes you up close. Catch an unalerted one for +1 stamina.",
+        "Monsters roam the wilds on their own. When one spots you (!), it gives chase — if you slip out of sight, it checks your last known spot (?). Catch an unalerted one for +1 stamina; getting caught starts in melee.",
+        "Different beasts hunt differently: Dire Wolves spot you from farther away, Bog Wraiths phase through trees and ponds, and outmatched Goblins bolt (!!) when they see you.",
+        "Sprinting (Shift) lets you outrun chasers and cross bog faster, though loud footsteps attract monsters from a tile farther.",
         "Roads, bridges and towns are safe: monsters never set foot on them and break off pursuit.",
         "Follow a road off the edge of the map to reach the next area. Each is tougher than the last.",
         "Light the waystone in each area to travel between them.",

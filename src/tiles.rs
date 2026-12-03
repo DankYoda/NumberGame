@@ -12,7 +12,7 @@ use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
 use crate::png;
 use crate::sprites::{self, rgb, Grid, Legend, Sprite, Surface, SIZE, TRANSPARENT};
 use crate::walk::Glide;
-use crate::world::{Pos, Tile, World, Zone, ZoneMap};
+use crate::world::{Dir, Pos, RoamerMood, Tile, World, Zone, ZoneMap};
 /// Screen pixels per tile pixel.
 pub const TILE_SCALE: f32 = 3.0;
 
@@ -68,31 +68,35 @@ pub struct MapView {
     /// Mirages the hero has seen through, drawn as plain sand.
     vanished: Vec<Pos>,
     hero: (Glide, Sprite),
-    /// Monsters (with `alerted = true` when chasing) and villagers.
-    others: Vec<(Glide, Sprite, bool)>,
+    hero_facing: Dir,
+    hero_sprinting: bool,
+    /// Monsters (with their current overworld mood) and villagers.
+    others: Vec<(Glide, Sprite, RoamerMood)>,
 }
 
 impl MapView {
     /// Everyone standing on their tiles.
     pub fn new(world: &World, hero: Sprite) -> Self {
         let roamers = world.roamers.iter().map(|r| Glide::at(r.pos)).collect();
-        MapView::gliding(world, hero, Glide::at(world.hero), roamers)
+        MapView::gliding(world, hero, Glide::at(world.hero), false, roamers)
     }
 
     /// Everyone partway through a step: `hero` for the hero, and `roamers` for each of [`World::roamers`] in order.
     /// The camera follows the hero.
-    pub fn gliding(world: &World, hero_sprite: Sprite, hero: Glide, roamers: Vec<Glide>) -> Self {
+    pub fn gliding(world: &World, hero_sprite: Sprite, hero: Glide, hero_sprinting: bool, roamers: Vec<Glide>) -> Self {
         let map = world.map();
-        let monsters = world.roamers.iter().zip(roamers).filter_map(|(m, at)| Some((at, sprites::monster(m.monster.species)?, m.alerted)));
-        let boss = world.boss_here().and_then(|boss| Some((Glide::at(boss.pos), sprites::boss(boss.species)?, false)));
+        let monsters = world.roamers.iter().zip(roamers).filter_map(|(m, at)| Some((at, sprites::monster(m.monster.species)?, m.mood)));
+        let boss = world.boss_here().and_then(|boss| Some((Glide::at(boss.pos), sprites::boss(boss.species)?, RoamerMood::Idle)));
         let villagers =
-            world.npcs.iter().filter(|npc| npc.zone == world.zone).map(|npc| (Glide::at(npc.pos), sprites::villager(npc.villager), false));
+            world.npcs.iter().filter(|npc| npc.zone == world.zone).map(|npc| (Glide::at(npc.pos), sprites::villager(npc.villager), RoamerMood::Idle));
         MapView {
             map,
             biome: Biome::of(map),
             high_tide: world.high_tide(),
             vanished: world.vanished().to_vec(),
             hero: (hero, hero_sprite),
+            hero_facing: world.facing,
+            hero_sprinting,
             others: monsters.chain(boss).chain(villagers).collect(),
         }
     }
@@ -154,23 +158,48 @@ impl<Message> canvas::Program<Message> for MapView {
         {
             let (at, sprite) = &self.hero;
             let origin = screen(camera, at.x, at.y);
+            if self.hero_sprinting {
+                if let Some(t) = at.stride {
+                    draw_sprint_dust(&mut frame, origin, self.hero_facing, t, TILE_SCALE);
+                }
+            }
             draw_entity_shadow(&mut frame, origin, TILE_SCALE);
             sprite.draw(&mut frame, Point::new(origin.x, origin.y - hop(at.stride) * TILE_SCALE), TILE_SCALE);
         }
-        // Alert `!` markers float cleanly above chasing monsters.
-        for (at, _, _) in self.others.iter().filter(|(_, _, alerted)| *alerted) {
+        // Overworld awareness badges (`!` spotted/chasing, `?` searching, cyan `!` fleeing).
+        for (at, _, mood) in self.others.iter().filter(|(_, _, mood)| *mood != RoamerMood::Idle) {
             let origin = screen(camera, at.x, at.y);
-            draw_alert_mark(&mut frame, Point::new(origin.x, origin.y - hop(at.stride) * TILE_SCALE), TILE_SCALE);
+            draw_mood_badge(&mut frame, Point::new(origin.x, origin.y - hop(at.stride) * TILE_SCALE), *mood, TILE_SCALE);
         }
         vec![frame.into_geometry()]
     }
 }
 
-/// Draws a crisp pixel-art `!` badge above a monster that has spotted the hero.
-fn draw_alert_mark(frame: &mut Frame, origin: Point, scale: f32) {
+/// Draws crisp pixel-art dust puffs trailing behind the hero's heels while sprinting.
+fn draw_sprint_dust(frame: &mut Frame, origin: Point, facing: Dir, stride: f32, scale: f32) {
+    let alpha = (1.0 - stride).clamp(0.0, 1.0) * 0.65;
+    let dust = Color { a: alpha, ..rgb(0xe7e5e4) };
+    let (ox, oy) = match facing {
+        Dir::Right => (-3.0 - stride * 3.0, 12.0),
+        Dir::Left => (15.0 + stride * 3.0, 12.0),
+        Dir::Down => (6.0, 1.0 - stride * 3.0),
+        Dir::Up => (6.0, 14.0 + stride * 2.0),
+    };
+    frame.fill_rectangle(Point::new(origin.x + ox * scale, origin.y + oy * scale), Size::new(3.0 * scale, 2.0 * scale), dust);
+    frame.fill_rectangle(
+        Point::new(origin.x + (ox + 1.0) * scale, origin.y + (oy - 1.0) * scale),
+        Size::new(2.0 * scale, 2.0 * scale),
+        Color { a: alpha * 0.7, ..dust },
+    );
+}
+
+/// Draws a pixel-art awareness badge above a monster:
+/// - `Spotted`: bright gold/red `!` popped higher as it reacts
+/// - `Chasing`: crisp red `!`
+/// - `Searching`: amber `?` while checking the hero's last known spot
+/// - `Fleeing`: cyan `!` when an outmatched goblin bolts
+fn draw_mood_badge(frame: &mut Frame, origin: Point, mood: RoamerMood, scale: f32) {
     let outline = rgb(0x181412);
-    let fill = rgb(0xef4444);
-    let highlight = rgb(0xfef08a);
     let px = |frame: &mut Frame, gx: f32, gy: f32, w: f32, h: f32, color: Color| {
         frame.fill_rectangle(
             Point::new(origin.x + gx * scale, origin.y + gy * scale),
@@ -178,15 +207,45 @@ fn draw_alert_mark(frame: &mut Frame, origin: Point, scale: f32) {
             color,
         );
     };
-    // Centered over the 16px sprite, hovering slightly above its head.
-    // Dark outline behind stem and dot.
-    px(frame, 6.0, -7.0, 4.0, 5.0, outline);
-    px(frame, 6.0, -2.0, 4.0, 3.0, outline);
-    // Stem of `!`.
-    px(frame, 7.0, -6.0, 2.0, 3.0, fill);
-    px(frame, 7.0, -6.0, 1.0, 1.0, highlight);
-    // Dot of `!`.
-    px(frame, 7.0, -1.0, 2.0, 1.0, fill);
+    match mood {
+        RoamerMood::Spotted | RoamerMood::Chasing => {
+            let lift = if mood == RoamerMood::Spotted { -2.0 } else { 0.0 };
+            let fill = if mood == RoamerMood::Spotted { rgb(0xfacc15) } else { rgb(0xef4444) };
+            let highlight = if mood == RoamerMood::Spotted { rgb(0xffffff) } else { rgb(0xfef08a) };
+            px(frame, 6.0, -7.0 + lift, 4.0, 5.0, outline);
+            px(frame, 6.0, -2.0 + lift, 4.0, 3.0, outline);
+            px(frame, 7.0, -6.0 + lift, 2.0, 3.0, fill);
+            px(frame, 7.0, -6.0 + lift, 1.0, 1.0, highlight);
+            px(frame, 7.0, -1.0 + lift, 2.0, 1.0, fill);
+        }
+        RoamerMood::Searching => {
+            let fill = rgb(0xf59e0b);
+            let highlight = rgb(0xfef08a);
+            // Dark backing for `?`.
+            px(frame, 5.0, -8.0, 6.0, 6.0, outline);
+            px(frame, 6.0, -2.0, 4.0, 3.0, outline);
+            // Top curve & stem of `?`.
+            px(frame, 6.0, -7.0, 4.0, 1.0, fill);
+            px(frame, 6.0, -7.0, 2.0, 1.0, highlight);
+            px(frame, 9.0, -6.0, 1.0, 2.0, fill);
+            px(frame, 7.0, -4.0, 2.0, 1.0, fill);
+            // Dot of `?`.
+            px(frame, 7.0, -1.0, 2.0, 1.0, fill);
+        }
+        RoamerMood::Fleeing => {
+            let fill = rgb(0x38bdf8);
+            let highlight = rgb(0xe0f2fe);
+            // Twin sweat/panic ticks (`!!`) in bright cyan.
+            px(frame, 4.0, -7.0, 8.0, 8.0, outline);
+            px(frame, 5.0, -6.0, 2.0, 3.0, fill);
+            px(frame, 5.0, -6.0, 1.0, 1.0, highlight);
+            px(frame, 5.0, -1.0, 2.0, 1.0, fill);
+            px(frame, 9.0, -6.0, 2.0, 3.0, fill);
+            px(frame, 9.0, -6.0, 1.0, 1.0, highlight);
+            px(frame, 9.0, -1.0, 2.0, 1.0, fill);
+        }
+        RoamerMood::Idle => {}
+    }
 }
 
 /// How many sprite pixels to lift a walker off the ground partway through a step, so walking has a

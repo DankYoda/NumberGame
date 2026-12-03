@@ -13,10 +13,20 @@ use crate::world::{Dir, Pos, World};
 
 /// How long one step from tile to tile takes.
 const STEP: Duration = Duration::from_millis(150);
+/// How long one step takes while sprinting (holding Shift).
+const SPRINT_STEP: Duration = Duration::from_millis(90);
 /// How long one step takes when wading through deep bog.
 const BOG_STEP: Duration = Duration::from_millis(320);
+/// How long one step takes when sprinting through deep bog.
+const BOG_SPRINT_STEP: Duration = Duration::from_millis(200);
 /// How long each tile of a slide across ice takes. Faster than walking, since the hero is skidding.
 const SLIDE_TILE: Duration = Duration::from_millis(70);
+
+/// Maximum sprint energy, energy spent per sprinted tile, recharge speed, and recovery threshold.
+pub const MAX_SPRINT_ENERGY: f32 = 100.0;
+const SPRINT_STEP_COST: f32 = 16.0;
+const SPRINT_REGEN_PER_SEC: f32 = 28.0;
+const SPRINT_RECOVER_THRESHOLD: f32 = 25.0;
 
 /// A step that starts within this long of the last one ending carries straight on from it.
 const CHAIN_WINDOW: Duration = Duration::from_millis(40);
@@ -72,6 +82,15 @@ pub struct Walk {
     duration: Duration,
     /// Whether the hero slid across ice rather than walked.
     sliding: bool,
+    /// Whether Shift is currently held down to sprint.
+    shift_held: bool,
+    /// Whether the hero's current step is a sprint step.
+    sprinting_step: bool,
+    /// Sprint energy remaining (0..=100), updated lazily from `sprint_updated`.
+    sprint_energy: f32,
+    sprint_updated: Instant,
+    /// True once drained below one sprint step; clears once energy recovers above `SPRINT_RECOVER_THRESHOLD`.
+    exhausted: bool,
     /// Direction keys being held down, most recently pressed last.
     held: Vec<Dir>,
     /// A key pressed mid-step, so a quick tap still takes a step once the current one ends.
@@ -87,9 +106,53 @@ impl Walk {
             started: now,
             duration: Duration::ZERO,
             sliding: false,
+            shift_held: false,
+            sprinting_step: false,
+            sprint_energy: MAX_SPRINT_ENERGY,
+            sprint_updated: now,
+            exhausted: false,
             held: Vec::new(),
             queued: None,
         }
+    }
+
+    /// Updates whether the Sprint key (Shift) is currently held.
+    pub fn set_sprint(&mut self, held: bool, now: Instant) {
+        self.refresh_sprint(now);
+        self.shift_held = held;
+    }
+
+    /// Recharges sprint energy based on time elapsed since last update (only when not mid-sprint step).
+    fn refresh_sprint(&mut self, now: Instant) {
+        if self.sprinting_step && self.moving(now) {
+            self.sprint_updated = now;
+            return;
+        }
+        let dt = now.saturating_duration_since(self.sprint_updated).as_secs_f32();
+        self.sprint_energy = (self.sprint_energy + dt * SPRINT_REGEN_PER_SEC).min(MAX_SPRINT_ENERGY);
+        self.sprint_updated = now;
+        if self.exhausted && self.sprint_energy >= SPRINT_RECOVER_THRESHOLD {
+            self.exhausted = false;
+        }
+    }
+
+    /// Current sprint energy (0..=100), including any recharge up to `now`.
+    pub fn sprint_energy(&self, now: Instant) -> f32 {
+        if self.sprinting_step && self.moving(now) {
+            return self.sprint_energy;
+        }
+        let dt = now.saturating_duration_since(self.sprint_updated).as_secs_f32();
+        (self.sprint_energy + dt * SPRINT_REGEN_PER_SEC).min(MAX_SPRINT_ENERGY)
+    }
+
+    /// Whether sprint is temporarily recovering after being completely drained.
+    pub fn sprint_exhausted(&self, now: Instant) -> bool {
+        self.exhausted && self.sprint_energy(now) < SPRINT_RECOVER_THRESHOLD
+    }
+
+    /// Whether the hero is actively sprinting right now (used for dust effects and footstep noise).
+    pub fn is_sprinting(&self, now: Instant) -> bool {
+        self.sprinting_step && self.moving(now)
     }
 
     /// Whether the hero is still mid-step.
@@ -102,9 +165,14 @@ impl Walk {
         self.roamers.values().any(|g| g.moving(now))
     }
 
-    /// Whether the map needs animation frames: the hero or any monster is gliding, or a key is held/queued.
+    /// Whether the map needs animation frames: the hero or any monster is gliding, a key is held/queued,
+    /// or the sprint meter is recharging back to full.
     pub fn busy(&self, now: Instant) -> bool {
-        self.moving(now) || self.roamers_moving(now) || self.queued.is_some() || !self.held.is_empty()
+        self.moving(now)
+            || self.roamers_moving(now)
+            || self.queued.is_some()
+            || !self.held.is_empty()
+            || self.sprint_energy(now) < MAX_SPRINT_ENERGY
     }
 
     /// A direction key went down. Returns the direction to step in right away, if the hero is standing still.
@@ -129,6 +197,8 @@ impl Walk {
     pub fn let_go(&mut self) {
         self.held.clear();
         self.queued = None;
+        self.shift_held = false;
+        self.sprinting_step = false;
     }
 
     /// Once the current step has finished, the direction to take the next one in: a tapped key first,
@@ -148,14 +218,27 @@ impl Walk {
             return;
         }
         self.sync_roamers(world, now);
+        self.refresh_sprint(now);
         let tiles = hero_from.distance(world.hero);
         if tiles == 0 {
             self.hero_from = world.hero;
             self.duration = Duration::ZERO;
+            self.sprinting_step = false;
             return;
         }
         self.hero_from = hero_from;
         self.sliding = tiles > 1;
+        let can_sprint = !self.sliding && self.shift_held && !self.exhausted && self.sprint_energy >= SPRINT_STEP_COST;
+        if can_sprint {
+            self.sprint_energy = (self.sprint_energy - SPRINT_STEP_COST).max(0.0);
+            if self.sprint_energy < SPRINT_STEP_COST {
+                self.exhausted = true;
+            }
+            self.sprinting_step = true;
+        } else {
+            self.sprinting_step = false;
+        }
+        self.sprint_updated = now;
         // Steps taken back to back join up exactly, even though the next one only starts on the next
         // animation frame, so holding a key walks at a perfectly even pace.
         let previous_end = self.started + self.duration;
@@ -163,6 +246,8 @@ impl Walk {
         self.started = if continuing { previous_end.min(now) } else { now };
         self.duration = if self.sliding {
             SLIDE_TILE * tiles
+        } else if self.sprinting_step {
+            if world.mired() { BOG_SPRINT_STEP } else { SPRINT_STEP }
         } else if world.mired() {
             BOG_STEP
         } else {
@@ -171,13 +256,14 @@ impl Walk {
     }
 
     /// Updates each roamer's independent glide state after [`World::tick_roamers`], starting a
-    /// smooth glide for any monster that just stepped onto an adjacent tile.
+    /// smooth glide for any monster that just stepped (or phased) onto a nearby tile.
     pub fn sync_roamers(&mut self, world: &World, now: Instant) {
         self.roamers.retain(|id, _| world.roamers.iter().any(|r| r.id == *id));
         for roamer in &world.roamers {
             match self.roamers.get_mut(&roamer.id) {
                 Some(entry) if entry.to != roamer.pos => {
-                    if entry.to.distance(roamer.pos) == 1 {
+                    let dist = entry.to.distance(roamer.pos);
+                    if (1..=2).contains(&dist) {
                         entry.from = entry.to;
                         entry.to = roamer.pos;
                         entry.started = now;
@@ -305,5 +391,25 @@ mod tests {
         assert_eq!(walk.duration, BOG_STEP);
         assert!(walk.moving(now + STEP), "still mid-step after a normal step's time");
         assert!(!walk.moving(now + BOG_STEP));
+    }
+
+    #[test]
+    fn sprinting_speeds_up_steps_drains_energy_and_recharges() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        let now = Instant::now();
+        let mut walk = Walk::new(&world, now);
+        walk.set_sprint(true, now);
+        let from = world.hero;
+        world.hero = from.step(Dir::Right);
+        walk.start_hero(from, false, &world, now);
+        assert_eq!(walk.duration, SPRINT_STEP);
+        assert!(walk.is_sprinting(now));
+        assert!(walk.sprint_energy(now) < MAX_SPRINT_ENERGY);
+
+        // Once the step ends and time passes, sprint energy recharges back to full.
+        let later = now + SPRINT_STEP + Duration::from_secs(2);
+        assert!(!walk.is_sprinting(later));
+        assert_eq!(walk.sprint_energy(later), MAX_SPRINT_ENERGY);
     }
 }
