@@ -57,10 +57,22 @@ pub fn fight_sensibly(battle: &mut Battle, hero: &mut Hero) {
         }
         let big_move = matches!(
             battle.intent,
-            Intent::Heavy | Intent::Pounce | Intent::Steal | Intent::Song | Intent::Warp | Intent::Erupt | Intent::Shell | Intent::Burrow | Intent::Lightning
+            Intent::Heavy
+                | Intent::Pounce
+                | Intent::Steal
+                | Intent::Song
+                | Intent::Warp
+                | Intent::Erupt
+                | Intent::Shell
+                | Intent::Burrow
+                | Intent::Lightning
         );
         let action = if !battle.can_attack(hero) {
-            if battle.can_advance() { Action::Advance } else { Action::Defend }
+            if battle.can_advance() {
+                Action::Advance
+            } else {
+                Action::Defend
+            }
         } else if hero.hp * 100 < hero.max_hp * 35 && battle.can_use_potion(hero) {
             Action::Potion
         } else if big_move {
@@ -135,7 +147,11 @@ mod tests {
             let (mut low, mut high) = (0.5_f32, 6.0_f32);
             for _ in 0..7 {
                 let mid = (low + high) / 2.0;
-                if win_rate(level, spawn(mid)) > 60 { low = mid } else { high = mid }
+                if win_rate(level, spawn(mid)) > 60 {
+                    low = mid
+                } else {
+                    high = mid
+                }
             }
             let hp = (low + high) / 2.0;
             println!(

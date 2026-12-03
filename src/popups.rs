@@ -75,14 +75,7 @@ pub struct Popups {
 impl Default for Popups {
     fn default() -> Self {
         let now = Instant::now();
-        Popups {
-            list: Vec::new(),
-            started_at: now,
-            from_distance: 2.0,
-            to_distance: 2.0,
-            moved_at: now,
-            ended_at: None,
-        }
+        Popups { list: Vec::new(), started_at: now, from_distance: 2.0, to_distance: 2.0, moved_at: now, ended_at: None }
     }
 }
 
@@ -145,9 +138,7 @@ impl Popups {
         if (self.to_distance - current as f32).abs() > 0.01 {
             return current as f32;
         }
-        let t = now
-            .checked_duration_since(self.moved_at)
-            .map_or(1.0, |d| (d.as_secs_f32() / MOVE_DURATION.as_secs_f32()).clamp(0.0, 1.0));
+        let t = now.checked_duration_since(self.moved_at).map_or(1.0, |d| (d.as_secs_f32() / MOVE_DURATION.as_secs_f32()).clamp(0.0, 1.0));
         let eased = 1.0 - (1.0 - t).powi(3);
         self.from_distance + (self.to_distance - self.from_distance) * eased
     }
@@ -166,9 +157,8 @@ impl Popups {
     /// Whether `target`'s sprite should be drawn white right now: it blinks on and off.
     pub fn flashing(&self, target: Target, now: Instant) -> bool {
         self.list.iter().filter(|p| p.hit.target == target).any(|p| {
-            now.checked_duration_since(p.start).is_some_and(|elapsed| {
-                elapsed < FLASH_DURATION && (elapsed.as_millis() / FLASH_BLINK.as_millis()).is_multiple_of(2)
-            })
+            now.checked_duration_since(p.start)
+                .is_some_and(|elapsed| elapsed < FLASH_DURATION && (elapsed.as_millis() / FLASH_BLINK.as_millis()).is_multiple_of(2))
         })
     }
 
@@ -211,11 +201,7 @@ impl Popups {
             };
             let t = elapsed.as_secs_f32() / RECOIL_DURATION.as_secs_f32();
             if t < 1.0 {
-                let kick = if p.hit.critical || matches!(p.hit.kind, HitKind::Power | HitKind::Burst) {
-                    16.0
-                } else {
-                    10.0
-                };
+                let kick = if p.hit.critical || matches!(p.hit.kind, HitKind::Power | HitKind::Burst) { 16.0 } else { 10.0 };
                 best = best.max((1.0 - t).powi(2) * kick);
             }
         }
@@ -257,12 +243,7 @@ impl Popups {
             .filter_map(|p| {
                 let elapsed = now.checked_duration_since(p.start)?;
                 let progress = elapsed.as_secs_f32() / EFFECT_DURATION.as_secs_f32();
-                (progress < 1.0).then_some(ActiveEffect {
-                    target: p.hit.target,
-                    kind: p.hit.kind,
-                    critical: p.hit.critical,
-                    progress,
-                })
+                (progress < 1.0).then_some(ActiveEffect { target: p.hit.target, kind: p.hit.kind, critical: p.hit.critical, progress })
             })
             .collect()
     }
@@ -276,11 +257,7 @@ impl Popups {
                 let progress = elapsed.as_secs_f32() / LIFETIME.as_secs_f32();
                 (progress < 1.0).then(|| ActiveNumber {
                     target: p.hit.target,
-                    text: if p.hit.critical {
-                        format!("{}!", p.hit.damage)
-                    } else {
-                        p.hit.damage.to_string()
-                    },
+                    text: if p.hit.critical { format!("{}!", p.hit.damage) } else { p.hit.damage.to_string() },
                     color: if p.hit.critical {
                         CRITICAL_DAMAGE
                     } else if p.hit.kind == HitKind::Bleed {

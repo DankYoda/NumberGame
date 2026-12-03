@@ -152,7 +152,18 @@ impl<Message> canvas::Program<Message> for BattleStage {
             let monster_cx = cx + half_gap + self.monster_lunge + self.monster_recoil;
 
             // Ground distance ticks & range highlight between combatants.
-            draw_distance_markers(frame, cx, ground_y, min_half_gap, step_gap, hero_cx, monster_cx, self.distance, self.in_reach, self.ranged_weapon);
+            draw_distance_markers(
+                frame,
+                cx,
+                ground_y,
+                min_half_gap,
+                step_gap,
+                hero_cx,
+                monster_cx,
+                self.distance,
+                self.in_reach,
+                self.ranged_weapon,
+            );
 
             // Idle vertical bob.
             let hero_alive = self.outcome != Some(Outcome::Lost);
@@ -185,7 +196,10 @@ impl<Message> canvas::Program<Message> for BattleStage {
                 draw_enraged_aura(frame, monster_cx, ground_y - sprite_span * 0.48, self.elapsed);
             } else if self.monster_elite && monster_alive {
                 let pulse = 0.25 + 0.12 * (self.elapsed * 4.0).sin();
-                frame.fill(&Path::circle(Point::new(monster_cx, ground_y - sprite_span * 0.48), sprite_span * 0.56), Color { a: pulse, ..rgb(0xd946ef) });
+                frame.fill(
+                    &Path::circle(Point::new(monster_cx, ground_y - sprite_span * 0.48), sprite_span * 0.56),
+                    Color { a: pulse, ..rgb(0xd946ef) },
+                );
             }
 
             // 5. Hero sprite + dynamic battle pose (attack lean, braced crouch, or stride) + front buffs.
@@ -284,7 +298,17 @@ impl<Message> canvas::Program<Message> for BattleStage {
         });
 
         // 9. Unshaken top overlay pills (zone/arena name + distance status) & crisp stage border.
-        draw_stage_hud(&mut frame, self.zone, self.arena_wave, self.distance, &self.monster_name, self.in_reach, self.ranged_weapon, self.outcome, w);
+        draw_stage_hud(
+            &mut frame,
+            self.zone,
+            self.arena_wave,
+            self.distance,
+            &self.monster_name,
+            self.in_reach,
+            self.ranged_weapon,
+            self.outcome,
+            w,
+        );
         draw_stage_border(&mut frame, w, h);
 
         vec![frame.into_geometry()]
@@ -337,7 +361,13 @@ struct Hills {
 }
 
 /// Rolling pixel hill ridge across the width.
-fn pixel_hills(frame: &mut Frame, w: f32, ground_y: f32, Hills { height: base_height, roll: amp, tightness: freq, phase }: Hills, color: Color) {
+fn pixel_hills(
+    frame: &mut Frame,
+    w: f32,
+    ground_y: f32,
+    Hills { height: base_height, roll: amp, tightness: freq, phase }: Hills,
+    color: Color,
+) {
     let cols = (w / BG_PX).ceil() as i32;
     for col in 0..cols {
         let x = col as f32 * BG_PX;
@@ -357,7 +387,14 @@ struct Peaks {
 }
 
 /// Jagged pixel mountain peaks across the width.
-fn pixel_peaks(frame: &mut Frame, w: f32, ground_y: f32, Peaks { base: base_h, rise: peak_h, spacing: period, phase }: Peaks, rock: Color, snow: Option<Color>) {
+fn pixel_peaks(
+    frame: &mut Frame,
+    w: f32,
+    ground_y: f32,
+    Peaks { base: base_h, rise: peak_h, spacing: period, phase }: Peaks,
+    rock: Color,
+    snow: Option<Color>,
+) {
     let cols = (w / BG_PX).ceil() as i32;
     for col in 0..cols {
         let x = col as f32 * BG_PX;
@@ -503,7 +540,9 @@ fn backdrop_sunken_ruins(frame: &mut Frame, w: f32, h: f32, ground_y: f32, _t: f
 
     // Ruined stone arches and broken columns in the background.
     let (stone, dark, moss) = (rgb(0x75706b), rgb(0x54504c), rgb(0x5d733c));
-    for &(frac, col_h, broken_top) in &[(0.10, 74.0, false), (0.24, 62.0, true), (0.52, 46.0, true), (0.76, 78.0, false), (0.90, 56.0, true)] {
+    for &(frac, col_h, broken_top) in
+        &[(0.10, 74.0, false), (0.24, 62.0, true), (0.52, 46.0, true), (0.76, 78.0, false), (0.90, 56.0, true)]
+    {
         let x = w * frac;
         frame.fill_rectangle(Point::new(x, ground_y - col_h), Size::new(20.0, col_h), stone);
         frame.fill_rectangle(Point::new(x + 16.0, ground_y - col_h), Size::new(4.0, col_h), dark);
@@ -837,7 +876,11 @@ fn backdrop_rustworks(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32) 
     frame.fill_rectangle(Point::new(0.0, ground_y - 40.0), Size::new(w, 8.0), rgb(0x5e4a3c));
     frame.fill_rectangle(Point::new(0.0, ground_y - 24.0), Size::new(w, 6.0), rgb(0x4a3a2e));
     let puff = (t * 0.8).fract();
-    frame.fill_rectangle(Point::new(w * 0.64, ground_y - 48.0 - puff * 30.0), Size::new(14.0 + puff * 20.0, 8.0), rgba(0xe7e5e4, 0.25 * (1.0 - puff)));
+    frame.fill_rectangle(
+        Point::new(w * 0.64, ground_y - 48.0 - puff * 30.0),
+        Size::new(14.0 + puff * 20.0, 8.0),
+        rgba(0xe7e5e4, 0.25 * (1.0 - puff)),
+    );
     // Riveted iron floor.
     frame.fill_rectangle(Point::new(0.0, ground_y), Size::new(w, h - ground_y), rgb(0x5b5049));
     for i in 0..10 {
@@ -1179,8 +1222,12 @@ fn draw_effect(frame: &mut Frame, effect: ActiveEffect, hero_mid: Point, monster
                 b.move_to(p0);
                 b.quadratic_curve_to(ctrl, cur);
             });
-            frame.stroke(&slash, Stroke::default().with_color(Color { a: alpha * 0.45, ..color }).with_width(if power { 12.0 } else { 8.0 }));
-            frame.stroke(&slash, Stroke::default().with_color(Color { a: alpha, ..Color::WHITE }).with_width(if power { 4.5 } else { 3.0 }));
+            frame.stroke(
+                &slash,
+                Stroke::default().with_color(Color { a: alpha * 0.45, ..color }).with_width(if power { 12.0 } else { 8.0 }),
+            );
+            frame
+                .stroke(&slash, Stroke::default().with_color(Color { a: alpha, ..Color::WHITE }).with_width(if power { 4.5 } else { 3.0 }));
 
             // Impact sparks.
             let count = if power { 6 } else { 4 };
@@ -1235,10 +1282,7 @@ fn draw_effect(frame: &mut Frame, effect: ActiveEffect, hero_mid: Point, monster
         }
         HitKind::Burst => {
             let radius = 14.0 + t * 56.0;
-            frame.stroke(
-                &Path::circle(monster_mid, radius),
-                Stroke::default().with_color(rgba(0xf97316, alpha * 0.85)).with_width(6.0),
-            );
+            frame.stroke(&Path::circle(monster_mid, radius), Stroke::default().with_color(rgba(0xf97316, alpha * 0.85)).with_width(6.0));
             frame.stroke(
                 &Path::circle(target_pt, 10.0 + t * 34.0),
                 Stroke::default().with_color(rgba(0xfacc15, alpha * 0.85)).with_width(4.0),

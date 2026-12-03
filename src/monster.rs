@@ -159,6 +159,8 @@ pub fn bestiary() -> &'static [Template] {
     &BESTIARY
 }
 
+// One monster per row, so they're easy to compare at a glance.
+#[rustfmt::skip]
 const BESTIARY: [Template; 26] = [
     Template { name: "Goblin", hp: 30, attack: 7, armor: 0.0, speed: 12, xp: 10, gold: 12, attack_name: "Stab", heavy_name: "Frenzied Stab", quirk: Quirk::Thief },
     Template { name: "Skeleton", hp: 36, attack: 8, armor: 2.0, speed: 9, xp: 12, gold: 8, attack_name: "Rusty Slash", heavy_name: "Bone Crush", quirk: Quirk::Brittle },
@@ -330,7 +332,11 @@ impl Monster {
     pub fn quirk_summary(&self) -> String {
         let quirks: Vec<&str> = std::iter::once(self.quirk).chain(self.extra.iter().copied()).map(Quirk::description).collect();
         let quirks = quirks.join(" · ");
-        if self.phase > 0 { format!("Phase {} of 3 · {quirks}", self.phase) } else { quirks }
+        if self.phase > 0 {
+            format!("Phase {} of 3 · {quirks}", self.phase)
+        } else {
+            quirks
+        }
     }
 
     /// Gold dropped on defeat: its average, give or take 25%.

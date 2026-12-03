@@ -207,7 +207,11 @@ impl Hero {
 
     /// The bestiary counts ordinary monsters (elites included) by kind, and bosses by name.
     fn bestiary_key(monster: &Monster) -> &str {
-        if monster.boss || monster.phase > 0 { &monster.name } else { monster.species }
+        if monster.boss || monster.phase > 0 {
+            &monster.name
+        } else {
+            monster.species
+        }
     }
 
     /// The currently active shrine blessing, if any battles remain on it.
@@ -511,7 +515,24 @@ mod tests {
     }
 
     fn bare_hero() -> Hero {
-        Hero { gender: Gender::Male, level: 1, xp: 0, max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new(), gold: 0, pack: Pack::default(), poison: 0, cooled: 0, arena_best: 0, blessing: None, bestiary: BTreeMap::new() }
+        Hero {
+            gender: Gender::Male,
+            level: 1,
+            xp: 0,
+            max_hp: 60,
+            hp: 60,
+            weapon: None,
+            armor: None,
+            helmet: None,
+            bag: Vec::new(),
+            gold: 0,
+            pack: Pack::default(),
+            poison: 0,
+            cooled: 0,
+            arena_best: 0,
+            blessing: None,
+            bestiary: BTreeMap::new(),
+        }
     }
 
     #[test]

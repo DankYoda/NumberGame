@@ -254,7 +254,11 @@ impl Walk {
         self.duration = if self.sliding {
             SLIDE_TILE * tiles
         } else if self.sprinting_step {
-            if world.mired() { BOG_SPRINT_STEP } else { SPRINT_STEP }
+            if world.mired() {
+                BOG_SPRINT_STEP
+            } else {
+                SPRINT_STEP
+            }
         } else if world.mired() {
             BOG_STEP
         } else {
@@ -311,15 +315,7 @@ impl Walk {
 
     /// Where to draw each of [`World::roamers`], in the same order.
     pub fn roamers(&self, world: &World, now: Instant) -> Vec<Glide> {
-        world
-            .roamers
-            .iter()
-            .map(|roamer| {
-                self.roamers
-                    .get(&roamer.id)
-                    .map_or_else(|| Glide::at(roamer.pos), |g| g.at(now))
-            })
-            .collect()
+        world.roamers.iter().map(|roamer| self.roamers.get(&roamer.id).map_or_else(|| Glide::at(roamer.pos), |g| g.at(now))).collect()
     }
 }
 

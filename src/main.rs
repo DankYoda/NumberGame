@@ -11,12 +11,12 @@ mod png;
 mod popups;
 mod save;
 mod shop;
+mod sprites;
 mod stage;
 mod status;
-mod sprites;
 mod tiles;
-mod walk;
 mod ui;
+mod walk;
 mod world;
 
 use ui::Game;

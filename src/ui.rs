@@ -1,19 +1,19 @@
-use iced::widget::{button, column, container, progress_bar, row, scrollable, space, text, Column};
-use iced::time::{self, Duration, Instant};
 use iced::keyboard::{self, key::Named, Key};
+use iced::time::{self, Duration, Instant};
+use iced::widget::{button, column, container, progress_bar, row, scrollable, space, text, Column};
 use iced::widget::{opaque, responsive, sensor, stack};
 use iced::{Center, Color, Element, Fill, Subscription, Theme};
 
 use crate::arena;
-use crate::dialogue::Dialogue;
-use crate::notices::Notices;
 use crate::battle::{
-    Action, HEX_WEAKEN, Battle, Outcome, ATTACK_STAMINA_GAIN, BRACE_BONUS, DEFEND_STAMINA_GAIN, MAX_STAMINA, POWER_ATTACK_ACCURACY,
+    Action, Battle, Outcome, ATTACK_STAMINA_GAIN, BRACE_BONUS, DEFEND_STAMINA_GAIN, HEX_WEAKEN, MAX_STAMINA, POWER_ATTACK_ACCURACY,
     POWER_ATTACK_COST, POWER_ATTACK_MULTIPLIER, RETREAT_COST,
 };
+use crate::dialogue::Dialogue;
 use crate::gear::{Item, Rarity, Slot};
 use crate::hero::{Blessing, GearSpot, Gender, Hero, Stats, BLESSING_BATTLES, HP_PER_LEVEL, POISON_STEP, STRENGTH_PER_LEVEL};
 use crate::monster::{self, Intent, HEART};
+use crate::notices::Notices;
 use crate::popups::Popups;
 use crate::save::{SaveData, SaveStore, SlotState, SLOT_COUNT};
 use crate::shop::{sell_price, temper_price, Supply, MAX_CARRY, SALVE_PRICE, SALVE_STEPS, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
@@ -86,7 +86,10 @@ pub enum Message {
     StudyOldMap,
     NewGame,
     /// Open the character creator to start a fresh hero in `slot`.
-    OpenNewHero { slot: usize, carry_bank: u32 },
+    OpenNewHero {
+        slot: usize,
+        carry_bank: u32,
+    },
     /// Pick Male or Female on the character creator.
     SelectGender(Gender),
     /// Pick which save slot a brand-new adventure writes to.
@@ -117,22 +120,37 @@ pub enum Message {
 
 pub enum Screen {
     /// Start screen showing the save slots.
-    Title { confirm_delete: Option<usize> },
+    Title {
+        confirm_delete: Option<usize>,
+    },
     /// Character creation: pick Male or Female before entering Eldmere.
-    NewHero { slot: usize, gender: Gender, carry_bank: u32, can_go_back: bool },
+    NewHero {
+        slot: usize,
+        gender: Gender,
+        carry_bank: u32,
+        can_go_back: bool,
+    },
     /// Walking around the map.
     World,
     /// Pause, save, and load menu opened with Escape.
-    Menu { confirm_delete: Option<usize>, status: Option<(String, bool)> },
+    Menu {
+        confirm_delete: Option<usize>,
+        status: Option<(String, bool)>,
+    },
     /// Inside the inn or the shop.
     Inside(Building),
     /// Looking through the bag while out in the world.
     Bag,
     /// Looking at the world map. `travel` is true when the hero is at a waystone and can travel;
     /// `cursor` is which lit waystone is chosen.
-    Map { travel: bool, cursor: usize },
+    Map {
+        travel: bool,
+        cursor: usize,
+    },
     /// Reading the controls. `from_menu` returns to the pause menu on close.
-    Help { from_menu: bool },
+    Help {
+        from_menu: bool,
+    },
     /// A villager is talking, or the hero is looking at something. The map stays on screen.
     Talking(Dialogue),
     Battle(Box<Battle>),
@@ -248,7 +266,10 @@ impl Game {
             Message::Leave => {
                 if matches!(self.screen, Screen::Inside(_)) {
                     if matches!(self.screen, Screen::Inside(Building::Arena)) && self.arena_streak > 0 {
-                        self.notices.push(format!("You leave the Pit after {} waves to the cheers of the crowd.", self.arena_streak), Instant::now());
+                        self.notices.push(
+                            format!("You leave the Pit after {} waves to the cheers of the crowd.", self.arena_streak),
+                            Instant::now(),
+                        );
                     }
                     self.arena_streak = 0;
                     self.screen = Screen::World;
@@ -266,13 +287,11 @@ impl Game {
                     self.autosave();
                 }
             }
-            Message::OpenHelp => {
-                match self.screen {
-                    Screen::World => self.screen = Screen::Help { from_menu: false },
-                    Screen::Menu { .. } => self.screen = Screen::Help { from_menu: true },
-                    _ => {}
-                }
-            }
+            Message::OpenHelp => match self.screen {
+                Screen::World => self.screen = Screen::Help { from_menu: false },
+                Screen::Menu { .. } => self.screen = Screen::Help { from_menu: true },
+                _ => {}
+            },
             Message::CloseHelp => {
                 if let Screen::Help { from_menu } = self.screen {
                     self.screen = if from_menu {
@@ -352,19 +371,25 @@ impl Game {
                             let (boss_zone, boss_name) = (battle.boss, battle.monster.name.clone());
                             let found = std::mem::take(&mut battle.loot);
                             let names: Vec<String> = found.iter().map(|item| item.name().to_string()).collect();
-                            self.notices.push(format!(
-                                "Defeated the {}: +{} XP, +{} gold. Found {}.",
-                                battle.monster.name,
-                                battle.monster.xp,
-                                battle.gold,
-                                names.join(" and ")
-                            ), Instant::now());
+                            self.notices.push(
+                                format!(
+                                    "Defeated the {}: +{} XP, +{} gold. Found {}.",
+                                    battle.monster.name,
+                                    battle.monster.xp,
+                                    battle.gold,
+                                    names.join(" and ")
+                                ),
+                                Instant::now(),
+                            );
                             self.hero.bag.extend(found);
                             if self.hero.record_defeat(&battle.monster) {
                                 self.notices.push(format!("New bestiary entry: {}.", battle.monster.name), Instant::now());
                             }
                             for level in self.hero.gain_xp(battle.monster.xp) {
-                                self.notices.push(format!("Level up! You reached level {level} (+{HP_PER_LEVEL} max HP, +{STRENGTH_PER_LEVEL} ATK)."), Instant::now());
+                                self.notices.push(
+                                    format!("Level up! You reached level {level} (+{HP_PER_LEVEL} max HP, +{STRENGTH_PER_LEVEL} ATK)."),
+                                    Instant::now(),
+                                );
                             }
                             self.hero.gold += battle.gold;
                             self.hero.pack = std::mem::take(&mut battle.pack); // unused supplies come along
@@ -475,20 +500,11 @@ impl Game {
                 self.popups.clear();
                 self.arena_streak = 0;
                 self.refresh_slots();
-                self.screen = Screen::NewHero {
-                    slot: self.active_slot,
-                    gender: self.hero.gender,
-                    carry_bank: self.bank,
-                    can_go_back: true,
-                };
+                self.screen =
+                    Screen::NewHero { slot: self.active_slot, gender: self.hero.gender, carry_bank: self.bank, can_go_back: true };
             }
             Message::OpenNewHero { slot, carry_bank } => {
-                self.screen = Screen::NewHero {
-                    slot: slot.min(SLOT_COUNT - 1),
-                    gender: Gender::Male,
-                    carry_bank,
-                    can_go_back: true,
-                };
+                self.screen = Screen::NewHero { slot: slot.min(SLOT_COUNT - 1), gender: Gender::Male, carry_bank, can_go_back: true };
             }
             Message::SelectGender(gender) => {
                 if let Screen::NewHero { gender: chosen, .. } = &mut self.screen {
@@ -590,10 +606,7 @@ impl Game {
             Message::RoamTick(now) => {
                 if matches!(self.screen, Screen::World) {
                     self.now = now;
-                    let elapsed_ms = now
-                        .saturating_duration_since(self.last_roam_tick)
-                        .min(Duration::from_millis(200))
-                        .as_millis() as u32;
+                    let elapsed_ms = now.saturating_duration_since(self.last_roam_tick).min(Duration::from_millis(200)).as_millis() as u32;
                     self.last_roam_tick = now;
                     let sprinting = self.walk.is_sprinting(now);
                     let event = self.world.tick_roamers(elapsed_ms, self.hero.level, sprinting, &mut rand::rng());
@@ -670,7 +683,9 @@ impl Game {
             Event::Waystone { newly_lit } => {
                 if newly_lit {
                     self.notices.push(
-                        "You touch the waystone and its runes flare blue. From any lit waystone, you can now travel here.".to_string(), Instant::now());
+                        "You touch the waystone and its runes flare blue. From any lit waystone, you can now travel here.".to_string(),
+                        Instant::now(),
+                    );
                     self.autosave();
                 }
                 self.open_map();
@@ -728,10 +743,7 @@ impl Game {
             Event::UseShrine(blessing) => {
                 let now = Instant::now();
                 self.hero.grant_blessing(blessing);
-                self.notices.push(
-                    format!("{}! {} ({BLESSING_BATTLES} battles).", blessing.name(), blessing.description()),
-                    now,
-                );
+                self.notices.push(format!("{}! {} ({BLESSING_BATTLES} battles).", blessing.name(), blessing.description()), now);
                 self.autosave();
             }
         }
@@ -898,9 +910,10 @@ impl Game {
             Screen::NewHero { slot, gender, carry_bank, can_go_back } => {
                 Some((new_hero_view(*slot, *gender, *carry_bank, *can_go_back, &self.slots), MENU_WIDTH))
             }
-            Screen::Menu { confirm_delete, status } => {
-                Some((pause_menu_view(&self.hero, self.world.zone, self.active_slot, &self.slots, *confirm_delete, status.as_ref()), MENU_WIDTH))
-            }
+            Screen::Menu { confirm_delete, status } => Some((
+                pause_menu_view(&self.hero, self.world.zone, self.active_slot, &self.slots, *confirm_delete, status.as_ref()),
+                MENU_WIDTH,
+            )),
             Screen::Bag => Some((bag_view(&self.hero, self.wins), MENU_WIDTH)),
             Screen::Help { .. } => Some((help_view(), MENU_WIDTH)),
             Screen::Inside(Building::Inn) => Some((inn_view(self.world.zone, &self.hero, self.wins), MENU_WIDTH)),
@@ -908,7 +921,9 @@ impl Game {
             Screen::Inside(Building::Forge) => Some((forge_view(self.world.zone, &self.hero), MENU_WIDTH)),
             Screen::Inside(Building::Arena) => Some((arena_view(self.world.zone, &self.hero, self.arena_streak), MENU_WIDTH)),
             Screen::Inside(Building::Bank) => Some((bank_view(self.world.zone, &self.hero, self.bank), MENU_WIDTH)),
-            Screen::Inside(Building::Library) => Some((library_view(self.world.zone, &self.hero, self.world.mirrormere_found()), MENU_WIDTH)),
+            Screen::Inside(Building::Library) => {
+                Some((library_view(self.world.zone, &self.hero, self.world.mirrormere_found()), MENU_WIDTH))
+            }
             Screen::Ending => Some((ending_view(&self.hero, self.wins, self.bank), MENU_WIDTH)),
             Screen::Map { travel, cursor } => Some((map_view(&self.world, *travel, *cursor), MAP_MENU_WIDTH)),
             _ => None,
@@ -921,10 +936,11 @@ impl Game {
         };
         // The world map runs right to the edges of the window; other screens get a margin.
         let padding = if matches!(self.screen, Screen::Battle(_)) { 20 } else { 0 };
-        let page = container(content).padding(padding).width(Fill).height(Fill).style(|_| container::Style {
-            background: Some(Color::from_rgb8(0x12, 0x0f, 0x11).into()),
-            ..container::Style::default()
-        });
+        let page = container(content)
+            .padding(padding)
+            .width(Fill)
+            .height(Fill)
+            .style(|_| container::Style { background: Some(Color::from_rgb8(0x12, 0x0f, 0x11).into()), ..container::Style::default() });
         match menu {
             Some((menu, max_width)) => stack![page, overlay(menu, max_width)].into(),
             None => page.into(),
@@ -1080,10 +1096,12 @@ fn overlay<'a>(menu: Element<'a, Message>, max_width: f32) -> Element<'a, Messag
         border: iced::Border { color: Color::from_rgb8(0x8c, 0x6f, 0x47), width: 2.0, radius: 10.0.into() },
         ..container::Style::default()
     });
-    let scrim = container(card).padding(40).width(Fill).height(Fill).center_x(Fill).style(|_| container::Style {
-        background: Some(Color { a: 0.45, ..Color::BLACK }.into()),
-        ..container::Style::default()
-    });
+    let scrim = container(card)
+        .padding(40)
+        .width(Fill)
+        .height(Fill)
+        .center_x(Fill)
+        .style(|_| container::Style { background: Some(Color { a: 0.45, ..Color::BLACK }.into()), ..container::Style::default() });
     opaque(scrim)
 }
 
@@ -1093,7 +1111,15 @@ fn world_view<'a>(game: &'a Game, talk: Option<&'a Dialogue>, show_hud: bool) ->
     let (hero, world, notices, walk, now) = (&game.hero, &game.world, &game.notices, &game.walk, game.now);
     let elapsed = now.saturating_duration_since(game.started_at).as_secs_f32();
     if !show_hud {
-        let map = MapView::gliding(world, sprites::hero_facing(hero, world.facing), walk.hero(world, now), false, walk.roamers(world, now), elapsed).view();
+        let map = MapView::gliding(
+            world,
+            sprites::hero_facing(hero, world.facing),
+            walk.hero(world, now),
+            false,
+            walk.roamers(world, now),
+            elapsed,
+        )
+        .view();
         return sensor(map).on_show(Message::MapResized).on_resize(Message::MapResized).into();
     }
     let danger: Element<'_, Message> = match world.wilds() {
@@ -1112,22 +1138,36 @@ fn world_view<'a>(game: &'a Game, talk: Option<&'a Dialogue>, show_hud: bool) ->
     let hp_color = hp_bar_color(ratio);
     let mut place = column![text(world.place_name()).size(22).color(Color::WHITE), danger].spacing(2);
     if world.mired() {
-        place = place.push(text("Wading through bog: slow going while monsters close in").size(12).color(Color::from_rgb8(0xc0, 0x8a, 0x4a)));
+        place =
+            place.push(text("Wading through bog: slow going while monsters close in").size(12).color(Color::from_rgb8(0xc0, 0x8a, 0x4a)));
     }
     if world.scorching() {
-        place = place.push(text("Scorching ash: every step burns you. The cinder road is cool.").size(12).color(Color::from_rgb8(0xf9, 0x73, 0x16)));
+        place = place
+            .push(text("Scorching ash: every step burns you. The cinder road is cool.").size(12).color(Color::from_rgb8(0xf9, 0x73, 0x16)));
     }
     if world.on_mirror() {
-        place = place.push(text("Mirror glass: left and right are swapped while you stand on it.").size(12).color(Color::from_rgb8(0xc7, 0xd2, 0xfe)));
+        place = place.push(
+            text("Mirror glass: left and right are swapped while you stand on it.").size(12).color(Color::from_rgb8(0xc7, 0xd2, 0xfe)),
+        );
     }
     if world.in_quicksand() {
-        place = place.push(text("Quicksand: it drags you toward the middle. Keep walking to get out.").size(12).color(Color::from_rgb8(0xd9, 0xa5, 0x5c)));
+        place = place.push(
+            text("Quicksand: it drags you toward the middle. Keep walking to get out.").size(12).color(Color::from_rgb8(0xd9, 0xa5, 0x5c)),
+        );
     }
     if hero.poison > 0 {
-        place = place.push(text(format!("Poisoned: {} more steps. Rest at an inn to cure it.", hero.poison)).size(12).color(Color::from_rgb8(0x84, 0xcc, 0x16)));
+        place = place.push(
+            text(format!("Poisoned: {} more steps. Rest at an inn to cure it.", hero.poison))
+                .size(12)
+                .color(Color::from_rgb8(0x84, 0xcc, 0x16)),
+        );
     }
     if hero.cooled > 0 && world.scorching() {
-        place = place.push(text(format!("Cooling salve: the ash can't burn you ({} steps left).", hero.cooled)).size(12).color(Color::from_rgb8(0x7d, 0xd3, 0xfc)));
+        place = place.push(
+            text(format!("Cooling salve: the ash can't burn you ({} steps left).", hero.cooled))
+                .size(12)
+                .color(Color::from_rgb8(0x7d, 0xd3, 0xfc)),
+        );
     }
     if let Some((blessing, left)) = hero.blessing {
         let color = match blessing {
@@ -1137,7 +1177,8 @@ fn world_view<'a>(game: &'a Game, talk: Option<&'a Dialogue>, show_hud: bool) ->
             Blessing::Wind => Color::from_rgb8(0x38, 0xbd, 0xf8),
         };
         let fights = if left == 1 { "1 battle" } else { &format!("{left} battles") };
-        place = place.push(text(format!("Blessing of {}: {} ({fights} left)", blessing.short_name(), blessing.description())).size(12).color(color));
+        place = place
+            .push(text(format!("Blessing of {}: {} ({fights} left)", blessing.short_name(), blessing.description())).size(12).color(color));
     }
     if world.zone.windy() {
         let (steps, dir) = world.next_gust();
@@ -1175,7 +1216,11 @@ fn world_view<'a>(game: &'a Game, talk: Option<&'a Dialogue>, show_hud: bool) ->
         progress_bar(0.0..=hero.max_hp as f32, hero.hp as f32).girth(8).length(180).style(rpg_bar(hp_color)),
         text(format!("XP {}/{xp_needed}", hero.xp)).size(12).color(Color::from_rgb8(0xe2, 0xd9, 0xc8)),
         progress_bar(0.0..=xp_needed as f32, hero.xp as f32).girth(6).length(180).style(rpg_bar(Color::from_rgb8(0x3b, 0x82, 0xf6))),
-        text(sprint_label).size(11).color(if sprint_exhausted { Color::from_rgb8(0xf8, 0x71, 0x71) } else { Color::from_rgb8(0xfd, 0xe6, 0x8a) }),
+        text(sprint_label).size(11).color(if sprint_exhausted {
+            Color::from_rgb8(0xf8, 0x71, 0x71)
+        } else {
+            Color::from_rgb8(0xfd, 0xe6, 0x8a)
+        }),
         progress_bar(0.0..=MAX_SPRINT_ENERGY, sprint_energy).girth(5).length(180).style(rpg_bar(sprint_color)),
     ]
     .spacing(4)
@@ -1191,7 +1236,15 @@ fn world_view<'a>(game: &'a Game, talk: Option<&'a Dialogue>, show_hud: bool) ->
     // What just happened shows briefly in the top-left corner.
     let notices = Column::with_children(notices.shown(now).into_iter().map(|(line, alpha)| notice(line, alpha))).spacing(6);
     let mut map = stack![
-        MapView::gliding(world, sprites::hero_facing(hero, world.facing), walk.hero(world, now), walk.is_sprinting(now), walk.roamers(world, now), elapsed).view(),
+        MapView::gliding(
+            world,
+            sprites::hero_facing(hero, world.facing),
+            walk.hero(world, now),
+            walk.is_sprinting(now),
+            walk.roamers(world, now),
+            elapsed
+        )
+        .view(),
         minimap,
         container(notices).padding(8),
     ];
@@ -1200,12 +1253,25 @@ fn world_view<'a>(game: &'a Game, talk: Option<&'a Dialogue>, show_hud: bool) ->
     map = match talk {
         Some(talk) => map.push(container(speech_box(talk, now)).padding(16).width(Fill).height(Fill).center_x(Fill).align_bottom(Fill)),
         None => map
-            .push(container(container(place).padding([6, 10]).style(hud_box)).padding(8).width(Fill).height(Fill).align_left(Fill).align_bottom(Fill))
-            .push(container(container(vitals).padding([6, 10]).style(hud_box)).padding(8).width(Fill).height(Fill).align_right(Fill).align_bottom(Fill)),
+            .push(
+                container(container(place).padding([6, 10]).style(hud_box))
+                    .padding(8)
+                    .width(Fill)
+                    .height(Fill)
+                    .align_left(Fill)
+                    .align_bottom(Fill),
+            )
+            .push(
+                container(container(vitals).padding([6, 10]).style(hud_box))
+                    .padding(8)
+                    .width(Fill)
+                    .height(Fill)
+                    .align_right(Fill)
+                    .align_bottom(Fill),
+            ),
     };
     // Exploring reveals whatever's on screen, so the world needs to know how much fits.
     let map = sensor(map).on_show(Message::MapResized).on_resize(Message::MapResized);
-
 
     map.into()
 }
@@ -1272,11 +1338,9 @@ fn hud_box(_: &Theme) -> container::Style {
 // ============================================================================
 
 fn title_view<'a>(slots: &'a [SlotState; SLOT_COUNT], confirm_delete: Option<usize>) -> Element<'a, Message> {
-    let header = column![
-        text("Eldmere").size(34),
-        text("Choose a save slot to continue your journey, or start a new adventure.").size(14),
-    ]
-    .spacing(4);
+    let header =
+        column![text("Eldmere").size(34), text("Choose a save slot to continue your journey, or start a new adventure.").size(14),]
+            .spacing(4);
 
     let cards = (0..SLOT_COUNT).map(|slot| slot_card(slot, &slots[slot], SlotCardMode::Title, false, confirm_delete == Some(slot)));
     let page = column![header, Column::with_children(cards).spacing(12)].spacing(18);
@@ -1297,21 +1361,15 @@ fn new_hero_view<'a>(
 
     let gender_card = |gender: Gender| -> Element<'a, Message> {
         let is_chosen = gender == selected;
-        let sprites = row![
-            sprites::hero_preview(gender, Dir::Down).view(6.0),
-            sprites::hero_preview(gender, Dir::Right).view(6.0),
-        ]
-        .spacing(12)
-        .align_y(Center);
+        let sprites = row![sprites::hero_preview(gender, Dir::Down).view(6.0), sprites::hero_preview(gender, Dir::Right).view(6.0),]
+            .spacing(12)
+            .align_y(Center);
         let badge = if is_chosen {
             text("Selected").size(13).color(GOLD)
         } else {
             text("Click to choose").size(13).color(Color::from_rgb8(0x9a, 0x9a, 0x9a))
         };
-        let card = column![sprites, text(gender.name()).size(20), badge]
-            .spacing(10)
-            .align_x(Center)
-            .width(Fill);
+        let card = column![sprites, text(gender.name()).size(20), badge].spacing(10).align_x(Center).width(Fill);
         button(container(card).padding([18, 14]).width(Fill))
             .width(Fill)
             .style(move |theme: &Theme, status| {
@@ -1353,13 +1411,9 @@ fn new_hero_view<'a>(
     .spacing(16);
 
     if carry_bank > 0 {
-        page = page.push(
-            panel(
-                text(format!("{carry_bank} gold from the Deepcoin Vault will wait for your new hero in Burrowdeep."))
-                    .size(14)
-                    .color(GOLD),
-            ),
-        );
+        page = page.push(panel(
+            text(format!("{carry_bank} gold from the Deepcoin Vault will wait for your new hero in Burrowdeep.")).size(14).color(GOLD),
+        ));
     }
 
     let start_label = if slots[slot].is_occupied() {
@@ -1367,21 +1421,15 @@ fn new_hero_view<'a>(
     } else {
         format!("Begin Adventure (Slot {})", slot + 1)
     };
-    page = page
-        .push(panel(
-            row![text("Save Slot").size(15), space::horizontal(), slot_picker]
-                .spacing(12)
-                .align_y(Center),
-        ))
-        .push(
-            row![
-                text("Use Left / Right arrows or click to choose, then press Enter to begin.").size(12),
-                space::horizontal(),
-                button(text(start_label).size(16)).padding([10, 24]).on_press(Message::StartNewHero),
-            ]
-            .spacing(12)
-            .align_y(Center),
-        );
+    page = page.push(panel(row![text("Save Slot").size(15), space::horizontal(), slot_picker].spacing(12).align_y(Center))).push(
+        row![
+            text("Use Left / Right arrows or click to choose, then press Enter to begin.").size(12),
+            space::horizontal(),
+            button(text(start_label).size(16)).padding([10, 24]).on_press(Message::StartNewHero),
+        ]
+        .spacing(12)
+        .align_y(Center),
+    );
 
     scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
 }
@@ -1413,15 +1461,9 @@ fn pause_menu_view<'a>(
                 button(text(format!("Save to Slot {}", active_slot + 1)).size(14))
                     .padding([8, 16])
                     .on_press(Message::SaveToSlot(active_slot)),
-                button(text("How to Play (H)").size(14))
-                    .padding([8, 16])
-                    .style(button::secondary)
-                    .on_press(Message::OpenHelp),
+                button(text("How to Play (H)").size(14)).padding([8, 16]).style(button::secondary).on_press(Message::OpenHelp),
                 space::horizontal(),
-                button(text("Title Screen").size(14))
-                    .padding([8, 16])
-                    .style(button::secondary)
-                    .on_press(Message::BackToTitle),
+                button(text("Title Screen").size(14)).padding([8, 16]).style(button::secondary).on_press(Message::BackToTitle),
             ]
             .spacing(10)
             .align_y(Center),
@@ -1436,7 +1478,8 @@ fn pause_menu_view<'a>(
         page = page.push(text(msg).size(14).color(color));
     }
 
-    let cards = (0..SLOT_COUNT).map(|slot| slot_card(slot, &slots[slot], SlotCardMode::InGame, slot == active_slot, confirm_delete == Some(slot)));
+    let cards =
+        (0..SLOT_COUNT).map(|slot| slot_card(slot, &slots[slot], SlotCardMode::InGame, slot == active_slot, confirm_delete == Some(slot)));
     page = page.push(text("Save Slots").size(18)).push(Column::with_children(cards).spacing(12));
     scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
 }
@@ -1447,26 +1490,17 @@ enum SlotCardMode {
     InGame,
 }
 
-fn slot_card<'a>(
-    slot: usize,
-    state: &'a SlotState,
-    mode: SlotCardMode,
-    is_active: bool,
-    confirming_delete: bool,
-) -> Element<'a, Message> {
+fn slot_card<'a>(slot: usize, state: &'a SlotState, mode: SlotCardMode, is_active: bool, confirming_delete: bool) -> Element<'a, Message> {
     let slot_tag = if is_active { format!("Slot {} (current)", slot + 1) } else { format!("Slot {}", slot + 1) };
     match state {
         SlotState::Empty => {
             let action: Element<'a, Message> = match mode {
-                SlotCardMode::Title => button(text("New Game").size(14))
-                    .padding([8, 18])
-                    .on_press(Message::OpenNewHero { slot, carry_bank: 0 })
-                    .into(),
-                SlotCardMode::InGame => button(text("Save here").size(13))
-                    .padding([8, 14])
-                    .style(button::secondary)
-                    .on_press(Message::SaveToSlot(slot))
-                    .into(),
+                SlotCardMode::Title => {
+                    button(text("New Game").size(14)).padding([8, 18]).on_press(Message::OpenNewHero { slot, carry_bank: 0 }).into()
+                }
+                SlotCardMode::InGame => {
+                    button(text("Save here").size(13)).padding([8, 14]).style(button::secondary).on_press(Message::SaveToSlot(slot)).into()
+                }
             };
             panel(
                 row![
@@ -1484,7 +1518,8 @@ fn slot_card<'a>(
             if matches!(mode, SlotCardMode::InGame) {
                 controls = controls.push(button(text("Overwrite").size(13)).padding([8, 14]).on_press(Message::SaveToSlot(slot)));
             }
-            controls = controls.push(button(text("Clear").size(13)).padding([8, 14]).style(button::danger).on_press(Message::DeleteSlot(slot)));
+            controls =
+                controls.push(button(text("Clear").size(13)).padding([8, 14]).style(button::danger).on_press(Message::DeleteSlot(slot)));
             panel(
                 row![
                     column![
@@ -1510,9 +1545,7 @@ fn slot_card<'a>(
             let details = column![
                 text(format!("{slot_tag} · Level {} · {}{title}", save.hero.level, save.hero.gender.name())).size(16),
                 text(format!("{} · {} battle(s) won · {bosses}", save.world.zone.name(), save.wins)).size(13),
-                text(format!("HP {}/{} · {}g{vault}", save.hero.hp, save.hero.max_hp, save.hero.gold))
-                    .size(12)
-                    .color(GOLD),
+                text(format!("HP {}/{} · {}g{vault}", save.hero.hp, save.hero.max_hp, save.hero.gold)).size(12).color(GOLD),
             ]
             .spacing(3)
             .width(Fill);
@@ -1545,11 +1578,7 @@ fn slot_card<'a>(
                 }
             };
 
-            panel(
-                row![sprites::hero_facing(&save.hero, Dir::Down).view(3.5), details, actions]
-                    .spacing(12)
-                    .align_y(Center),
-            )
+            panel(row![sprites::hero_facing(&save.hero, Dir::Down).view(3.5), details, actions].spacing(12).align_y(Center))
         }
     }
 }
@@ -1696,11 +1725,7 @@ fn inn_view<'a>(zone: Zone, hero: &'a Hero, wins: u32) -> Element<'a, Message> {
 }
 
 fn shop_view<'a>(zone: Zone, hero: &'a Hero) -> Element<'a, Message> {
-    let mut page = column![
-        building_header(Building::Shop, zone, hero),
-        text(Building::Shop.welcome(zone)).size(14),
-        supplies_panel(hero),
-    ];
+    let mut page = column![building_header(Building::Shop, zone, hero), text(Building::Shop.welcome(zone)).size(14), supplies_panel(hero),];
     if zone == Zone::Emberhold {
         page = page.push(salve_panel(hero));
     }
@@ -1754,8 +1779,7 @@ fn arena_view<'a>(zone: Zone, hero: &'a Hero, streak: u32) -> Element<'a, Messag
                 button(text(format!("Fight wave {wave} · purse {}g", arena::prize(wave))).size(14))
                     .padding([10, 20])
                     .on_press(Message::ArenaFight),
-                text("Each wave is tougher than the last. Lose a bout and you yield with 1 HP. Leave the Pit and the run ends.")
-                    .size(12),
+                text("Each wave is tougher than the last. Lose a bout and you yield with 1 HP. Leave the Pit and the run ends.").size(12),
             ]
             .spacing(8),
         ),
@@ -1826,7 +1850,11 @@ fn library_view<'a>(zone: Zone, hero: &'a Hero, mirrormere_found: bool) -> Eleme
                 vec![format!("Not yet recorded. Something crowned is said to wait in {}.", zone.name())]
             } else {
                 let kind = monster::bestiary().iter().find(|kind| kind.name == boss.species).expect("bosses are bestiary monsters");
-                let note = if boss.is_heart() { "Fights in three phases, borrowing tricks from all over Eldmere" } else { kind.quirk.description() };
+                let note = if boss.is_heart() {
+                    "Fights in three phases, borrowing tricks from all over Eldmere"
+                } else {
+                    kind.quirk.description()
+                };
                 vec![note.to_string(), format!("Guards: {} · Beaten {beaten} times", zone.name())]
             };
             let title = if beaten > 0 { boss.name } else { "???" };
@@ -1878,10 +1906,12 @@ fn bestiary_entry<'a>(sprite: Option<sprites::Sprite>, seen: bool, title: &str, 
 
 fn bank_view<'a>(zone: Zone, hero: &'a Hero, bank: u32) -> Element<'a, Message> {
     let amounts = |make: fn(u32) -> Message, have: u32| -> Element<'a, Message> {
-        row([10, 100].map(|n| -> Element<'a, Message> { button(text(format!("{n}g")).size(12)).on_press_maybe((have >= n).then_some(make(n))).into() }))
-            .push(button(text("All").size(12)).on_press_maybe((have > 0).then_some(make(u32::MAX))))
-            .spacing(8)
-            .into()
+        row([10, 100].map(|n| -> Element<'a, Message> {
+            button(text(format!("{n}g")).size(12)).on_press_maybe((have >= n).then_some(make(n))).into()
+        }))
+        .push(button(text("All").size(12)).on_press_maybe((have > 0).then_some(make(u32::MAX))))
+        .spacing(8)
+        .into()
     };
     let page = column![
         building_header(Building::Bank, zone, hero),
@@ -1905,7 +1935,8 @@ fn forge_view<'a>(zone: Zone, hero: &'a Hero) -> Element<'a, Message> {
         [Slot::Weapon, Slot::Armor, Slot::Helmet].into_iter().filter_map(|slot| temper_row(hero, GearSpot::Worn(slot))).collect();
     let bag: Vec<Element<'_, Message>> = (0..hero.bag.len()).filter_map(|i| temper_row(hero, GearSpot::Bag(i))).collect();
     let section = |title: &str, rows: Vec<Element<'a, Message>>, empty: &str| -> Element<'a, Message> {
-        let rows: Element<'a, Message> = if rows.is_empty() { text(empty.to_string()).size(14).into() } else { Column::with_children(rows).spacing(12).into() };
+        let rows: Element<'a, Message> =
+            if rows.is_empty() { text(empty.to_string()).size(14).into() } else { Column::with_children(rows).spacing(12).into() };
         panel(column![text(title.to_string()).size(18), rows].spacing(8))
     };
     let page = column![
@@ -1925,14 +1956,19 @@ fn temper_row<'a>(hero: &Hero, spot: GearSpot) -> Option<Element<'a, Message>> {
     let item = hero.gear_at(spot)?;
     let (after, action): (Element<'a, Message>, Element<'a, Message>) = match (item.tempered(), temper_price(&item)) {
         (Some(better), Some(price)) => (
-            text(format!("Tempered: {} · {}", better.rarity().name(), better.summary())).size(12).color(rarity_color(better.rarity())).into(),
+            text(format!("Tempered: {} · {}", better.rarity().name(), better.summary()))
+                .size(12)
+                .color(rarity_color(better.rarity()))
+                .into(),
             button(text(format!("Temper {price}g")).size(12)).on_press_maybe(hero.can_temper(spot).then_some(Message::Temper(spot))).into(),
         ),
         _ => (text("Already Mythic. Nothing left to improve.").size(12).into(), space::horizontal().width(0).into()),
     };
     Some(
         row![
-            column![item_name(&item, 15), text(format!("{} · {}", item.slot().name(), item.summary())).size(12), after].spacing(2).width(Fill),
+            column![item_name(&item, 15), text(format!("{} · {}", item.slot().name(), item.summary())).size(12), after]
+                .spacing(2)
+                .width(Fill),
             action,
         ]
         .spacing(8)
@@ -2033,7 +2069,9 @@ fn bag_panel<'a>(hero: &'a Hero, mode: BagMode) -> Element<'a, Message> {
         .map(|(i, item)| {
             let action: Element<'_, Message> = match mode {
                 BagMode::Equip => button(text("Equip").size(12)).on_press(Message::Equip(i)).into(),
-                BagMode::Sell => button(text(format!("Sell {}g", sell_price(item))).size(12)).style(button::secondary).on_press(Message::Sell(i)).into(),
+                BagMode::Sell => {
+                    button(text(format!("Sell {}g", sell_price(item))).size(12)).style(button::secondary).on_press(Message::Sell(i)).into()
+                }
             };
             row![
                 column![
@@ -2197,11 +2235,8 @@ fn battle_view<'a>(game: &'a Game, battle: &'a Battle) -> Element<'a, Message> {
     let monster_hud = combatant_hud(monster.name.clone(), monster_info, monster.hp, monster.max_hp, monster_intent);
 
     let log_lines = battle.log.iter().rev().take(LOG_LINES_SHOWN).rev().map(|line| text(line).size(13).into());
-    let log = container(Column::with_children(log_lines).spacing(2))
-        .padding([10, 12])
-        .width(Fill)
-        .height(155)
-        .style(|_| container::Style {
+    let log =
+        container(Column::with_children(log_lines).spacing(2)).padding([10, 12]).width(Fill).height(155).style(|_| container::Style {
             background: Some(Color::from_rgb8(0x17, 0x13, 0x11).into()),
             text_color: Some(Color::from_rgb8(0xe8, 0xdf, 0xce)),
             border: iced::Border { color: Color::from_rgb8(0x5c, 0x4b, 0x3a), width: 1.5, radius: 6.0.into() },
@@ -2322,7 +2357,13 @@ fn battle_view<'a>(game: &'a Game, battle: &'a Battle) -> Element<'a, Message> {
                 ]
                 .spacing(10),
                 row![
-                    action(ActionTone::Move, "R", "Advance", "Step closer".to_string(), battle.can_advance().then_some(Message::Act(Action::Advance))),
+                    action(
+                        ActionTone::Move,
+                        "R",
+                        "Advance",
+                        "Step closer".to_string(),
+                        battle.can_advance().then_some(Message::Act(Action::Advance))
+                    ),
                     action(
                         ActionTone::Move,
                         "T",
@@ -2343,8 +2384,12 @@ fn battle_view<'a>(game: &'a Game, battle: &'a Battle) -> Element<'a, Message> {
             column![
                 text("Victory!").size(28),
                 text(format!("+{} XP · +{} gold · You found:", battle.monster.xp, battle.gold)).size(14),
-                text(battle.arena.map_or(String::new(), |wave| format!("Wave {wave} beaten: the Pit pays a purse of {} gold", arena::prize(wave))))
-                    .size(14),
+                text(
+                    battle
+                        .arena
+                        .map_or(String::new(), |wave| format!("Wave {wave} beaten: the Pit pays a purse of {} gold", arena::prize(wave)))
+                )
+                .size(14),
                 Column::with_children(loot).spacing(4).align_x(Center),
                 button("Continue (Space)").padding(10).on_press(Message::Continue),
             ]
@@ -2382,42 +2427,21 @@ fn battle_view<'a>(game: &'a Game, battle: &'a Battle) -> Element<'a, Message> {
                 );
             }
             let new_hero_style = if can_load_save { button::secondary } else { button::primary };
-            choices = choices.push(
-                button(text("Start a new hero").size(15))
-                    .padding([10, 18])
-                    .style(new_hero_style)
-                    .on_press(Message::NewGame),
-            );
-            column![
-                text("Defeated...").size(28),
-                text(format!("You won {wins} battle(s) before falling.")).size(14),
-                choices,
-            ]
-            .spacing(10)
-            .align_x(Center)
-            .width(Fill)
-            .into()
+            choices =
+                choices.push(button(text("Start a new hero").size(15)).padding([10, 18]).style(new_hero_style).on_press(Message::NewGame));
+            column![text("Defeated...").size(28), text(format!("You won {wins} battle(s) before falling.")).size(14), choices,]
+                .spacing(10)
+                .align_x(Center)
+                .width(Fill)
+                .into()
         }
     };
 
-    column![
-        stage,
-        row![hero_hud, monster_hud].spacing(12),
-        log,
-        controls,
-    ]
-    .spacing(12)
-    .into()
+    column![stage, row![hero_hud, monster_hud].spacing(12), log, controls,].spacing(12).into()
 }
 
 /// Compact battle HUD card for either the hero or the monster, framing the battle stage.
-fn combatant_hud<'a>(
-    name: String,
-    subtitle: String,
-    hp: u32,
-    max_hp: u32,
-    footer: Option<Element<'a, Message>>,
-) -> Element<'a, Message> {
+fn combatant_hud<'a>(name: String, subtitle: String, hp: u32, max_hp: u32, footer: Option<Element<'a, Message>>) -> Element<'a, Message> {
     let ratio = hp as f32 / max_hp as f32;
     let bar_color = hp_bar_color(ratio);
 
@@ -2528,10 +2552,7 @@ fn stats_line<'a>(max_hp: u32, stats: &Stats) -> Element<'a, Message> {
 
 /// An item's name, colored by rarity, with the rarity next to it.
 fn item_name<'a>(item: &Item, size: u32) -> Element<'a, Message> {
-    text(format!("{} [{}]", item.name(), item.rarity().name()))
-        .size(size)
-        .color(rarity_color(item.rarity()))
-        .into()
+    text(format!("{} [{}]", item.name(), item.rarity().name())).size(size).color(rarity_color(item.rarity())).into()
 }
 
 pub fn rarity_color(rarity: Rarity) -> Color {

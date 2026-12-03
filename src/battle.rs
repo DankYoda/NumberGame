@@ -430,7 +430,8 @@ impl Battle {
                     let message = format!("You wind up a power attack with your {weapon_name}!");
                     let power = power * POWER_ATTACK_MULTIPLIER;
                     let kind = if ranged { HitKind::Ranged } else { HitKind::Power };
-                    let accuracy = if self.monster.has(Quirk::Evasive) { POWER_ATTACK_ACCURACY - EVASIVE_DODGE } else { POWER_ATTACK_ACCURACY };
+                    let accuracy =
+                        if self.monster.has(Quirk::Evasive) { POWER_ATTACK_ACCURACY - EVASIVE_DODGE } else { POWER_ATTACK_ACCURACY };
                     self.hero_strike(message, Strike { power, accuracy, effectiveness, crit_chance, kind }, rng)
                 };
                 if landed && !self.monster.is_defeated() {
@@ -612,11 +613,7 @@ impl Battle {
                 return;
             }
             self.distance = self.distance.saturating_sub(self.monster.stride());
-            self.log.push(if self.distance == 0 {
-                format!("The {name} is upon you!")
-            } else {
-                format!("The {name} closes in.")
-            });
+            self.log.push(if self.distance == 0 { format!("The {name} is upon you!") } else { format!("The {name} closes in.") });
             return;
         }
         let power = self.monster.attack_power();
@@ -1040,7 +1037,15 @@ mod tests {
         let mut battle = Battle::new(&hero, Monster::spawn(&["Bog Wraith"], 0, &mut rng), Pack::default());
         battle.monster.max_hp = 1_000_000;
         battle.monster.hp = 1_000_000;
-        let landed = (0..400).filter(|_| battle.hero_strike(String::new(), Strike { power: 10.0, accuracy: 100, effectiveness: 1.0, crit_chance: CRIT_CHANCE, kind: HitKind::Melee }, &mut rng)).count();
+        let landed = (0..400)
+            .filter(|_| {
+                battle.hero_strike(
+                    String::new(),
+                    Strike { power: 10.0, accuracy: 100, effectiveness: 1.0, crit_chance: CRIT_CHANCE, kind: HitKind::Melee },
+                    &mut rng,
+                )
+            })
+            .count();
         assert!((200..380).contains(&landed), "{landed} of 400 landed");
     }
 
@@ -1465,7 +1470,14 @@ mod tests {
         let mut hero = Hero::new(&mut rng);
         let mut battle = sturdy_battle(&mut hero);
         battle.distance = 2;
-        let weapon = |kind: &str, range: f32| Weapon { name: "x".into(), kind: kind.into(), hands: 2, range, attack_speed: 1.0, rarity: Rarity::Common };
+        let weapon = |kind: &str, range: f32| Weapon {
+            name: "x".into(),
+            kind: kind.into(),
+            hands: 2,
+            range,
+            attack_speed: 1.0,
+            rarity: Rarity::Common,
+        };
 
         hero.weapon = Some(weapon("Greatsword", 0.0));
         assert!(!battle.can_attack(&hero));

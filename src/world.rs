@@ -404,7 +404,11 @@ impl ZoneMap {
     pub fn view_corner(&self, (x, y): (f32, f32), view: (f32, f32)) -> (f32, f32) {
         let follow = |at: f32, view: f32, size: i32| {
             let size = size as f32;
-            if size <= view { (size - view) / 2.0 } else { (at + 0.5 - view / 2.0).clamp(0.0, size - view) }
+            if size <= view {
+                (size - view) / 2.0
+            } else {
+                (at + 0.5 - view / 2.0).clamp(0.0, size - view)
+            }
         };
         (follow(x, view.0, self.width), follow(y, view.1, self.height))
     }
@@ -694,7 +698,14 @@ impl Zone {
     /// Monsters here are 10% tougher per point.
     pub fn danger(self) -> u32 {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Burrowdeep | Zone::Highroost | Zone::Greenhollow => 0,
+            Zone::Bramblewick
+            | Zone::Croakwater
+            | Zone::Quillhaven
+            | Zone::Saltmarrow
+            | Zone::Emberhold
+            | Zone::Burrowdeep
+            | Zone::Highroost
+            | Zone::Greenhollow => 0,
             Zone::Darkwood => 2,
             Zone::SunkenRuins => 4,
             Zone::SaltglassCoast => 5,
@@ -713,7 +724,13 @@ impl Zone {
 
     pub fn danger_label(self) -> &'static str {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Burrowdeep | Zone::Highroost => "Safe",
+            Zone::Bramblewick
+            | Zone::Croakwater
+            | Zone::Quillhaven
+            | Zone::Saltmarrow
+            | Zone::Emberhold
+            | Zone::Burrowdeep
+            | Zone::Highroost => "Safe",
             Zone::Greenhollow => "Danger: low",
             Zone::Darkwood => "Danger: moderate",
             Zone::SunkenRuins => "Danger: high",
@@ -734,7 +751,13 @@ impl Zone {
     /// Bestiary names of the monsters that live here.
     pub fn monsters(self) -> &'static [&'static str] {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Burrowdeep | Zone::Highroost => &[],
+            Zone::Bramblewick
+            | Zone::Croakwater
+            | Zone::Quillhaven
+            | Zone::Saltmarrow
+            | Zone::Emberhold
+            | Zone::Burrowdeep
+            | Zone::Highroost => &[],
             Zone::Greenhollow => &["Goblin", "Skeleton"],
             Zone::Darkwood => &["Dire Wolf", "Goblin"],
             Zone::SunkenRuins => &["Skeleton", "Orc Brute"],
@@ -782,7 +805,11 @@ impl Zone {
     pub fn boss_monster(self, rng: &mut impl Rng) -> Option<Monster> {
         let boss = self.boss()?;
         let danger = self.danger();
-        Some(if boss.is_heart() { Monster::spawn_heart(danger, boss.strength, rng) } else { Monster::spawn_boss(boss.species, boss.name, danger, boss.strength, rng) })
+        Some(if boss.is_heart() {
+            Monster::spawn_heart(danger, boss.strength, rng)
+        } else {
+            Monster::spawn_boss(boss.species, boss.name, danger, boss.strength, rng)
+        })
     }
 
     /// A monster that always lives here. Whenever the zone gets a new monster and this one isn't
@@ -797,7 +824,13 @@ impl Zone {
     /// How many monsters roam here at once.
     pub fn population(self) -> usize {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Burrowdeep | Zone::Highroost => 0,
+            Zone::Bramblewick
+            | Zone::Croakwater
+            | Zone::Quillhaven
+            | Zone::Saltmarrow
+            | Zone::Emberhold
+            | Zone::Burrowdeep
+            | Zone::Highroost => 0,
             Zone::Greenhollow => 6,
             Zone::Darkwood => 6,
             Zone::SunkenRuins => 6,
@@ -1348,12 +1381,20 @@ impl Roamer {
 
     /// How far away this monster spots a walking hero.
     fn aggro_range(&self) -> u32 {
-        if self.monster.has(Quirk::Pouncer) { HUNTER_CHASE_RANGE } else { CHASE_RANGE }
+        if self.monster.has(Quirk::Pouncer) {
+            HUNTER_CHASE_RANGE
+        } else {
+            CHASE_RANGE
+        }
     }
 
     /// How far the hero must pull away before this monster loses direct sight and starts searching.
     fn lose_interest_range(&self) -> u32 {
-        if self.monster.has(Quirk::Pouncer) { HUNTER_CHASE_RANGE + 2 } else { LOSE_INTEREST_RANGE }
+        if self.monster.has(Quirk::Pouncer) {
+            HUNTER_CHASE_RANGE + 2
+        } else {
+            LOSE_INTEREST_RANGE
+        }
     }
 }
 
@@ -1366,9 +1407,14 @@ pub enum Event {
     Arrived(Zone),
     Enter(Building),
     /// A villager speaks (`speaker` is their name), or the hero looks at something (`speaker` is `None`).
-    Talk { speaker: Option<&'static str>, line: &'static str },
+    Talk {
+        speaker: Option<&'static str>,
+        line: &'static str,
+    },
     /// The hero is at a waystone and can travel. `newly_lit` is true the first time.
-    Waystone { newly_lit: bool },
+    Waystone {
+        newly_lit: bool,
+    },
     /// The hero moved, and a waystone they were nearing turned out to be a mirage.
     Mirage,
     /// A gust of wind shoved the hero a tile the way it blows.
@@ -1377,9 +1423,18 @@ pub enum Event {
     Plate,
     /// A battle starts. `ambush` is true when the monster caught the hero; `surprised` is true
     /// when the hero walked into an unalerted monster; `boss` is true when it's the zone's boss.
-    Encounter { monster: Monster, ambush: bool, surprised: bool, boss: bool },
+    Encounter {
+        monster: Monster,
+        ambush: bool,
+        surprised: bool,
+        boss: bool,
+    },
     /// The hero opened an overworld treasure chest.
-    OpenChest { item: Item, gold: u32, supply: Supply },
+    OpenChest {
+        item: Item,
+        gold: u32,
+        supply: Supply,
+    },
     /// The hero activated an overworld shrine and received its blessing.
     UseShrine(Blessing),
 }
@@ -1782,7 +1837,9 @@ impl World {
         }
         match self.tile(target) {
             // Shop, inn, forge, arena and bank doors open as you walk into them.
-            Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::LibraryDoor => return self.interact(),
+            Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::LibraryDoor => {
+                return self.interact()
+            }
             Tile::StillPool if !self.mirrormere_found => return Event::Blocked,
             Tile::Hollow | Tile::StillPool => {
                 let Some(portal) = self.zone.portals().iter().find(|portal| portal.from == target) else {
@@ -1879,7 +1936,11 @@ impl World {
     /// The way the wind blows on the gust after `steps` steps: mostly out of the west, but every
     /// third gust comes down from the north.
     fn wind_for(steps: u32) -> Dir {
-        if (steps / GUST_STEPS) % 3 == 2 { Dir::Down } else { Dir::Right }
+        if (steps / GUST_STEPS) % 3 == 2 {
+            Dir::Down
+        } else {
+            Dir::Right
+        }
     }
 
     /// Steps until the next gust, and the way it will blow.
@@ -1896,12 +1957,7 @@ impl World {
             return None;
         }
         let to = self.hero.step(dir);
-        if !self.map().contains(to)
-            || !self.tile(to).walkable()
-            || self.npc_at(to)
-            || self.chest_at(to)
-            || self.shrine_at(to).is_some()
-        {
+        if !self.map().contains(to) || !self.tile(to).walkable() || self.npc_at(to) || self.chest_at(to) || self.shrine_at(to).is_some() {
             return None;
         }
         if let Some(i) = self.roamer_at(to) {
@@ -1929,7 +1985,11 @@ impl World {
             return None;
         }
         let dir = if dx.abs() >= dy.abs() {
-            if dx > 0.0 { Dir::Right } else { Dir::Left }
+            if dx > 0.0 {
+                Dir::Right
+            } else {
+                Dir::Left
+            }
         } else if dy > 0.0 {
             Dir::Down
         } else {
@@ -2207,11 +2267,8 @@ impl World {
                 _ => {
                     self.roamers[i].cooldown_ms = wander_interval_ms(speed, rng);
                     if rng.random_bool(WANDER_CHANCE) {
-                        let options: Vec<Pos> = Dir::ALL
-                            .map(|d| pos.step(d))
-                            .into_iter()
-                            .filter(|&to| to != self.hero && self.can_roamer_enter(to))
-                            .collect();
+                        let options: Vec<Pos> =
+                            Dir::ALL.map(|d| pos.step(d)).into_iter().filter(|&to| to != self.hero && self.can_roamer_enter(to)).collect();
                         (!options.is_empty()).then(|| options[rng.random_range(0..options.len())])
                     } else {
                         None
@@ -2243,11 +2300,7 @@ impl World {
 
     /// Whether a roaming monster may step onto `to`.
     fn can_roamer_enter(&self, to: Pos) -> bool {
-        self.tile(to).wild()
-            && self.roamer_at(to).is_none()
-            && !self.boss_at(to)
-            && !self.chest_at(to)
-            && self.shrine_at(to).is_none()
+        self.tile(to).wild() && self.roamer_at(to).is_none() && !self.boss_at(to) && !self.chest_at(to) && self.shrine_at(to).is_none()
     }
 
     /// Valid moves from `from` for a pursuing monster. Ethereal monsters (Bog Wraiths) can also
@@ -2261,7 +2314,10 @@ impl World {
             } else if ethereal && self.map().contains(step) && !self.tile(step).walkable() {
                 // Phase through a 1-tile obstacle (tree, water, rock) onto wild ground beyond it.
                 let beyond = step.step(dir);
-                if (allow_hero && beyond == self.hero) || (beyond == target && self.can_roamer_enter(beyond)) || self.can_roamer_enter(beyond) {
+                if (allow_hero && beyond == self.hero)
+                    || (beyond == target && self.can_roamer_enter(beyond))
+                    || self.can_roamer_enter(beyond)
+                {
                     out.push(beyond);
                 }
             }
@@ -2309,11 +2365,8 @@ impl World {
     /// Picks an open wild neighbor that moves a fleeing monster farther away from the hero.
     fn flee_step(&self, from: Pos, rng: &mut impl Rng) -> Option<Pos> {
         let current = from.distance(self.hero);
-        let candidates: Vec<Pos> = Dir::ALL
-            .map(|d| from.step(d))
-            .into_iter()
-            .filter(|&to| to != self.hero && self.can_roamer_enter(to))
-            .collect();
+        let candidates: Vec<Pos> =
+            Dir::ALL.map(|d| from.step(d)).into_iter().filter(|&to| to != self.hero && self.can_roamer_enter(to)).collect();
         let best_dist = candidates.iter().map(|&to| to.distance(self.hero)).max()?;
         if best_dist < current {
             return None;
@@ -2422,7 +2475,12 @@ mod tests {
                 let from = exit.from;
                 assert!(map.tile(from).walkable() && !map.tile(from).wild(), "{} exit {from:?} isn't on safe ground", zone.name());
                 assert!(Dir::ALL.iter().any(|&d| !map.contains(from.step(d))), "{} exit {from:?} isn't on the edge", zone.name());
-                let back = exit.to.exits().iter().find(|e| e.to == zone).unwrap_or_else(|| panic!("no way back from {} to {}", exit.to.name(), zone.name()));
+                let back = exit
+                    .to
+                    .exits()
+                    .iter()
+                    .find(|e| e.to == zone)
+                    .unwrap_or_else(|| panic!("no way back from {} to {}", exit.to.name(), zone.name()));
                 assert_eq!((back.from, back.arrive), (exit.arrive, exit.from), "{} <-> {}", zone.name(), exit.to.name());
             }
         }
@@ -2503,7 +2561,10 @@ mod tests {
         assert!(world.roamers[0].alerted());
         assert_eq!(world.roamers[0].pos, Pos { x: 5, y: 3 });
         // Once the alert pause elapses, the goblin lunges in and ambushes the hero on its own.
-        assert!(matches!(world.tick_roamers(ALERT_PAUSE_MS, 1, false, &mut rng), Some(Event::Encounter { ambush: true, surprised: false, .. })));
+        assert!(matches!(
+            world.tick_roamers(ALERT_PAUSE_MS, 1, false, &mut rng),
+            Some(Event::Encounter { ambush: true, surprised: false, .. })
+        ));
     }
 
     #[test]
@@ -2536,7 +2597,15 @@ mod tests {
         assert!(!world.tile(Pos { x: 10, y: 5 }).wild());
         assert!(world.tile(Pos { x: 9, y: 5 }).wild());
         let goblin = Monster::spawn(&["Goblin"], 0, &mut rng);
-        world.roamers = vec![Roamer { id: 1, pos: Pos { x: 9, y: 5 }, monster: goblin, mood: RoamerMood::Chasing, facing_left: false, last_seen: Some(Pos { x: 9, y: 5 }), cooldown_ms: 0 }];
+        world.roamers = vec![Roamer {
+            id: 1,
+            pos: Pos { x: 9, y: 5 },
+            monster: goblin,
+            mood: RoamerMood::Chasing,
+            facing_left: false,
+            last_seen: Some(Pos { x: 9, y: 5 }),
+            cooldown_ms: 0,
+        }];
         // Standing on the road, monsters lose interest and never ambush you.
         for _ in 0..20 {
             assert!(world.tick_roamers(200, 1, false, &mut rng).is_none());
@@ -3083,9 +3152,12 @@ mod tests {
         assert_eq!(world.wilds(), None);
 
         let town = Zone::Burrowdeep.map();
-        for (door, building) in
-            [(Tile::InnDoor, Building::Inn), (Tile::ShopDoor, Building::Shop), (Tile::ArenaDoor, Building::Arena), (Tile::BankDoor, Building::Bank)]
-        {
+        for (door, building) in [
+            (Tile::InnDoor, Building::Inn),
+            (Tile::ShopDoor, Building::Shop),
+            (Tile::ArenaDoor, Building::Arena),
+            (Tile::BankDoor, Building::Bank),
+        ] {
             let at = town.find(door).unwrap_or_else(|| panic!("Burrowdeep has a {building:?}"));
             world.hero = at.step(Dir::Down);
             assert!(matches!(world.step(Dir::Up, &mut rng), Event::Enter(b) if b == building));
@@ -3226,7 +3298,12 @@ mod tests {
     fn every_portal_has_a_way_back() {
         for zone in Zone::ALL {
             for portal in zone.portals() {
-                assert!(matches!(zone.map().tile(portal.from), Tile::Hollow | Tile::StillPool), "{} portal at {:?}", zone.name(), portal.from);
+                assert!(
+                    matches!(zone.map().tile(portal.from), Tile::Hollow | Tile::StillPool),
+                    "{} portal at {:?}",
+                    zone.name(),
+                    portal.from
+                );
                 assert!(portal.to.map().tile(portal.arrive).walkable(), "{} portal lands somewhere solid", zone.name());
                 let back = portal.to.portals().iter().find(|p| p.to == zone).unwrap_or_else(|| panic!("no way back to {}", zone.name()));
                 assert_eq!(back.from.distance(portal.arrive), 1, "the way back is right beside where you land");
@@ -3498,11 +3575,7 @@ mod tests {
                 }
             }
             for &pos in &features {
-                assert!(
-                    Dir::ALL.iter().any(|&d| seen.contains(&pos.step(d))),
-                    "{} feature at {pos:?} cannot be reached",
-                    zone.name()
-                );
+                assert!(Dir::ALL.iter().any(|&d| seen.contains(&pos.step(d))), "{} feature at {pos:?} cannot be reached", zone.name());
             }
             for pos in map.positions().filter(|&p| map.tile(p).walkable() && !solid.contains(&p)) {
                 assert!(seen.contains(&pos), "{} feature blocks access to {pos:?}", zone.name());

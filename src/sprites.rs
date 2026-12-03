@@ -138,16 +138,11 @@ impl Sprite {
     }
 
     fn has_pixel(&self, x: i32, y: i32) -> bool {
-        (0..SIZE as i32).contains(&x)
-            && (0..SIZE as i32).contains(&y)
-            && self.pixels[y as usize][x as usize].is_some()
+        (0..SIZE as i32).contains(&x) && (0..SIZE as i32).contains(&y) && self.pixels[y as usize][x as usize].is_some()
     }
 
     fn is_outline(&self, x: i32, y: i32) -> bool {
-        !self.has_pixel(x, y)
-            && [(-1, 0), (1, 0), (0, -1), (0, 1)]
-                .into_iter()
-                .any(|(dx, dy)| self.has_pixel(x + dx, y + dy))
+        !self.has_pixel(x, y) && [(-1, 0), (1, 0), (0, -1), (0, 1)].into_iter().any(|(dx, dy)| self.has_pixel(x + dx, y + dy))
     }
 
     /// Computes a selective colored outline ("sel-out") for an outline pixel at `(x, y)` by
@@ -195,11 +190,7 @@ impl Sprite {
             )
         } else if below_empty && !above_empty {
             // Subtle cool underside shadow.
-            Color::from_rgb(
-                (color.r * 0.86).max(0.0),
-                (color.g * 0.85).max(0.0),
-                (color.b * 0.90).max(0.0),
-            )
+            Color::from_rgb((color.r * 0.86).max(0.0), (color.g * 0.85).max(0.0), (color.b * 0.90).max(0.0))
         } else {
             color
         }
@@ -274,12 +265,7 @@ impl Sprite {
             "................",
             "................",
         ];
-        const LEGEND: Legend = &[
-            ('w', rgb(0x9a5b2c)),
-            ('d', rgb(0x6b3a19)),
-            ('g', rgb(0xd99b26)),
-            ('k', rgb(0x231710)),
-        ];
+        const LEGEND: Legend = &[('w', rgb(0x9a5b2c)), ('d', rgb(0x6b3a19)), ('g', rgb(0xd99b26)), ('k', rgb(0x231710))];
         let trim = if opened { rgb(0x8a6d3b) } else { rgb(0xfef08a) };
         let grid = if opened { &OPENED } else { &CLOSED };
         Sprite::blank().paint(grid, LEGEND, trim)
@@ -305,12 +291,7 @@ impl Sprite {
             "................",
             "................",
         ];
-        const LEGEND: Legend = &[
-            ('l', rgb(0xcbd5e1)),
-            ('s', rgb(0x94a3b8)),
-            ('d', rgb(0x475569)),
-            ('h', rgb(0xf8fafc)),
-        ];
+        const LEGEND: Legend = &[('l', rgb(0xcbd5e1)), ('s', rgb(0x94a3b8)), ('d', rgb(0x475569)), ('h', rgb(0xf8fafc))];
         let trim = if used {
             rgb(0x64748b)
         } else {
@@ -334,14 +315,7 @@ impl Sprite {
 impl<Message> canvas::Program<Message> for Sprite {
     type State = ();
 
-    fn draw(
-        &self,
-        _state: &(),
-        renderer: &Renderer,
-        _theme: &Theme,
-        bounds: Rectangle,
-        _cursor: mouse::Cursor,
-    ) -> Vec<canvas::Geometry> {
+    fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
         let mut frame = canvas::Frame::new(renderer, bounds.size());
         // Whole screen pixels per sprite pixel keep the edges crisp.
         let px = (bounds.width.min(bounds.height) / VIEW_SIZE as f32).floor().max(1.0);
@@ -389,7 +363,11 @@ pub fn hero_preview(gender: Gender, dir: Dir) -> Sprite {
     };
     let (body, legend) = hero_body_layer(gender, view);
     let sprite = Sprite::blank().paint(body, legend, Color::BLACK);
-    if dir == Dir::Left { sprite.flipped() } else { sprite }
+    if dir == Dir::Left {
+        sprite.flipped()
+    } else {
+        sprite
+    }
 }
 
 fn hero_body_layer(gender: Gender, view: View) -> (&'static Grid, Legend) {

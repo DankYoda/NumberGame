@@ -31,13 +31,7 @@ pub struct SaveData {
 
 impl SaveData {
     pub fn capture(hero: &Hero, wins: u32, bank: u32, world: &World) -> Self {
-        SaveData {
-            version: SAVE_VERSION,
-            hero: hero.clone(),
-            wins,
-            bank,
-            world: world.to_save(),
-        }
+        SaveData { version: SAVE_VERSION, hero: hero.clone(), wins, bank, world: world.to_save() }
     }
 }
 

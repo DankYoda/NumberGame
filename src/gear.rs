@@ -378,14 +378,8 @@ mod tests {
 
     #[test]
     fn two_handed_weapons_hit_harder() {
-        let weapon = |hands| Weapon {
-            name: "Test".into(),
-            kind: "Sword".into(),
-            hands,
-            range: 0.0,
-            attack_speed: 1.0,
-            rarity: Rarity::Common,
-        };
+        let weapon =
+            |hands| Weapon { name: "Test".into(), kind: "Sword".into(), hands, range: 0.0, attack_speed: 1.0, rarity: Rarity::Common };
         assert!(weapon(2).damage() > weapon(1).damage());
     }
 

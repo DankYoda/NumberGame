@@ -124,9 +124,16 @@ mod tests {
 
     #[test]
     fn long_speeches_break_between_sentences() {
-        let text = "The wolves used to be beasts like us, you know. Then the Hush came. They stopped speaking, and then they stopped remembering.";
+        let text =
+            "The wolves used to be beasts like us, you know. Then the Hush came. They stopped speaking, and then they stopped remembering.";
         let pages = paginate(text, 70);
-        assert_eq!(pages, vec!["The wolves used to be beasts like us, you know. Then the Hush came.", "They stopped speaking, and then they stopped remembering."]);
+        assert_eq!(
+            pages,
+            vec![
+                "The wolves used to be beasts like us, you know. Then the Hush came.",
+                "They stopped speaking, and then they stopped remembering."
+            ]
+        );
     }
 
     #[test]

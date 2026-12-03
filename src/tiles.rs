@@ -195,7 +195,6 @@ impl MapView {
         // While the camera glides, the tiles along the edges hang partly outside the view.
         container(Canvas::new(self).width(Length::Fill).height(Length::Fill)).clip(true).into()
     }
-
 }
 
 /// Whole-pixel tile scale for a map view `size` screen pixels across.
@@ -253,7 +252,17 @@ impl<Message> canvas::Program<Message> for MapView {
                     let origin = screen(camera, scale, x as f32, y as f32);
                     draw_tile(&mut frame, self.map, self.biome, (self.high_tide, vanished, self.gates_swapped), pos, origin, scale);
                     draw_terrain_blending(&mut frame, self.map, self.high_tide, pos, origin, scale);
-                    draw_tile_animation(&mut frame, self.map.tile(pos), pos, origin, scale, self.high_tide, vanished, self.waystone_lit, self.elapsed);
+                    draw_tile_animation(
+                        &mut frame,
+                        self.map.tile(pos),
+                        pos,
+                        origin,
+                        scale,
+                        self.high_tide,
+                        vanished,
+                        self.waystone_lit,
+                        self.elapsed,
+                    );
                 }
             }
         }
@@ -331,8 +340,16 @@ impl<Message> canvas::Program<Message> for MapView {
                         let sx2 = 8.0 - orbit.cos() * 6.5;
                         let sy2 = 9.0 - orbit.sin() * 2.5;
                         let sparkle = rgb(0xfef08a);
-                        frame.fill_rectangle(Point::new(draw_at.x + sx1 * scale, draw_at.y + sy1 * scale), Size::new(1.8 * scale, 1.8 * scale), sparkle);
-                        frame.fill_rectangle(Point::new(draw_at.x + sx2 * scale, draw_at.y + sy2 * scale), Size::new(1.4 * scale, 1.4 * scale), rgb(0xf5d0fe));
+                        frame.fill_rectangle(
+                            Point::new(draw_at.x + sx1 * scale, draw_at.y + sy1 * scale),
+                            Size::new(1.8 * scale, 1.8 * scale),
+                            sparkle,
+                        );
+                        frame.fill_rectangle(
+                            Point::new(draw_at.x + sx2 * scale, draw_at.y + sy2 * scale),
+                            Size::new(1.4 * scale, 1.4 * scale),
+                            rgb(0xf5d0fe),
+                        );
                     } else {
                         sprite.draw(&mut frame, draw_at, scale);
                     }
@@ -474,37 +491,69 @@ fn draw_terrain_blending(frame: &mut Frame, map: &'static ZoneMap, high_tide: bo
             // Marsh grass fringe softening bog edges.
             let (n, s, w, e) = check_edges(&|t| t == Tile::Marsh);
             let fringe = rgba(0x4f6b3a, 0.55);
-            if n { rect(0, 0, 16, 2, fringe); }
-            if s { rect(0, 14, 16, 2, fringe); }
-            if w { rect(0, 0, 2, 16, fringe); }
-            if e { rect(14, 0, 2, 16, fringe); }
+            if n {
+                rect(0, 0, 16, 2, fringe);
+            }
+            if s {
+                rect(0, 14, 16, 2, fringe);
+            }
+            if w {
+                rect(0, 0, 2, 16, fringe);
+            }
+            if e {
+                rect(14, 0, 2, 16, fringe);
+            }
         }
         Tile::Ice => {
             // Frosty snow rim around frozen lakes.
             let (n, s, w, e) = check_edges(&|t| t == Tile::Snow);
             let frost = rgba(0xf1f5f9, 0.58);
-            if n { rect(0, 0, 16, 2, frost); }
-            if s { rect(0, 14, 16, 2, frost); }
-            if w { rect(0, 0, 2, 16, frost); }
-            if e { rect(14, 0, 2, 16, frost); }
+            if n {
+                rect(0, 0, 16, 2, frost);
+            }
+            if s {
+                rect(0, 14, 16, 2, frost);
+            }
+            if w {
+                rect(0, 0, 2, 16, frost);
+            }
+            if e {
+                rect(14, 0, 2, 16, frost);
+            }
         }
         Tile::Quicksand => {
             // Soft desert sand blending into quicksand pits.
             let (n, s, w, e) = check_edges(&|t| t == Tile::Dune);
             let rim = rgba(0xe0b872, 0.52);
-            if n { rect(0, 0, 16, 2, rim); }
-            if s { rect(0, 14, 16, 2, rim); }
-            if w { rect(0, 0, 2, 16, rim); }
-            if e { rect(14, 0, 2, 16, rim); }
+            if n {
+                rect(0, 0, 16, 2, rim);
+            }
+            if s {
+                rect(0, 14, 16, 2, rim);
+            }
+            if w {
+                rect(0, 0, 2, 16, rim);
+            }
+            if e {
+                rect(14, 0, 2, 16, rim);
+            }
         }
         Tile::Forest => {
             // Soft sunlit grass overhang where forest meets meadow.
             let (n, s, w, e) = check_edges(&|t| matches!(t, Tile::Grass | Tile::Flowers));
             let rim = rgba(0x4a8229, 0.45);
-            if n { rect(0, 0, 16, 2, rim); }
-            if s { rect(0, 14, 16, 2, rim); }
-            if w { rect(0, 0, 2, 16, rim); }
-            if e { rect(14, 0, 2, 16, rim); }
+            if n {
+                rect(0, 0, 16, 2, rim);
+            }
+            if s {
+                rect(0, 14, 16, 2, rim);
+            }
+            if w {
+                rect(0, 0, 2, 16, rim);
+            }
+            if e {
+                rect(14, 0, 2, 16, rim);
+            }
         }
         _ => {}
     }
@@ -794,7 +843,11 @@ fn draw_biome_weather(frame: &mut Frame, biome: Biome, camera: (f32, f32), bound
                 let x = wrap(seed * 173.0 + t * (160.0 + (i % 3) as f32 * 50.0) - cam_x * 0.9, w + 120.0) - 60.0;
                 let y = wrap(seed * 61.0 + (t * 0.7 + seed).sin() * 10.0 - cam_y * 0.9, h);
                 let alpha = 0.10 + 0.12 * (t * 1.3 + seed).sin().abs();
-                frame.fill_rectangle(Point::new(x, y), Size::new((18.0 + (i % 4) as f32 * 8.0) * scale, 0.8 * scale), Color { a: alpha, ..rgb(0xfef3c7) });
+                frame.fill_rectangle(
+                    Point::new(x, y),
+                    Size::new((18.0 + (i % 4) as f32 * 8.0) * scale, 0.8 * scale),
+                    Color { a: alpha, ..rgb(0xfef3c7) },
+                );
             }
             for i in 0..18 {
                 let seed = i as f32;
@@ -894,11 +947,7 @@ fn draw_sprint_dust(frame: &mut Frame, origin: Point, facing: Dir, stride: f32, 
 fn draw_mood_badge(frame: &mut Frame, origin: Point, mood: RoamerMood, scale: f32) {
     let outline = rgb(0x181412);
     let px = |frame: &mut Frame, gx: f32, gy: f32, w: f32, h: f32, color: Color| {
-        frame.fill_rectangle(
-            Point::new(origin.x + gx * scale, origin.y + gy * scale),
-            Size::new(w * scale, h * scale),
-            color,
-        );
+        frame.fill_rectangle(Point::new(origin.x + gx * scale, origin.y + gy * scale), Size::new(w * scale, h * scale), color);
     };
     match mood {
         RoamerMood::Spotted | RoamerMood::Chasing => {
@@ -1016,7 +1065,11 @@ impl<Message> canvas::Program<Message> for Minimap {
         let (left, top) = ((v.x.max(0.0) * t).round(), (v.y.max(0.0) * t).round());
         let right = ((v.x + v.width).min(self.map.width as f32) * t).round();
         let bottom = ((v.y + v.height).min(self.map.height as f32) * t).round();
-        frame.stroke_rectangle(Point::new(left + 0.5, top + 0.5), Size::new(right - left - 1.0, bottom - top - 1.0), canvas::Stroke::default().with_color(Color { a: 0.6, ..Color::WHITE }).with_width(1.0));
+        frame.stroke_rectangle(
+            Point::new(left + 0.5, top + 0.5),
+            Size::new(right - left - 1.0, bottom - top - 1.0),
+            canvas::Stroke::default().with_color(Color { a: 0.6, ..Color::WHITE }).with_width(1.0),
+        );
         hero_marker(&mut frame, at(self.hero), t);
         vec![frame.into_geometry()]
     }
@@ -1060,7 +1113,6 @@ impl WorldMap {
     fn known(&self, zone: Zone) -> bool {
         self.visited(zone) || Zone::ALL.iter().any(|&from| from.exits().iter().any(|exit| exit.to == zone && self.seen(from, exit.from)))
     }
-
 }
 
 /// Where the world map's tiles go on screen.
@@ -1104,7 +1156,10 @@ impl<Message> canvas::Program<Message> for WorldMap {
         frame.fill_rectangle(Point::ORIGIN, bounds.size(), WORLD_MAP_BACKGROUND);
 
         // Roads between zones, once the hero has seen where they leave.
-        let road = canvas::Stroke { line_dash: canvas::LineDash { segments: &[5.0, 4.0], offset: 0 }, ..canvas::Stroke::default().with_color(map_color(Tile::Road)).with_width(2.0) };
+        let road = canvas::Stroke {
+            line_dash: canvas::LineDash { segments: &[5.0, 4.0], offset: 0 },
+            ..canvas::Stroke::default().with_color(map_color(Tile::Road)).with_width(2.0)
+        };
         for zone in Zone::ALL {
             for exit in zone.exits().iter().filter(|exit| self.seen(zone, exit.from)) {
                 frame.stroke(&canvas::Path::line(layout.center(zone, exit.from), layout.center(exit.to, exit.arrive)), road);
@@ -1130,7 +1185,10 @@ impl<Message> canvas::Program<Message> for WorldMap {
                 }
                 frame.fill_text(label(zone.name(), name_at, rgb(0xfde68a)));
             } else if self.known(zone) {
-                let outline = canvas::Stroke { line_dash: canvas::LineDash { segments: &[6.0, 5.0], offset: 0 }, ..canvas::Stroke::default().with_color(rgb(0x6b665e)).with_width(2.0) };
+                let outline = canvas::Stroke {
+                    line_dash: canvas::LineDash { segments: &[6.0, 5.0], offset: 0 },
+                    ..canvas::Stroke::default().with_color(rgb(0x6b665e)).with_width(2.0)
+                };
                 frame.stroke_rectangle(Point::new(corner.x + 1.0, corner.y + 1.0), Size::new(size.width - 2.0, size.height - 2.0), outline);
                 frame.fill_text(label("???", name_at, rgb(0x8a847a)));
                 frame.fill_text(canvas::Text {
@@ -1197,7 +1255,14 @@ fn map_color(tile: Tile) -> Color {
         Tile::Road => 0xb89462,
         Tile::Bridge => 0x9a6a3a,
         Tile::Cobbles | Tile::Well => 0x8f877b,
-        Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::LibraryDoor | Tile::CottageDoor | Tile::HouseWall => 0xe8dcc0,
+        Tile::InnDoor
+        | Tile::ShopDoor
+        | Tile::ForgeDoor
+        | Tile::ArenaDoor
+        | Tile::BankDoor
+        | Tile::LibraryDoor
+        | Tile::CottageDoor
+        | Tile::HouseWall => 0xe8dcc0,
         Tile::Roof => 0xa0402e,
         Tile::Fence => 0x8b5a2b,
         Tile::WakingDoor => 0xa78bfa,
@@ -1572,7 +1637,11 @@ fn draw_tile(
             p.grid(&GLOWCAP, GLOWCAP_LEGEND);
         }
         Tile::Hollow => {
-            if p.biome == Biome::Forest { forest_floor(&mut p) } else { mycelium(&mut p) }
+            if p.biome == Biome::Forest {
+                forest_floor(&mut p)
+            } else {
+                mycelium(&mut p)
+            }
             p.grid(&HOLLOW, HOLLOW_LEGEND);
         }
         Tile::Redrock => redrock(&mut p),
@@ -1616,7 +1685,17 @@ fn draw_tile(
 fn casts_shadow(tile: Tile) -> bool {
     matches!(
         tile,
-        Tile::HouseWall | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::LibraryDoor | Tile::CottageDoor | Tile::Roof | Tile::Wall | Tile::Mountain
+        Tile::HouseWall
+            | Tile::InnDoor
+            | Tile::ShopDoor
+            | Tile::ForgeDoor
+            | Tile::ArenaDoor
+            | Tile::BankDoor
+            | Tile::LibraryDoor
+            | Tile::CottageDoor
+            | Tile::Roof
+            | Tile::Wall
+            | Tile::Mountain
     )
 }
 
@@ -1711,7 +1790,19 @@ fn house_wall(p: &mut Painter) {
     p.rect(0, 1, 16, 2, rgba(0x1f140d, 0.24));
     p.rect(0, 14, 16, 2, rgb(0x78716c));
     p.rect(0, 14, 16, 1, rgb(0x918983));
-    let is_wall = |t: Tile| matches!(t, Tile::HouseWall | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::LibraryDoor | Tile::CottageDoor);
+    let is_wall = |t: Tile| {
+        matches!(
+            t,
+            Tile::HouseWall
+                | Tile::InnDoor
+                | Tile::ShopDoor
+                | Tile::ForgeDoor
+                | Tile::ArenaDoor
+                | Tile::BankDoor
+                | Tile::LibraryDoor
+                | Tile::CottageDoor
+        )
+    };
     if !is_wall(p.neighbor(-1, 0)) {
         p.rect(0, 0, 2, 14, beam);
     }
@@ -1752,12 +1843,8 @@ fn draw_cobbles(p: &mut Painter) {
         _ => (None, (rgb(0x5b9a35), rgb(0x4a8229))),
     };
     let is_grassy = |t: Tile| Some(t) == ground || matches!(t, Tile::Grass | Tile::Lawn | Tile::Flowers | Tile::FlowerBed | Tile::Fence);
-    let (gn, gs, gw, ge) = (
-        is_grassy(p.neighbor(0, -1)),
-        is_grassy(p.neighbor(0, 1)),
-        is_grassy(p.neighbor(-1, 0)),
-        is_grassy(p.neighbor(1, 0)),
-    );
+    let (gn, gs, gw, ge) =
+        (is_grassy(p.neighbor(0, -1)), is_grassy(p.neighbor(0, 1)), is_grassy(p.neighbor(-1, 0)), is_grassy(p.neighbor(1, 0)));
     for i in 0..16u32 {
         let r = hash(p.pos, 360 + i);
         let depth = if r.is_multiple_of(3) { 2 } else { 1 };
@@ -1850,7 +1937,17 @@ fn draw_road(p: &mut Painter) {
     let is_path = |t: Tile| {
         matches!(
             t,
-            Tile::Road | Tile::Bridge | Tile::Cobbles | Tile::Waystone | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::LibraryDoor | Tile::CottageDoor
+            Tile::Road
+                | Tile::Bridge
+                | Tile::Cobbles
+                | Tile::Waystone
+                | Tile::InnDoor
+                | Tile::ShopDoor
+                | Tile::ForgeDoor
+                | Tile::ArenaDoor
+                | Tile::BankDoor
+                | Tile::LibraryDoor
+                | Tile::CottageDoor
         )
     };
     let (tn, ts, tw, te) = (p.neighbor(0, -1), p.neighbor(0, 1), p.neighbor(-1, 0), p.neighbor(1, 0));
@@ -1983,18 +2080,9 @@ fn draw_bridge(p: &mut Painter) {
 
 fn draw_water(p: &mut Painter) {
     let is_water = |t: Tile| matches!(t, Tile::Water | Tile::Bridge | Tile::StillPool);
-    let (n, s, w, e) = (
-        is_water(p.neighbor(0, -1)),
-        is_water(p.neighbor(0, 1)),
-        is_water(p.neighbor(-1, 0)),
-        is_water(p.neighbor(1, 0)),
-    );
-    let (nw, ne, sw, se) = (
-        is_water(p.neighbor(-1, -1)),
-        is_water(p.neighbor(1, -1)),
-        is_water(p.neighbor(-1, 1)),
-        is_water(p.neighbor(1, 1)),
-    );
+    let (n, s, w, e) = (is_water(p.neighbor(0, -1)), is_water(p.neighbor(0, 1)), is_water(p.neighbor(-1, 0)), is_water(p.neighbor(1, 0)));
+    let (nw, ne, sw, se) =
+        (is_water(p.neighbor(-1, -1)), is_water(p.neighbor(1, -1)), is_water(p.neighbor(-1, 1)), is_water(p.neighbor(1, 1)));
 
     let ruins_basin = p.biome == Biome::Ruins;
     let (deep, shallow, ripple, sparkle) = if ruins_basin {
@@ -2199,12 +2287,8 @@ fn draw_wall(p: &mut Painter) {
         p.scatter(106, 2, 3, 2, rgb(0x9a4a22));
         return;
     }
-    let (n, s, w, e) = (
-        p.neighbor(0, -1) == Tile::Wall,
-        p.neighbor(0, 1) == Tile::Wall,
-        p.neighbor(-1, 0) == Tile::Wall,
-        p.neighbor(1, 0) == Tile::Wall,
-    );
+    let (n, s, w, e) =
+        (p.neighbor(0, -1) == Tile::Wall, p.neighbor(0, 1) == Tile::Wall, p.neighbor(-1, 0) == Tile::Wall, p.neighbor(1, 0) == Tile::Wall);
     p.fill(rgb(0x58534d));
     let mortar = rgb(0x3e3a36);
     for band in 0..4u32 {
@@ -2259,7 +2343,13 @@ fn draw_cave(p: &mut Painter) {
         let r = hash(p.pos, 4 * 64);
         let x = 2 + r % 12;
         let y = 2 + (r >> 8) % 11;
-        p.rect(x.saturating_sub(2), y.saturating_sub(1), 5.min(16 - x.saturating_sub(2)), 4.min(16 - y.saturating_sub(1)), rgba(0x67e8f9, 0.14));
+        p.rect(
+            x.saturating_sub(2),
+            y.saturating_sub(1),
+            5.min(16 - x.saturating_sub(2)),
+            4.min(16 - y.saturating_sub(1)),
+            rgba(0x67e8f9, 0.14),
+        );
         p.rect(x.saturating_sub(1), y, 3.min(16 - x.saturating_sub(1)), 2.min(16 - y), rgba(0x67e8f9, 0.24));
         p.rect(x, y, 1, 2, rgb(0x67e8f9));
         p.rect(x, y, 1, 1, rgb(0xcffafe));
@@ -2374,12 +2464,7 @@ fn draw_mountain(p: &mut Painter) {
 /// Craggy underground cliff walls for Troll Caverns.
 fn draw_cavern_wall(p: &mut Painter) {
     let is_rock = |t: Tile| t == Tile::Mountain;
-    let (n, s, w, e) = (
-        is_rock(p.neighbor(0, -1)),
-        is_rock(p.neighbor(0, 1)),
-        is_rock(p.neighbor(-1, 0)),
-        is_rock(p.neighbor(1, 0)),
-    );
+    let (n, s, w, e) = (is_rock(p.neighbor(0, -1)), is_rock(p.neighbor(0, 1)), is_rock(p.neighbor(-1, 0)), is_rock(p.neighbor(1, 0)));
 
     let (top, crevice, hi) = (rgb(0x4b423c), rgb(0x362f2a), rgb(0x635850));
     let floor = rgb(0x3a2e28);
@@ -3000,9 +3085,9 @@ const OBSIDIAN_LEGEND: Legend = &[
 ];
 
 const SPIRE_LEGEND: Legend = &[
-    ('c', rgb(0x8b5cf6)), // crystal
-    ('C', rgb(0xc4b5fd)), // lit crystal
-    ('d', rgb(0x5b21b6)), // shaded crystal
+    ('c', rgb(0x8b5cf6)),        // crystal
+    ('C', rgb(0xc4b5fd)),        // lit crystal
+    ('d', rgb(0x5b21b6)),        // shaded crystal
     ('g', rgba(0xc4b5fd, 0.25)), // glow
 ];
 
@@ -3216,7 +3301,18 @@ mod tests {
 
     #[test]
     fn tile_grids_are_16_by_16_and_fully_colored() {
-        for (grid, legend) in [(&OAK, TREE_LEGEND), (&PINE, TREE_LEGEND), (&MOUNTAIN, MOUNTAIN_LEGEND), (&WELL, WELL_LEGEND), (&WAKING_DOOR, WAKING_DOOR_LEGEND), (&WAYSTONE, WAYSTONE_LEGEND), (&SNAG, SNAG_LEGEND), (&PINE, SNOWY_TREE_LEGEND), (&SNAG, CHARRED_LEGEND), (&MOUNTAIN, BASALT_LEGEND)] {
+        for (grid, legend) in [
+            (&OAK, TREE_LEGEND),
+            (&PINE, TREE_LEGEND),
+            (&MOUNTAIN, MOUNTAIN_LEGEND),
+            (&WELL, WELL_LEGEND),
+            (&WAKING_DOOR, WAKING_DOOR_LEGEND),
+            (&WAYSTONE, WAYSTONE_LEGEND),
+            (&SNAG, SNAG_LEGEND),
+            (&PINE, SNOWY_TREE_LEGEND),
+            (&SNAG, CHARRED_LEGEND),
+            (&MOUNTAIN, BASALT_LEGEND),
+        ] {
             for line in grid {
                 assert_eq!(line.chars().count(), SIZE, "{line:?}");
                 for ch in line.chars().filter(|&c| c != TRANSPARENT) {
@@ -3229,12 +3325,7 @@ mod tests {
     #[test]
     fn the_drawn_view_stays_on_the_map_or_centers_a_small_zone() {
         let tile = SIZE as f32 * TILE_SCALE;
-        let screens = [
-            Size::new(10.0 * tile, 8.0 * tile),
-            Size::new(960.0, 860.0),
-            Size::new(1920.0, 1080.0),
-            Size::new(3840.0, 2160.0),
-        ];
+        let screens = [Size::new(10.0 * tile, 8.0 * tile), Size::new(960.0, 860.0), Size::new(1920.0, 1080.0), Size::new(3840.0, 2160.0)];
         for zone in Zone::ALL {
             let map = zone.map();
             let (w, h) = (map.width as f32, map.height as f32);
@@ -3267,7 +3358,13 @@ mod tests {
         assert_eq!(tile_scale(Size::new(1920.0, 1080.0)), 5.0);
         assert_eq!(tile_scale(Size::new(2560.0, 1440.0)), 7.0);
         assert_eq!(tile_scale(Size::new(3840.0, 2160.0)), 10.0);
-        for size in [Size::new(640.0, 480.0), Size::new(960.0, 860.0), Size::new(1440.0, 900.0), Size::new(1920.0, 1080.0), Size::new(3840.0, 2160.0)] {
+        for size in [
+            Size::new(640.0, 480.0),
+            Size::new(960.0, 860.0),
+            Size::new(1440.0, 900.0),
+            Size::new(1920.0, 1080.0),
+            Size::new(3840.0, 2160.0),
+        ] {
             let scale = tile_scale(size);
             assert_eq!(scale, scale.floor(), "scale should stay whole pixels at {size:?}");
             let (cols, rows) = tiles_in_view(size);
