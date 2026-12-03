@@ -1,0 +1,1 @@
+cargo run -- --export-map docs/world-map.png
