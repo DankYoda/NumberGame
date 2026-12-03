@@ -4,6 +4,7 @@ use iced::keyboard::{self, key::Named, Key};
 use iced::widget::{opaque, responsive, sensor, stack};
 use iced::{Center, Color, Element, Fill, Subscription, Theme};
 
+use crate::arena;
 use crate::dialogue::Dialogue;
 use crate::notices::Notices;
 use crate::battle::{
@@ -61,6 +62,15 @@ pub enum Message {
     Temper(GearSpot),
     /// Buy and rub on a cooling salve in Emberhold.
     BuySalve,
+    /// Step down into the Pit for the next wave.
+    ArenaFight,
+    /// After going down in the Pit: get hauled out, battered but alive.
+    ArenaYield,
+    /// Put gold in the Deepcoin Vault, or take it out. `u32::MAX` means all of it.
+    Deposit(u32),
+    Withdraw(u32),
+    /// Close the ending screen and carry on playing.
+    KeepExploring,
     NewGame,
     /// The map on screen appeared or changed size.
     MapResized(iced::Size),
@@ -83,6 +93,8 @@ pub enum Screen {
     /// A villager is talking, or the hero is looking at something. The map stays on screen.
     Talking(Dialogue),
     Battle(Battle),
+    /// The Crater's Heart has fallen.
+    Ending,
 }
 
 pub struct Game {
@@ -97,6 +109,10 @@ pub struct Game {
     /// Gliding between tiles on the map, and which direction keys are held.
     walk: Walk,
     now: Instant,
+    /// Gold in the Deepcoin Vault. It outlives the hero: a new hero can draw on it.
+    bank: u32,
+    /// Waves of the Pit beaten in the current run. Leaving the Pit ends the run.
+    arena_streak: u32,
 }
 
 impl Default for Game {
@@ -117,6 +133,8 @@ impl Default for Game {
             walk: Walk::new(&world, Instant::now()),
             world,
             now: Instant::now(),
+            bank: 0,
+            arena_streak: 0,
         }
     }
 }
@@ -147,6 +165,10 @@ impl Game {
             },
             Message::Leave => {
                 if matches!(self.screen, Screen::Inside(_)) {
+                    if matches!(self.screen, Screen::Inside(Building::Arena)) && self.arena_streak > 0 {
+                        self.notices.push(format!("You leave the Pit after {} waves to the cheers of the crowd.", self.arena_streak), Instant::now());
+                    }
+                    self.arena_streak = 0;
                     self.screen = Screen::World;
                 }
             }
@@ -219,6 +241,8 @@ impl Game {
             Message::Continue => {
                 if let Screen::Battle(battle) = &mut self.screen {
                     if battle.outcome == Some(Outcome::Won) {
+                        let arena_wave = battle.arena;
+                        let (boss_zone, boss_name) = (battle.boss, battle.monster.name.clone());
                         let found = std::mem::take(&mut battle.loot);
                         let names: Vec<String> = found.iter().map(|item| item.name().to_string()).collect();
                         self.notices.push(format!(
@@ -235,8 +259,12 @@ impl Game {
                         self.hero.gold += battle.gold;
                         self.hero.pack = std::mem::take(&mut battle.pack); // unused supplies come along
                         self.wins += 1;
-                        self.screen = Screen::World;
                         self.popups.clear();
+                        match (arena_wave, boss_zone) {
+                            (Some(wave), _) => self.arena_won(wave),
+                            (None, Some(zone)) => self.boss_won(zone, &boss_name),
+                            (None, None) => self.screen = Screen::World,
+                        }
                     }
                 }
             }
@@ -250,10 +278,60 @@ impl Game {
                 self.hero.temper(spot);
             }
             Message::BuySalve => self.hero.buy_salve(),
+            Message::ArenaFight => {
+                if matches!(self.screen, Screen::Inside(Building::Arena)) {
+                    let wave = self.arena_streak + 1;
+                    let monster = arena::contender(wave, &mut rand::rng());
+                    let opener = format!("Wave {wave}! The crowd roars as a {} steps into the Pit.", monster.name);
+                    let pack = std::mem::take(&mut self.hero.pack);
+                    let mut battle = Battle::new(&self.hero, monster, pack);
+                    battle.arena = Some(wave);
+                    battle.log.insert(0, opener);
+                    self.now = Instant::now();
+                    self.popups.start_battle(battle.distance, self.now);
+                    self.screen = Screen::Battle(battle);
+                }
+            }
+            Message::ArenaYield => {
+                if let Screen::Battle(battle) = &mut self.screen {
+                    if battle.outcome == Some(Outcome::Lost) && battle.arena.is_some() {
+                        // Nobody dies in the Pit: the hero is hauled out with 1 HP, and the run is over.
+                        self.hero.hp = 1;
+                        self.hero.pack = std::mem::take(&mut battle.pack);
+                        self.notices.push(
+                            format!("You yield, and the crowd cheers you anyway. You beat {} waves this run.", self.arena_streak),
+                            Instant::now(),
+                        );
+                        self.arena_streak = 0;
+                        self.popups.clear();
+                        self.screen = Screen::Inside(Building::Arena);
+                    }
+                }
+            }
+            Message::KeepExploring => {
+                if matches!(self.screen, Screen::Ending) {
+                    self.screen = Screen::World;
+                }
+            }
+            Message::Deposit(amount) => {
+                let amount = amount.min(self.hero.gold);
+                self.hero.gold -= amount;
+                self.bank += amount;
+            }
+            Message::Withdraw(amount) => {
+                let amount = amount.min(self.bank);
+                self.bank -= amount;
+                self.hero.gold += amount;
+            }
             Message::NewGame => {
-                let view = self.world.view();
+                let (view, bank) = (self.world.view(), self.bank);
                 *self = Game::default();
                 self.world.set_view(view);
+                // The vault keeps its gold for whoever comes next.
+                self.bank = bank;
+                if bank > 0 {
+                    self.notices.push(format!("{bank} gold waits for you in the Deepcoin Vault, deep in Burrowdeep."), Instant::now());
+                }
             }
             Message::MapResized(size) => self.world.set_view(tiles_in_view(size)),
             Message::Tick(now) => {
@@ -311,6 +389,9 @@ impl Game {
                     _ => format!("You enter {}. {}.", zone.name(), zone.danger_label()),
                 };
                 self.notices.push(line, Instant::now());
+                if let Some(boss) = self.world.boss_here().filter(|boss| !boss.is_heart()) {
+                    self.notices.push(format!("The {} guards this place.", boss.name), Instant::now());
+                }
             }
             Event::Waystone { newly_lit } => {
                 if newly_lit {
@@ -325,20 +406,64 @@ impl Game {
                 }
                 self.screen = Screen::Inside(building);
             }
-            Event::Encounter { monster, ambush } => {
-                let opener = if ambush {
+            Event::Encounter { monster, ambush, boss } => {
+                let opener = if boss {
+                    format!("The {} rises to meet you!", monster.name)
+                } else if ambush {
                     format!("The {} ambushes you!", monster.name)
                 } else {
                     format!("You charge at the {}!", monster.name)
                 };
                 let pack = std::mem::take(&mut self.hero.pack);
                 let mut battle = Battle::new(&self.hero, monster, pack);
+                battle.boss = boss.then_some(self.world.zone);
                 battle.log.insert(0, opener);
                 self.now = Instant::now();
                 self.popups.start_battle(battle.distance, self.now);
                 self.screen = Screen::Battle(battle);
             }
         }
+    }
+
+    /// After beating a zone's boss: mark it beaten, and see whether that opens the crater, or ends the game.
+    fn boss_won(&mut self, zone: Zone, name: &str) {
+        let opened = self.world.defeat_boss(zone);
+        if zone == Zone::StarfallCrater {
+            self.screen = Screen::Ending;
+            return;
+        }
+        let left = self.world.bosses_left();
+        self.notices.push(
+            match left {
+                0 => format!("The {name} falls! That was the last of them."),
+                1 => format!("The {name} falls! One mini boss remains."),
+                _ => format!("The {name} falls! {left} mini bosses remain."),
+            },
+            Instant::now(),
+        );
+        if opened {
+            self.notices.push(
+                "Far away, a waystone you've never touched wakes in a blaze of starlight. Starfall Crater is open to travel.",
+                Instant::now(),
+            );
+        }
+        self.screen = Screen::World;
+    }
+
+    /// After winning a wave of the Pit: pay the purse, count the wave, and head back to the Pit's edge.
+    fn arena_won(&mut self, wave: u32) {
+        let purse = arena::prize(wave);
+        self.hero.gold += purse;
+        self.arena_streak = wave;
+        self.notices.push(format!("Wave {wave} beaten! The Pit pays a purse of {purse} gold."), Instant::now());
+        if wave > self.hero.arena_best {
+            let before = arena::title(self.hero.arena_best);
+            self.hero.arena_best = wave;
+            if let Some(title) = arena::title(wave).filter(|&title| Some(title) != before) {
+                self.notices.push(format!("The crowd chants your new name: {title}!"), Instant::now());
+            }
+        }
+        self.screen = Screen::Inside(Building::Arena);
     }
 
     /// Shows the world map, ready to travel if the hero is at a waystone.
@@ -379,6 +504,9 @@ impl Game {
             Screen::Inside(Building::Inn) => Some((inn_view(self.world.zone, &self.hero, self.wins), MENU_WIDTH)),
             Screen::Inside(Building::Shop) => Some((shop_view(self.world.zone, &self.hero), MENU_WIDTH)),
             Screen::Inside(Building::Forge) => Some((forge_view(self.world.zone, &self.hero), MENU_WIDTH)),
+            Screen::Inside(Building::Arena) => Some((arena_view(self.world.zone, &self.hero, self.arena_streak), MENU_WIDTH)),
+            Screen::Inside(Building::Bank) => Some((bank_view(self.world.zone, &self.hero, self.bank), MENU_WIDTH)),
+            Screen::Ending => Some((ending_view(&self.hero, self.wins, self.bank), MENU_WIDTH)),
             Screen::Map { travel, cursor } => Some((map_view(&self.world, *travel, *cursor), MAP_MENU_WIDTH)),
             _ => None,
         };
@@ -681,7 +809,19 @@ fn map_view<'a>(world: &World, travel: bool, cursor: usize) -> Element<'a, Messa
     } else {
         "To travel, stand at a waystone and press space. You can only travel to waystones you've lit."
     };
-    let side = column![text("Waystones").size(18), Column::with_children(stones).spacing(6), text(how).size(12)].spacing(10).width(260);
+    let total = Zone::ALL.iter().filter(|&&zone| zone != Zone::StarfallCrater && zone.boss().is_some()).count();
+    let bosses = match world.bosses_left() {
+        0 => "Every mini boss has fallen. Starfall Crater's waystone is awake.".to_string(),
+        left => format!("Mini bosses beaten: {} of {total}. Beat them all to wake a hidden waystone.", total - left),
+    };
+    let side = column![
+        text("Waystones").size(18),
+        Column::with_children(stones).spacing(6),
+        text(how).size(12),
+        text(bosses).size(12).color(Color::from_rgb8(0xfa, 0xcc, 0x15)),
+    ]
+    .spacing(10)
+    .width(260);
 
     column![header, row![WorldMap::new(world).view(), side].spacing(18)].spacing(14).into()
 }
@@ -786,6 +926,86 @@ fn shop_view<'a>(zone: Zone, hero: &'a Hero) -> Element<'a, Message> {
     scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
 }
 
+fn ending_view<'a>(hero: &'a Hero, wins: u32, bank: u32) -> Element<'a, Message> {
+    let title = arena::title(hero.arena_best).map_or(String::new(), |title| format!(", {title}"));
+    let stats = [
+        format!("Level {}{title}", hero.level),
+        format!("{wins} battles won"),
+        format!("{} gold in hand, {bank} in the Deepcoin Vault", hero.gold),
+        format!("Best run in the Pit: {} waves", hero.arena_best),
+    ];
+    let page = column![
+        text("The Crater's Heart falls").size(30),
+        text("Its light gutters and goes out, and a deep stillness settles over the crater. You've done it.").size(14),
+        panel(column(stats.map(|line| text(line).size(15).into())).spacing(6)),
+        text("Eldmere is still out there: the Pit, the zones you haven't finished, and whatever else you find.").size(12),
+        button(text("Keep exploring").size(16)).padding([10, 24]).on_press(Message::KeepExploring),
+    ]
+    .spacing(18);
+    scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+}
+
+fn arena_view<'a>(zone: Zone, hero: &'a Hero, streak: u32) -> Element<'a, Message> {
+    let wave = streak + 1;
+    let record = match arena::title(hero.arena_best) {
+        _ if hero.arena_best == 0 => "You haven't beaten a wave yet.".to_string(),
+        Some(title) => format!("Best: {} waves. The crowd knows you as {title}.", hero.arena_best),
+        None => format!("Best: {} waves.", hero.arena_best),
+    };
+    let next = match arena::next_title(hero.arena_best) {
+        Some((waves, title)) => format!("Beat {waves} waves in one run to be hailed as {title}."),
+        None => "There's no higher title to earn. The Pit is yours.".to_string(),
+    };
+    let run = if streak == 0 {
+        "A fresh run: wave 1 is next.".to_string()
+    } else {
+        format!("Waves beaten this run: {streak}. Your wounds carry over: HP {}/{}.", hero.hp, hero.max_hp)
+    };
+    let page = column![
+        building_header(Building::Arena, zone, hero),
+        text(Building::Arena.welcome(zone)).size(14),
+        panel(column![text("Your record").size(18), text(record).size(14), text(next).size(12)].spacing(6)),
+        panel(
+            column![
+                text("This run").size(18),
+                text(run).size(14),
+                button(text(format!("Fight wave {wave} · purse {}g", arena::prize(wave))).size(14))
+                    .padding([10, 20])
+                    .on_press(Message::ArenaFight),
+                text("Each wave is tougher than the last. Lose a bout and you yield with 1 HP. Leave the Pit and the run ends.")
+                    .size(12),
+            ]
+            .spacing(8),
+        ),
+    ]
+    .spacing(18);
+    scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+}
+
+fn bank_view<'a>(zone: Zone, hero: &'a Hero, bank: u32) -> Element<'a, Message> {
+    let amounts = |make: fn(u32) -> Message, have: u32| -> Element<'a, Message> {
+        row([10, 100].map(|n| -> Element<'a, Message> { button(text(format!("{n}g")).size(12)).on_press_maybe((have >= n).then_some(make(n))).into() }))
+            .push(button(text("All").size(12)).on_press_maybe((have > 0).then_some(make(u32::MAX))))
+            .spacing(8)
+            .into()
+    };
+    let page = column![
+        building_header(Building::Bank, zone, hero),
+        text(Building::Bank.welcome(zone)).size(14),
+        panel(
+            column![
+                row![text("In the vault").size(18), space::horizontal(), gold_text(bank, 18)].align_y(Center),
+                text("Gold in the vault is safe from anything, even death: whoever comes after you can draw on it here.").size(12),
+                row![text("Deposit").size(14).width(80), amounts(Message::Deposit, hero.gold)].spacing(10).align_y(Center),
+                row![text("Withdraw").size(14).width(80), amounts(Message::Withdraw, bank)].spacing(10).align_y(Center),
+            ]
+            .spacing(10),
+        ),
+    ]
+    .spacing(18);
+    scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+}
+
 fn forge_view<'a>(zone: Zone, hero: &'a Hero) -> Element<'a, Message> {
     let worn: Vec<Element<'_, Message>> =
         [Slot::Weapon, Slot::Armor, Slot::Helmet].into_iter().filter_map(|slot| temper_row(hero, GearSpot::Worn(slot))).collect();
@@ -834,7 +1054,12 @@ fn hero_panel<'a>(hero: &'a Hero, wins: u32) -> Element<'a, Message> {
         row![
             sprites::hero(hero).view(SPRITE_SCALE),
             column![
-                text(format!("Hero · Level {} · {wins} battles won", hero.level)).size(18),
+                text(format!(
+                    "Hero · Level {} · {wins} battles won{}",
+                    hero.level,
+                    arena::title(hero.arena_best).map_or(String::new(), |title| format!(" · {title}"))
+                ))
+                .size(18),
                 stats_line(hero.max_hp, &hero.stats()),
                 row![
                     progress_bar(0.0..=xp_needed as f32, hero.xp as f32).girth(8).style(progress_bar::primary),
@@ -1039,7 +1264,7 @@ fn battle_view<'a>(zone: Zone, hero: &'a Hero, battle: &'a Battle, wins: u32, po
     let hero_hud = combatant_hud(hero_name, hero_info, hero.hp, hero.max_hp, None);
 
     let monster = &battle.monster;
-    let mut monster_info = format!("Battle {} · {} XP · {}", wins + 1, monster.xp, monster.quirk.description());
+    let mut monster_info = format!("Battle {} · {} XP · {}", wins + 1, monster.xp, monster.quirk_summary());
     if monster.enraged {
         monster_info += "\nENRAGED: hits harder, more heavy attacks";
     }
@@ -1054,6 +1279,7 @@ fn battle_view<'a>(zone: Zone, hero: &'a Hero, battle: &'a Battle, wins: u32, po
             Intent::Steal | Intent::Song => Color::from_rgb8(0xf5, 0x9e, 0x0b),
             Intent::Shell | Intent::Burrow => Color::from_rgb8(0x60, 0xa5, 0xfa),
             Intent::Erupt => Color::from_rgb8(0xef, 0x44, 0x44),
+            Intent::Warp => Color::from_rgb8(0xa7, 0x8b, 0xfa),
             Intent::Heavy | Intent::Pounce => Color::from_rgb8(0xef, 0x44, 0x44),
         };
         Some(text(format!("Next: {}", monster.telegraph(battle.intent))).size(13).color(color).into())
@@ -1099,6 +1325,7 @@ fn battle_view<'a>(zone: Zone, hero: &'a Hero, battle: &'a Battle, wins: u32, po
                 Intent::Song => "Resist the song",
                 Intent::Burrow => "Nothing to hit: brace for the eruption",
                 Intent::Erupt => "Quarter damage, next strike x2",
+                Intent::Warp => "Hold steady: keep your stamina",
             };
             let defend_hint = format!("{defend_hint} · +{DEFEND_STAMINA_GAIN} stamina");
             column![
@@ -1160,6 +1387,8 @@ fn battle_view<'a>(zone: Zone, hero: &'a Hero, battle: &'a Battle, wins: u32, po
             column![
                 text("Victory!").size(28),
                 text(format!("+{} XP · +{} gold · You found:", battle.monster.xp, battle.gold)).size(14),
+                text(battle.arena.map_or(String::new(), |wave| format!("Wave {wave} beaten: the Pit pays a purse of {} gold", arena::prize(wave))))
+                    .size(14),
                 Column::with_children(loot).spacing(4).align_x(Center),
                 button("Continue").padding(10).on_press(Message::Continue),
             ]
@@ -1168,6 +1397,16 @@ fn battle_view<'a>(zone: Zone, hero: &'a Hero, battle: &'a Battle, wins: u32, po
             .width(Fill)
             .into()
         }
+        // Nobody dies in the Pit.
+        Some(Outcome::Lost) if battle.arena.is_some() => column![
+            text("You yield!").size(28),
+            text("The crowd groans, then cheers you anyway. A pair of burly moles haul you out of the Pit.").size(14),
+            button("Climb out").padding(10).on_press(Message::ArenaYield),
+        ]
+        .spacing(10)
+        .align_x(Center)
+        .width(Fill)
+        .into(),
         Some(Outcome::Lost) => column![
             text("Defeated...").size(28),
             text(format!("You won {wins} battle(s) before falling.")).size(14),

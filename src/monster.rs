@@ -21,6 +21,15 @@ const SHELL_CHANCE: f64 = 0.3;
 const SONG_CHANCE: f64 = 0.3;
 /// Chance a burrowing monster dives underground, to erupt the turn after.
 const BURROW_CHANCE: f64 = 0.3;
+/// Chance a warping monster bends the stars around the hero instead of attacking.
+const WARP_CHANCE: f64 = 0.3;
+/// A mini boss next to an ordinary monster of its kind.
+const BOSS_HP: f32 = 3.0;
+const BOSS_ATTACK: f32 = 1.25;
+const BOSS_ARMOR: f32 = 1.0;
+const BOSS_REWARD: u32 = 4;
+/// The final boss, who waits in the heart of Starfall Crater.
+pub const HEART: &str = "The Crater's Heart";
 /// How hard a volatile monster bursts when it dies, as a multiple of its attack.
 pub const VOLATILE_BURST: f32 = 0.8;
 
@@ -53,6 +62,8 @@ pub enum Quirk {
     Venom,
     /// Sometimes burrows out of reach for a turn, then erupts beneath the hero.
     Burrower,
+    /// Sometimes bends the stars around the hero, draining their stamina unless they guard.
+    Warp,
 }
 
 impl Quirk {
@@ -71,6 +82,7 @@ impl Quirk {
             Quirk::Lure => "Siren song: Defend against it, or lose your next turn",
             Quirk::Venom => "Venomous: its hits poison you unless you Defend",
             Quirk::Burrower => "Burrower: dives out of reach, then erupts beneath you",
+            Quirk::Warp => "Starwarped: drains your stamina unless you Defend",
         }
     }
 }
@@ -92,6 +104,8 @@ pub enum Intent {
     Burrow,
     /// Bursts up from underground: a heavy attack.
     Erupt,
+    /// Bends the stars: unless the hero guards, their stamina drains away.
+    Warp,
 }
 
 struct Template {
@@ -109,7 +123,7 @@ struct Template {
     quirk: Quirk,
 }
 
-const BESTIARY: [Template; 15] = [
+const BESTIARY: [Template; 18] = [
     Template { name: "Goblin", hp: 30, attack: 7, armor: 0.0, speed: 12, xp: 10, gold: 12, attack_name: "Stab", heavy_name: "Frenzied Stab", quirk: Quirk::Thief },
     Template { name: "Skeleton", hp: 36, attack: 8, armor: 2.0, speed: 9, xp: 12, gold: 8, attack_name: "Rusty Slash", heavy_name: "Bone Crush", quirk: Quirk::Brittle },
     Template { name: "Dire Wolf", hp: 32, attack: 9, armor: 0.0, speed: 18, xp: 15, gold: 10, attack_name: "Bite", heavy_name: "Savage Maul", quirk: Quirk::Pouncer },
@@ -124,6 +138,9 @@ const BESTIARY: [Template; 15] = [
     Template { name: "Siren", hp: 34, attack: 10, armor: 0.0, speed: 15, xp: 22, gold: 18, attack_name: "Tidal Lash", heavy_name: "Riptide", quirk: Quirk::Lure },
     Template { name: "Dune Scorpion", hp: 54, attack: 14, armor: 3.0, speed: 13, xp: 58, gold: 44, attack_name: "Pincer", heavy_name: "Venom Sting", quirk: Quirk::Venom },
     Template { name: "Sandworm", hp: 90, attack: 16, armor: 2.0, speed: 7, xp: 64, gold: 48, attack_name: "Bite", heavy_name: "Thrash", quirk: Quirk::Burrower },
+    Template { name: "Starspawn", hp: 70, attack: 18, armor: 1.0, speed: 15, xp: 80, gold: 60, attack_name: "Starbite", heavy_name: "Nova", quirk: Quirk::Warp },
+    Template { name: "Crater Golem", hp: 120, attack: 19, armor: 6.0, speed: 5, xp: 90, gold: 66, attack_name: "Slam", heavy_name: "Meteor Fist", quirk: Quirk::Berserker },
+    Template { name: HEART, hp: 160, attack: 18, armor: 4.0, speed: 10, xp: 400, gold: 400, attack_name: "Starlash", heavy_name: "Collapse", quirk: Quirk::Shellbound },
     Template { name: "Salamander", hp: 80, attack: 15, armor: 4.0, speed: 8, xp: 55, gold: 42, attack_name: "Searing Bite", heavy_name: "Tail Lash", quirk: Quirk::Regenerates },
 ];
 
@@ -135,6 +152,8 @@ pub fn names() -> Vec<&'static str> {
 
 pub struct Monster {
     pub name: String,
+    /// Which bestiary monster it is. Usually the same as `name`, but a mini boss has a name of its own.
+    pub species: &'static str,
     pub max_hp: u32,
     pub hp: u32,
     pub attack: u32,
@@ -147,9 +166,15 @@ pub struct Monster {
     pub attack_name: &'static str,
     pub heavy_name: &'static str,
     pub quirk: Quirk,
+    /// More quirks on top of `quirk`. Only The Crater's Heart has any.
+    pub extra: Vec<Quirk>,
     pub enraged: bool,
     /// Bleed, stun, etc. from the hero's weapon.
     pub statuses: Statuses,
+    /// A zone's mini boss, wearing a crown.
+    pub boss: bool,
+    /// Which of its three phases The Crater's Heart is in; 0 for every other monster.
+    pub phase: u8,
 }
 
 impl Monster {
@@ -162,6 +187,7 @@ impl Monster {
 
         Monster {
             name: t.name.to_string(),
+            species: t.name,
             max_hp: hp,
             hp,
             attack: (t.attack as f32 * scale).round() as u32,
@@ -172,9 +198,70 @@ impl Monster {
             attack_name: t.attack_name,
             heavy_name: t.heavy_name,
             quirk: t.quirk,
+            extra: Vec::new(),
             enraged: false,
+            boss: false,
+            phase: 0,
             statuses: Statuses::default(),
         }
+    }
+
+    /// A zone's mini boss: a `species` monster named `name`, far tougher than the usual kind, and
+    /// far more rewarding.
+    pub fn spawn_boss(species: &str, name: &str, danger: u32, rng: &mut impl Rng) -> Self {
+        let mut boss = Monster::spawn(&[species], danger, rng);
+        boss.name = name.to_string();
+        boss.max_hp = (boss.max_hp as f32 * BOSS_HP).round() as u32;
+        boss.hp = boss.max_hp;
+        boss.attack = (boss.attack as f32 * BOSS_ATTACK).round() as u32;
+        boss.armor += BOSS_ARMOR;
+        boss.xp *= BOSS_REWARD;
+        boss.gold *= BOSS_REWARD;
+        boss.boss = true;
+        boss
+    }
+
+    /// The Crater's Heart, at the start of its first phase.
+    pub fn spawn_heart(danger: u32, rng: &mut impl Rng) -> Self {
+        let mut heart = Monster::spawn(&[HEART], danger, rng);
+        heart.enter_phase(1);
+        heart
+    }
+
+    /// Which phase The Crater's Heart should be in at its current HP: the first above two thirds,
+    /// the second down to one third, then the third.
+    pub fn phase_for_hp(&self) -> u8 {
+        if self.hp * 3 > self.max_hp * 2 {
+            1
+        } else if self.hp * 3 > self.max_hp {
+            2
+        } else {
+            3
+        }
+    }
+
+    /// Switches The Crater's Heart to `phase`, with that phase's quirks. Each phase borrows tricks
+    /// from monsters met out in the world: shells first, then songs and venom, then a burrowing,
+    /// regenerating rage.
+    pub fn enter_phase(&mut self, phase: u8) {
+        self.phase = phase;
+        (self.quirk, self.extra) = match phase {
+            1 => (Quirk::Shellbound, Vec::new()),
+            2 => (Quirk::Lure, vec![Quirk::Venom]),
+            _ => (Quirk::Burrower, vec![Quirk::Berserker, Quirk::Regenerates]),
+        };
+    }
+
+    /// Whether it has `quirk`, as its own or as an extra one.
+    pub fn has(&self, quirk: Quirk) -> bool {
+        self.quirk == quirk || self.extra.contains(&quirk)
+    }
+
+    /// What makes it fight differently, all in one line.
+    pub fn quirk_summary(&self) -> String {
+        let quirks: Vec<&str> = std::iter::once(self.quirk).chain(self.extra.iter().copied()).map(Quirk::description).collect();
+        let quirks = quirks.join(" · ");
+        if self.phase > 0 { format!("Phase {} of 3 · {quirks}", self.phase) } else { quirks }
     }
 
     /// Gold dropped on defeat: its average, give or take 25%.
@@ -191,20 +278,24 @@ impl Monster {
         if self.statuses.pinned > 0 {
             return Intent::Light;
         }
-        match self.quirk {
-            Quirk::Thief if potions > 0 && rng.random_bool(0.2) => Intent::Steal,
-            Quirk::Pouncer if rng.random_bool(0.25) => Intent::Pounce,
-            Quirk::Shellbound if rng.random_bool(SHELL_CHANCE) => Intent::Shell,
-            Quirk::Lure if rng.random_bool(SONG_CHANCE) => Intent::Song,
-            Quirk::Burrower if rng.random_bool(BURROW_CHANCE) => Intent::Burrow,
-            _ => {
-                let heavy_chance = if self.enraged { 0.5 } else { 0.25 };
-                if rng.random_bool(heavy_chance) {
-                    Intent::Heavy
-                } else {
-                    Intent::Light
-                }
+        let specials = [
+            (Quirk::Thief, potions > 0, 0.2, Intent::Steal),
+            (Quirk::Pouncer, true, 0.25, Intent::Pounce),
+            (Quirk::Shellbound, true, SHELL_CHANCE, Intent::Shell),
+            (Quirk::Lure, true, SONG_CHANCE, Intent::Song),
+            (Quirk::Burrower, true, BURROW_CHANCE, Intent::Burrow),
+            (Quirk::Warp, true, WARP_CHANCE, Intent::Warp),
+        ];
+        for (quirk, possible, chance, intent) in specials {
+            if possible && self.has(quirk) && rng.random_bool(chance) {
+                return intent;
             }
+        }
+        let heavy_chance = if self.enraged { 0.5 } else { 0.25 };
+        if rng.random_bool(heavy_chance) {
+            Intent::Heavy
+        } else {
+            Intent::Light
         }
     }
 
@@ -222,12 +313,13 @@ impl Monster {
             Intent::Song => format!("The {} draws breath to sing...", self.name),
             Intent::Burrow => format!("The {} is diving under the sand!", self.name),
             Intent::Erupt => format!("The ground shakes beneath you. The {} is about to erupt!", self.name),
+            Intent::Warp => format!("The {} bends the starlight around you...", self.name),
         }
     }
 
     /// How many steps it closes per turn.
     pub fn stride(&self) -> u32 {
-        if self.quirk == Quirk::Pouncer {
+        if self.has(Quirk::Pouncer) {
             2
         } else {
             1
@@ -242,7 +334,7 @@ impl Monster {
 
     /// How effective the hero's weapon is against this monster.
     pub fn weapon_multiplier(&self, weapon: Option<&Weapon>) -> f32 {
-        if self.quirk != Quirk::Brittle {
+        if !self.has(Quirk::Brittle) {
             return 1.0;
         }
         match weapon.map(|w| w.kind.as_str()) {
@@ -263,7 +355,7 @@ impl Monster {
 
     /// HP regained at the end of a turn, if the monster regenerates.
     pub fn regen_amount(&self) -> u32 {
-        if self.quirk == Quirk::Regenerates {
+        if self.has(Quirk::Regenerates) {
             ((self.max_hp as f32 * REGEN_FRACTION).round() as u32).max(1)
         } else {
             0
@@ -301,6 +393,33 @@ mod tests {
             let (early, late) = (Monster::spawn(&[name], 0, &mut rng), Monster::spawn(&[name], 10, &mut rng));
             assert!(late.attack > early.attack && late.max_hp > early.max_hp, "{name}");
         }
+    }
+
+    #[test]
+    fn mini_bosses_are_tougher_and_richer_than_their_kind() {
+        let mut rng = rand::rng();
+        let goblin = Monster::spawn(&["Goblin"], 0, &mut rng);
+        let chief = Monster::spawn_boss("Goblin", "Goblin Chieftain", 0, &mut rng);
+        assert_eq!((chief.name.as_str(), chief.species), ("Goblin Chieftain", "Goblin"));
+        assert!(chief.boss && chief.max_hp > goblin.max_hp * 2 && chief.attack > goblin.attack);
+        assert!(chief.xp > goblin.xp * 2 && chief.gold > goblin.gold * 2);
+        assert_eq!(chief.quirk, goblin.quirk);
+    }
+
+    #[test]
+    fn the_hearts_phases_follow_its_hp() {
+        let mut rng = rand::rng();
+        let mut heart = Monster::spawn_heart(0, &mut rng);
+        assert_eq!((heart.phase, heart.quirk), (1, Quirk::Shellbound));
+        heart.hp = heart.max_hp * 2 / 3;
+        assert_eq!(heart.phase_for_hp(), 2);
+        heart.enter_phase(2);
+        assert!(heart.has(Quirk::Lure) && heart.has(Quirk::Venom) && !heart.has(Quirk::Shellbound));
+        heart.hp = heart.max_hp / 4;
+        assert_eq!(heart.phase_for_hp(), 3);
+        heart.enter_phase(3);
+        assert!(heart.has(Quirk::Burrower) && heart.has(Quirk::Berserker) && heart.regen_amount() > 0);
+        assert!(heart.quirk_summary().starts_with("Phase 3 of 3"));
     }
 
     #[test]

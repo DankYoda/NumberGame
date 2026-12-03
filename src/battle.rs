@@ -5,6 +5,7 @@ use crate::hero::{Hero, POISON_BATTLE, POISON_LENGTH};
 use crate::monster::{Intent, Monster, Quirk, DRAIN_FRACTION, ETHEREAL_DODGE, VOLATILE_BURST};
 use crate::shop::{Pack, Supply, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
 use crate::status::Effect;
+use crate::world::Zone;
 
 pub const STARTING_POTIONS: u32 = 3;
 /// Potions restore this fraction of max HP.
@@ -122,6 +123,10 @@ pub struct Battle {
     pub hits: Vec<Hit>,
     /// The hero fell under a siren's song and will lose their next turn.
     pub entranced: bool,
+    /// Which wave of the Pit this is, if it's an arena bout rather than a fight out in the wild.
+    pub arena: Option<u32>,
+    /// Whose zone's mini boss this is (or the crater's Heart), if it's a boss fight.
+    pub boss: Option<Zone>,
     defending: bool,
 }
 
@@ -146,6 +151,8 @@ impl Battle {
             distance: START_DISTANCE,
             hits: Vec::new(),
             entranced: false,
+            arena: None,
+            boss: None,
             defending: false,
         };
         if Battle::reach(hero) >= START_DISTANCE {
@@ -382,7 +389,7 @@ impl Battle {
             self.log.push(format!("Your blow {miss}"));
             return false;
         }
-        if self.monster.quirk == Quirk::Ethereal && rng.random_bool(ETHEREAL_DODGE) {
+        if self.monster.has(Quirk::Ethereal) && rng.random_bool(ETHEREAL_DODGE) {
             self.log.push(format!("Your blow passes straight through the {}!", self.monster.name));
             return false;
         }
@@ -508,6 +515,15 @@ impl Battle {
             }
             Intent::Shell => self.log.push(format!("The {name} stays tucked up in its shell.")),
             Intent::Burrow => self.log.push(format!("The {name} vanishes under the sand. The ground trembles...")),
+            Intent::Warp => {
+                if self.defending {
+                    self.log.push("The starlight twists around you, but you hold steady.".to_string());
+                } else {
+                    self.stamina = 0;
+                    self.braced = false;
+                    self.log.push(format!("The {name} twists the starlight around you. Your stamina drains away!"));
+                }
+            }
             Intent::Erupt => {
                 self.monster_hits(hero, "Eruption", power * ERUPT_POWER, ERUPT_ACCURACY, rng);
                 if self.defending && !hero.is_defeated() {
@@ -562,7 +578,7 @@ impl Battle {
         } else {
             format!("You take {damage} damage.")
         });
-        if self.monster.quirk == Quirk::Venom {
+        if self.monster.has(Quirk::Venom) {
             if self.defending {
                 self.log.push("The sting skids off your guard.".to_string());
             } else {
@@ -572,7 +588,7 @@ impl Battle {
                 hero.poison = POISON_LENGTH;
             }
         }
-        if self.monster.quirk == Quirk::Drains {
+        if self.monster.has(Quirk::Drains) {
             let drained = self.monster.heal((damage as f32 * DRAIN_FRACTION).round() as u32);
             if drained > 0 {
                 self.log.push(format!("The {} drains {drained} HP from you.", self.monster.name));
@@ -613,12 +629,25 @@ impl Battle {
             return;
         }
 
+        // The Crater's Heart changes how it fights as it weakens. Each new phase gives the hero a
+        // moment to catch their breath.
+        if self.monster.phase > 0 && self.monster.phase_for_hp() > self.monster.phase {
+            let phase = self.monster.phase_for_hp();
+            self.monster.enter_phase(phase);
+            self.stamina = MAX_STAMINA;
+            self.log.push(match phase {
+                2 => "The Heart cracks open and begins to sing. Its touch turns venomous!".to_string(),
+                _ => "The Heart shatters into a burning fury and burrows into the crater floor!".to_string(),
+            });
+            self.log.push("You catch your breath. Stamina refilled.".to_string());
+        }
+
         let monster = &mut self.monster;
         let healed = monster.heal(monster.regen_amount());
         if healed > 0 {
             self.log.push(format!("The {} regenerates {healed} HP.", monster.name));
         }
-        if monster.quirk == Quirk::Berserker && !monster.enraged && monster.hp * 2 < monster.max_hp {
+        if monster.has(Quirk::Berserker) && !monster.enraged && monster.hp * 2 < monster.max_hp {
             monster.enraged = true;
             self.log.push(format!("The {} flies into a rage!", monster.name));
         }
@@ -648,7 +677,7 @@ impl Battle {
             self.outcome = Some(Outcome::Won);
             self.gold = self.monster.roll_gold(rng);
             self.log.push(format!("The {} is defeated! You gain {} XP and {} gold.", self.monster.name, self.monster.xp, self.gold));
-            if self.monster.quirk == Quirk::Volatile {
+            if self.monster.has(Quirk::Volatile) {
                 // The burst singes but never kills: the fight is already won.
                 let burst = ((self.monster.attack as f32 * VOLATILE_BURST).round() as u32).min(hero.hp.saturating_sub(1));
                 if burst > 0 {
@@ -912,6 +941,45 @@ mod tests {
         let hp = hero.hp;
         battle.monster_acts(&mut hero, &mut rng);
         assert_eq!(hero.hp, hp);
+    }
+
+    #[test]
+    fn warping_drains_stamina_unless_you_guard() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.monster = Monster::spawn(&["Starspawn"], 0, &mut rng);
+        battle.intent = Intent::Warp;
+        battle.stamina = MAX_STAMINA;
+        battle.defending = true;
+        battle.monster_acts(&mut hero, &mut rng);
+        assert_eq!(battle.stamina, MAX_STAMINA);
+        battle.defending = false;
+        battle.braced = true;
+        battle.monster_acts(&mut hero, &mut rng);
+        assert_eq!(battle.stamina, 0);
+        assert!(!battle.braced);
+    }
+
+    #[test]
+    fn the_heart_moves_through_its_phases_as_it_weakens() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        hero.max_hp = 10_000;
+        hero.hp = 10_000;
+        let mut battle = Battle::new(&hero, Monster::spawn_heart(0, &mut rng), Pack::default());
+        battle.distance = 0;
+        assert_eq!(battle.monster.phase, 1);
+        battle.stamina = 0;
+        battle.monster.hp = battle.monster.max_hp / 2;
+        battle.end_turn(&mut hero, &mut rng);
+        assert_eq!(battle.monster.phase, 2);
+        assert!(battle.monster.has(Quirk::Venom));
+        assert_eq!(battle.stamina, MAX_STAMINA, "a breather between phases");
+        battle.monster.hp = battle.monster.max_hp / 5;
+        battle.end_turn(&mut hero, &mut rng);
+        assert_eq!(battle.monster.phase, 3);
+        assert!(battle.monster.has(Quirk::Burrower));
     }
 
     #[test]

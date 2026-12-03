@@ -28,6 +28,7 @@ enum Biome {
     Ash,
     Coast,
     Desert,
+    Crater,
 }
 
 impl Biome {
@@ -42,6 +43,7 @@ impl Biome {
                 Tile::Ash | Tile::Lava => return Biome::Ash,
                 Tile::Sand | Tile::Shallows => return Biome::Coast,
                 Tile::Dune | Tile::Quicksand | Tile::Mirage => return Biome::Desert,
+                Tile::Starstone => return Biome::Crater,
                 Tile::Forest => forest = true,
                 Tile::Ruins => ruins = true,
                 _ => {}
@@ -81,7 +83,8 @@ impl MapView {
     /// The camera follows the hero.
     pub fn gliding(world: &World, hero_sprite: Sprite, hero: Glide, roamers: Vec<Glide>) -> Self {
         let map = world.map();
-        let monsters = world.roamers.iter().zip(roamers).filter_map(|(m, at)| Some((at, sprites::monster(&m.monster.name)?)));
+        let monsters = world.roamers.iter().zip(roamers).filter_map(|(m, at)| Some((at, sprites::monster(m.monster.species)?)));
+        let boss = world.boss_here().and_then(|boss| Some((Glide::at(boss.pos), sprites::boss(boss.species)?)));
         let villagers =
             world.npcs.iter().filter(|npc| npc.zone == world.zone).map(|npc| (Glide::at(npc.pos), sprites::villager(npc.villager)));
         MapView {
@@ -90,7 +93,7 @@ impl MapView {
             high_tide: world.high_tide(),
             vanished: world.vanished().to_vec(),
             hero: (hero, hero_sprite),
-            others: monsters.chain(villagers).collect(),
+            others: monsters.chain(boss).chain(villagers).collect(),
         }
     }
 
@@ -376,13 +379,14 @@ fn map_color(tile: Tile) -> Color {
         Tile::Shallows => 0xb9a47a,
         Tile::Dune => 0xe0b872,
         Tile::Quicksand => 0xb8925a,
+        Tile::Starstone => 0x2e2440,
         // From afar, a mirage looks just like a waystone, on the maps too.
         Tile::Mirage => 0x67e8f9,
         Tile::Lava => 0xea580c,
         Tile::Road => 0xb89462,
         Tile::Bridge => 0x9a6a3a,
         Tile::Cobbles | Tile::Well => 0x8f877b,
-        Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::CottageDoor | Tile::HouseWall => 0xe8dcc0,
+        Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::CottageDoor | Tile::HouseWall => 0xe8dcc0,
         Tile::Roof => 0xa0402e,
         Tile::Fence => 0x8b5a2b,
         Tile::WakingDoor => 0xa78bfa,
@@ -582,7 +586,7 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, (hi
             p.rect(7, 5, 1, 5, beam);
             p.rect(3, 11, 10, 1, rgb(0x7c502b));
         }
-        Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::CottageDoor => {
+        Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::CottageDoor => {
             house_wall(&mut p);
             p.rect(5, 3, 6, 1, rgb(0x5c3a1e));
             p.rect(4, 4, 8, 12, rgb(0x6b4423));
@@ -602,6 +606,24 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, (hi
                 Tile::ShopDoor => {
                     p.rect(12, 1, 4, 4, rgb(0xb45309));
                     p.rect(13, 2, 2, 2, rgb(0xfacc15));
+                }
+                // Crossed swords over the arena's doors.
+                Tile::ArenaDoor => {
+                    let (steel, hilt) = (rgb(0xd6d3d1), rgb(0x92400e));
+                    for i in 0..5u32 {
+                        p.rect(4 + i, 0 + i.min(3), 1, 1, steel);
+                        p.rect(11 - i, 0 + i.min(3), 1, 1, steel);
+                    }
+                    p.rect(3, 4, 3, 1, hilt);
+                    p.rect(10, 4, 3, 1, hilt);
+                }
+                // An iron-banded vault door, with a hanging sign showing a stack of coins.
+                Tile::BankDoor => {
+                    p.rect(4, 6, 8, 1, rgb(0x57534e));
+                    p.rect(4, 11, 8, 1, rgb(0x57534e));
+                    p.rect(12, 1, 4, 4, rgb(0x57534e));
+                    p.rect(13, 2, 2, 1, rgb(0xfacc15));
+                    p.rect(13, 3, 2, 1, rgb(0xeab308));
                 }
                 // Forge-light spilling from the doorway, and a hanging sign with an anvil on it.
                 Tile::ForgeDoor => {
@@ -639,6 +661,7 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, (hi
         Tile::Quicksand => draw_quicksand(&mut p),
         Tile::Mirage if p.vanished => dune(&mut p),
         Tile::Mirage => draw_mirage(&mut p),
+        Tile::Starstone => starstone(&mut p),
         Tile::Lava => draw_lava(&mut p),
         Tile::Road => draw_road(&mut p),
         Tile::Bridge => draw_bridge(&mut p),
@@ -659,7 +682,7 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, (hi
 fn casts_shadow(tile: Tile) -> bool {
     matches!(
         tile,
-        Tile::HouseWall | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::CottageDoor | Tile::Roof | Tile::Wall | Tile::Mountain
+        Tile::HouseWall | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::CottageDoor | Tile::Roof | Tile::Wall | Tile::Mountain
     )
 }
 
@@ -754,7 +777,7 @@ fn house_wall(p: &mut Painter) {
     p.rect(0, 1, 16, 2, rgba(0x1f140d, 0.24));
     p.rect(0, 14, 16, 2, rgb(0x78716c));
     p.rect(0, 14, 16, 1, rgb(0x918983));
-    let is_wall = |t: Tile| matches!(t, Tile::HouseWall | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::CottageDoor);
+    let is_wall = |t: Tile| matches!(t, Tile::HouseWall | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::CottageDoor);
     if !is_wall(p.neighbor(-1, 0)) {
         p.rect(0, 0, 2, 14, beam);
     }
@@ -841,6 +864,7 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
         Tile::Shallows => (rgb(0xb9a47a), rgb(0x9c8a63)),
         Tile::Dune | Tile::Mirage => (rgb(0xe0b872), rgb(0xc99d58)),
         Tile::Quicksand => (rgb(0xb8925a), rgb(0x9a7746)),
+        Tile::Starstone => (rgb(0x2e2440), rgb(0x221a31)),
         Tile::Grass | Tile::Lawn | Tile::Flowers | Tile::FlowerBed | Tile::Fence => (rgb(0x5b9a35), rgb(0x4a8229)),
         Tile::Forest => (rgb(0x2f5d22), rgb(0x244a1a)),
         Tile::Ruins | Tile::Wall => (rgb(0x8a8580), rgb(0x6e6a65)),
@@ -859,6 +883,7 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
             Biome::Ash => (rgb(0x5f5955), rgb(0x47423f)),
             Biome::Coast => (rgb(0xe6d3a3), rgb(0xcdb787)),
             Biome::Desert => (rgb(0xe0b872), rgb(0xc99d58)),
+            Biome::Crater => (rgb(0x2e2440), rgb(0x221a31)),
             _ => (rgb(0x5b9a35), rgb(0x4a8229)),
         },
         Tile::Mountain => match biome {
@@ -867,6 +892,7 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
             Biome::Ash => (rgb(0x5f5955), rgb(0x47423f)),
             Biome::Coast => (rgb(0xe6d3a3), rgb(0xcdb787)),
             Biome::Desert => (rgb(0xe0b872), rgb(0xc99d58)),
+            Biome::Crater => (rgb(0x2e2440), rgb(0x221a31)),
             _ => (rgb(0x6c6660), rgb(0x4e4944)),
         },
         _ => (rgb(0x93734a), rgb(0x7d613c)),
@@ -877,7 +903,7 @@ fn draw_road(p: &mut Painter) {
     let is_path = |t: Tile| {
         matches!(
             t,
-            Tile::Road | Tile::Bridge | Tile::Cobbles | Tile::Waystone | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::CottageDoor
+            Tile::Road | Tile::Bridge | Tile::Cobbles | Tile::Waystone | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::CottageDoor
         )
     };
     let (tn, ts, tw, te) = (p.neighbor(0, -1), p.neighbor(0, 1), p.neighbor(-1, 0), p.neighbor(1, 0));
@@ -1059,6 +1085,7 @@ fn draw_water(p: &mut Painter) {
             Biome::Ash => rgb(0x5f5955),
             Biome::Coast => rgb(0xe6d3a3),
             Biome::Desert => rgb(0xe0b872),
+            Biome::Crater => rgb(0x2e2440),
             _ => rgb(0x5b9a35),
         };
         (land, rgb(0xa68b5b), rgb(0x755e3b))
@@ -1312,6 +1339,11 @@ fn draw_tree(p: &mut Painter) {
             dune(p);
             p.grid_flipped(&CACTUS, CACTUS_LEGEND, flipped);
         }
+        // Glowing crystal spires grow out of the crater floor.
+        Biome::Crater => {
+            starstone(p);
+            p.grid_flipped(&SPIRE, SPIRE_LEGEND, flipped);
+        }
         _ => {
             grass(p);
             p.grid_flipped(&OAK, TREE_LEGEND, flipped);
@@ -1338,6 +1370,7 @@ fn draw_mountain(p: &mut Painter) {
             Biome::Ash => ash(p),
             Biome::Coast => sand(p),
             Biome::Desert => dune(p),
+            Biome::Crater => starstone(p),
             _ => grass(p),
         }
     }
@@ -1346,6 +1379,7 @@ fn draw_mountain(p: &mut Painter) {
     let legend = match p.biome {
         Biome::Ash => BASALT_LEGEND,
         Biome::Coast | Biome::Desert => SANDSTONE_LEGEND,
+        Biome::Crater => OBSIDIAN_LEGEND,
         _ => MOUNTAIN_LEGEND,
     };
     p.grid_flipped(&MOUNTAIN, legend, flipped);
@@ -1439,6 +1473,7 @@ fn draw_waystone(p: &mut Painter) {
             Biome::Ash => ash(p),
             Biome::Coast => sand(p),
             Biome::Desert => dune(p),
+            Biome::Crater => starstone(p),
         }
     }
     // Small oval stone dais beneath the waystone.
@@ -1472,6 +1507,17 @@ fn draw_shallows(p: &mut Painter) {
     p.scatter(77, 3, 1, 1, rgb(0xd7e8f5));
     if hash(p.pos, 78).is_multiple_of(4) {
         p.scatter(79, 1, 2, 1, rgb(0xe07b5f));
+    }
+}
+
+/// The crater floor: dark violet rock, flecked with specks of fallen starlight.
+fn starstone(p: &mut Painter) {
+    p.fill(rgb(0x2e2440));
+    p.scatter(90, 6, 2, 1, rgb(0x241c33));
+    p.scatter(91, 3, 1, 1, rgb(0x433660));
+    p.scatter(92, 2, 1, 1, rgb(0xc4b5fd));
+    if hash(p.pos, 93).is_multiple_of(4) {
+        p.scatter(94, 1, 1, 1, rgb(0xfef3c7));
     }
 }
 
@@ -1770,6 +1816,40 @@ const SANDSTONE_LEGEND: Legend = &[
     ('k', rgb(0x6e573a)), // crevice
 ];
 
+const OBSIDIAN_LEGEND: Legend = &[
+    ('r', rgb(0x1f1a2b)), // obsidian
+    ('R', rgb(0x3b3152)), // lit obsidian
+    ('w', rgb(0xa78bfa)), // starlit edge
+    ('k', rgb(0x120e1a)), // crevice
+];
+
+const SPIRE_LEGEND: Legend = &[
+    ('c', rgb(0x8b5cf6)), // crystal
+    ('C', rgb(0xc4b5fd)), // lit crystal
+    ('d', rgb(0x5b21b6)), // shaded crystal
+    ('g', rgba(0xc4b5fd, 0.25)), // glow
+];
+
+#[rustfmt::skip]
+const SPIRE: Grid = [
+    "................",
+    ".......gg.......",
+    "......gCcg......",
+    "......gCcd......",
+    ".....gCccdg.....",
+    ".....gCccd......",
+    "..g..CCccd..g...",
+    ".gCg.Cccdd.gCg..",
+    ".gCd.Cccdd.gcd..",
+    ".Ccd.Cccdd.Ccd..",
+    ".Ccd.CcccddCcd..",
+    ".CccdCcccdCccd..",
+    "..CccCccccCcd...",
+    "...ccccccccd....",
+    "....dddddddd....",
+    "................",
+];
+
 const CACTUS_LEGEND: Legend = &[
     ('G', rgb(0x76b852)), // lit cactus
     ('g', rgb(0x4d8b3a)), // cactus
@@ -2020,6 +2100,7 @@ mod tests {
         assert_eq!(Biome::of(Zone::Saltmarrow.map()), Biome::Coast);
         assert_eq!(Biome::of(Zone::SunscorchDunes.map()), Biome::Desert);
         assert_eq!(Biome::of(Zone::Emberhold.map()), Biome::Ash);
+        assert_eq!(Biome::of(Zone::StarfallCrater.map()), Biome::Crater);
     }
 
     #[test]

@@ -18,7 +18,7 @@ use std::sync::LazyLock;
 
 use rand::Rng;
 
-use crate::monster::Monster;
+use crate::monster::{Monster, HEART};
 
 /// Tiles shown across and down around the hero. Odd, so the hero can stand in the middle.
 pub const VIEW_COLS: i32 = 17;
@@ -113,6 +113,8 @@ pub enum Tile {
     Quicksand,
     /// Looks like a waystone from afar, but it's only sand: it vanishes when the hero gets close.
     Mirage,
+    /// The crater floor. Gravity is weak here: every step carries the hero a second tile.
+    Starstone,
     Road,
     Bridge,
     Boardwalk,
@@ -122,6 +124,8 @@ pub enum Tile {
     InnDoor,
     ShopDoor,
     ForgeDoor,
+    ArenaDoor,
+    BankDoor,
     CottageDoor,
     WakingDoor,
     Well,
@@ -140,9 +144,9 @@ impl Tile {
     /// The zone map legend.
     ///
     /// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns, `m` marsh, `b` bog, `s` snow,
-    /// `i` ice, `a` ash, `n` sand, `t` tide flats, `u` dunes, `q` quicksand, `M` a mirage: wild ground, where monsters roam.
+    /// `i` ice, `a` ash, `n` sand, `t` tide flats, `u` dunes, `q` quicksand, `M` a mirage, `z` starstone: wild ground, where monsters roam.
     /// `=` road, `H` bridge, `B` boardwalk, `o` cobbles, `g` lawn, `p` flower bed: safe ground.
-    /// `I` inn door, `S` shop door, `K` forge door: walk in (or press the action button) to go inside.
+    /// `I` inn door, `S` shop door, `K` forge door, `X` arena door, `V` bank door: walk in (or press the action button) to go inside.
     /// `h` cottage door, `A` the Waking Door, `O` well, `W` waystone: face them and press the action button.
     /// `T` tree, `~` water, `^` mountain, `#` ruin wall, `L` lava, `F` fence, `R` roof, `w` house wall: blocked.
     fn from_char(ch: char) -> Option<Tile> {
@@ -162,6 +166,7 @@ impl Tile {
             'u' => Tile::Dune,
             'q' => Tile::Quicksand,
             'M' => Tile::Mirage,
+            'z' => Tile::Starstone,
             '=' => Tile::Road,
             'H' => Tile::Bridge,
             'B' => Tile::Boardwalk,
@@ -171,6 +176,8 @@ impl Tile {
             'I' => Tile::InnDoor,
             'S' => Tile::ShopDoor,
             'K' => Tile::ForgeDoor,
+            'X' => Tile::ArenaDoor,
+            'V' => Tile::BankDoor,
             'h' => Tile::CottageDoor,
             'A' => Tile::WakingDoor,
             'O' => Tile::Well,
@@ -205,6 +212,7 @@ impl Tile {
                 | Tile::Dune
                 | Tile::Quicksand
                 | Tile::Mirage
+                | Tile::Starstone
                 | Tile::Road
                 | Tile::Bridge
                 | Tile::Boardwalk
@@ -233,6 +241,7 @@ impl Tile {
                 | Tile::Dune
                 | Tile::Quicksand
                 | Tile::Mirage
+                | Tile::Starstone
         )
     }
 
@@ -247,6 +256,8 @@ impl Tile {
                 | Tile::InnDoor
                 | Tile::ShopDoor
                 | Tile::ForgeDoor
+                | Tile::ArenaDoor
+                | Tile::BankDoor
                 | Tile::CottageDoor
                 | Tile::WakingDoor
                 | Tile::Well
@@ -332,6 +343,8 @@ pub enum Zone {
     /// A harbor town of otters and seabirds, east along the coast.
     Saltmarrow,
     TrollCaverns,
+    /// A mole city in a great cavern, west through a tunnel from the Troll Caverns.
+    Burrowdeep,
     FenmireMarsh,
     /// A town of frogs on stilts, east of the marsh.
     Croakwater,
@@ -343,11 +356,14 @@ pub enum Zone {
     Emberhold,
     /// Open desert south of Emberhold, with quicksand and mirages.
     SunscorchDunes,
+    /// Where the final boss waits. No roads lead here: its waystone wakes once every zone's
+    /// mini boss has fallen.
+    StarfallCrater,
 }
 
 impl Zone {
     /// Roughly in the order the hero should take them on.
-    pub const ALL: [Zone; 14] = [
+    pub const ALL: [Zone; 16] = [
         Zone::Bramblewick,
         Zone::Greenhollow,
         Zone::Darkwood,
@@ -355,6 +371,7 @@ impl Zone {
         Zone::SaltglassCoast,
         Zone::Saltmarrow,
         Zone::TrollCaverns,
+        Zone::Burrowdeep,
         Zone::FenmireMarsh,
         Zone::Croakwater,
         Zone::FrostspinePeaks,
@@ -362,6 +379,7 @@ impl Zone {
         Zone::AshenWastes,
         Zone::Emberhold,
         Zone::SunscorchDunes,
+        Zone::StarfallCrater,
     ];
 
     pub fn index(self) -> usize {
@@ -377,6 +395,7 @@ impl Zone {
             Zone::SaltglassCoast => "Saltglass Coast",
             Zone::Saltmarrow => "Saltmarrow",
             Zone::TrollCaverns => "Troll Caverns",
+            Zone::Burrowdeep => "Burrowdeep",
             Zone::FenmireMarsh => "Fenmire Marsh",
             Zone::Croakwater => "Croakwater",
             Zone::FrostspinePeaks => "Frostspine Peaks",
@@ -384,6 +403,7 @@ impl Zone {
             Zone::AshenWastes => "Ashen Wastes",
             Zone::Emberhold => "Emberhold",
             Zone::SunscorchDunes => "Sunscorch Dunes",
+            Zone::StarfallCrater => "Starfall Crater",
         }
     }
 
@@ -413,6 +433,7 @@ impl Zone {
             Zone::SaltglassCoast => zone_file!("saltglass-coast.txt"),
             Zone::Saltmarrow => zone_file!("saltmarrow.txt"),
             Zone::TrollCaverns => zone_file!("troll-caverns.txt"),
+            Zone::Burrowdeep => zone_file!("burrowdeep.txt"),
             Zone::FenmireMarsh => zone_file!("fenmire-marsh.txt"),
             Zone::Croakwater => zone_file!("croakwater.txt"),
             Zone::FrostspinePeaks => zone_file!("frostspine-peaks.txt"),
@@ -420,6 +441,7 @@ impl Zone {
             Zone::AshenWastes => zone_file!("ashen-wastes.txt"),
             Zone::Emberhold => zone_file!("emberhold.txt"),
             Zone::SunscorchDunes => zone_file!("sunscorch-dunes.txt"),
+            Zone::StarfallCrater => zone_file!("starfall-crater.txt"),
         }
     }
 
@@ -434,6 +456,7 @@ impl Zone {
             Zone::SaltglassCoast => (0, 60),
             Zone::Saltmarrow => (36, 62),
             Zone::TrollCaverns => (39, 2),
+            Zone::Burrowdeep => (13, 0),
             Zone::FenmireMarsh => (70, 20),
             Zone::Croakwater => (104, 20),
             Zone::FrostspinePeaks => (75, 1),
@@ -441,6 +464,7 @@ impl Zone {
             Zone::AshenWastes => (75, 43),
             Zone::Emberhold => (109, 40),
             Zone::SunscorchDunes => (109, 58),
+            Zone::StarfallCrater => (68, 64),
         };
         Pos { x, y }
     }
@@ -469,7 +493,8 @@ impl Zone {
             exit(29, 10, Zone::FenmireMarsh, 0, 10),
         ];
         const SUNKEN_RUINS: &[Exit] = &[exit(15, 0, Zone::Darkwood, 15, 19), exit(0, 10, Zone::Greenhollow, 33, 11)];
-        const TROLL_CAVERNS: &[Exit] = &[exit(12, 15, Zone::Darkwood, 15, 0)];
+        const TROLL_CAVERNS: &[Exit] = &[exit(12, 15, Zone::Darkwood, 15, 0), exit(0, 9, Zone::Burrowdeep, 25, 11)];
+        const BURROWDEEP: &[Exit] = &[exit(25, 11, Zone::TrollCaverns, 0, 9)];
         const FENMIRE_MARSH: &[Exit] = &[
             exit(0, 10, Zone::Darkwood, 29, 10),
             exit(22, 0, Zone::FrostspinePeaks, 17, 17),
@@ -490,6 +515,7 @@ impl Zone {
             Zone::SaltglassCoast => SALTGLASS_COAST,
             Zone::Saltmarrow => SALTMARROW,
             Zone::TrollCaverns => TROLL_CAVERNS,
+            Zone::Burrowdeep => BURROWDEEP,
             Zone::FenmireMarsh => FENMIRE_MARSH,
             Zone::Croakwater => CROAKWATER,
             Zone::FrostspinePeaks => FROSTSPINE_PEAKS,
@@ -497,6 +523,7 @@ impl Zone {
             Zone::AshenWastes => ASHEN_WASTES,
             Zone::Emberhold => EMBERHOLD,
             Zone::SunscorchDunes => SUNSCORCH_DUNES,
+            Zone::StarfallCrater => &[],
         }
     }
 
@@ -521,7 +548,7 @@ impl Zone {
     /// Monsters here are 10% tougher per point.
     pub fn danger(self) -> u32 {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Greenhollow => 0,
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Burrowdeep | Zone::Greenhollow => 0,
             Zone::Darkwood => 2,
             Zone::SunkenRuins => 4,
             Zone::SaltglassCoast => 5,
@@ -530,12 +557,13 @@ impl Zone {
             Zone::FrostspinePeaks => 11,
             Zone::AshenWastes => 13,
             Zone::SunscorchDunes => 15,
+            Zone::StarfallCrater => 17,
         }
     }
 
     pub fn danger_label(self) -> &'static str {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold => "Safe",
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Burrowdeep => "Safe",
             Zone::Greenhollow => "Danger: low",
             Zone::Darkwood => "Danger: moderate",
             Zone::SunkenRuins => "Danger: high",
@@ -545,13 +573,14 @@ impl Zone {
             Zone::FrostspinePeaks => "Danger: extreme",
             Zone::AshenWastes => "Danger: infernal",
             Zone::SunscorchDunes => "Danger: lethal",
+            Zone::StarfallCrater => "Danger: cataclysmic",
         }
     }
 
     /// Bestiary names of the monsters that live here.
     pub fn monsters(self) -> &'static [&'static str] {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold => &[],
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Burrowdeep => &[],
             Zone::Greenhollow => &["Goblin", "Skeleton"],
             Zone::Darkwood => &["Dire Wolf", "Goblin"],
             Zone::SunkenRuins => &["Skeleton", "Orc Brute"],
@@ -561,6 +590,27 @@ impl Zone {
             Zone::FrostspinePeaks => &["Yeti", "Ice Wyrm"],
             Zone::AshenWastes => &["Fire Imp", "Salamander"],
             Zone::SunscorchDunes => &["Dune Scorpion", "Sandworm"],
+            Zone::StarfallCrater => &["Starspawn", "Crater Golem"],
+        }
+    }
+
+    /// The zone's boss: a mini boss guarding each wild zone, and The Crater's Heart in the crater.
+    pub fn boss(self) -> Option<Boss> {
+        const fn boss(x: i32, y: i32, species: &'static str, name: &'static str) -> Option<Boss> {
+            Some(Boss { pos: Pos { x, y }, species, name })
+        }
+        match self {
+            Zone::Greenhollow => boss(31, 15, "Goblin", "Goblin Chieftain"),
+            Zone::Darkwood => boss(27, 15, "Dire Wolf", "Alpha Dire Wolf"),
+            Zone::SunkenRuins => boss(4, 15, "Skeleton", "Skeleton Warden"),
+            Zone::SaltglassCoast => boss(33, 12, "Reefclaw", "Reefclaw Matriarch"),
+            Zone::TrollCaverns => boss(3, 3, "Cave Troll", "Elder Cave Troll"),
+            Zone::FenmireMarsh => boss(31, 4, "Bog Wraith", "Elder Bog Wraith"),
+            Zone::FrostspinePeaks => boss(31, 7, "Yeti", "Great Yeti"),
+            Zone::AshenWastes => boss(2, 13, "Salamander", "Elder Salamander"),
+            Zone::SunscorchDunes => boss(37, 16, "Sandworm", "Great Sandworm"),
+            Zone::StarfallCrater => boss(24, 8, HEART, HEART),
+            _ => None,
         }
     }
 
@@ -576,7 +626,7 @@ impl Zone {
     /// How many monsters roam here at once.
     pub fn population(self) -> usize {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold => 0,
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Burrowdeep => 0,
             Zone::Greenhollow => 6,
             Zone::Darkwood => 6,
             Zone::SunkenRuins => 6,
@@ -586,7 +636,25 @@ impl Zone {
             Zone::FrostspinePeaks => 5,
             Zone::AshenWastes => 6,
             Zone::SunscorchDunes => 6,
+            Zone::StarfallCrater => 5,
         }
+    }
+}
+
+/// A boss standing guard somewhere in its zone. Bosses never wander: the hero walks up to one
+/// when they're ready.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Boss {
+    pub pos: Pos,
+    /// Which bestiary monster it is.
+    pub species: &'static str,
+    pub name: &'static str,
+}
+
+impl Boss {
+    /// Whether this is The Crater's Heart rather than a zone's mini boss.
+    pub fn is_heart(&self) -> bool {
+        self.species == HEART
     }
 }
 
@@ -599,6 +667,10 @@ pub enum Building {
     Shop,
     /// Temper gear to a higher rarity. Only Quillhaven has one.
     Forge,
+    /// Fight wave after wave for gold and titles. Only Burrowdeep has one.
+    Arena,
+    /// Keep gold safe, even past death. Only Burrowdeep has one.
+    Bank,
 }
 
 impl Building {
@@ -611,7 +683,11 @@ impl Building {
             (Building::Shop, Zone::Saltmarrow) => "The Salted Net",
             (Building::Inn, Zone::Emberhold) => "The Cinder Hearth",
             (Building::Shop, Zone::Emberhold) => "Scale & Salve",
+            (Building::Inn, Zone::Burrowdeep) => "The Deep Rest",
+            (Building::Shop, Zone::Burrowdeep) => "The Lantern Stall",
             (Building::Forge, _) => "The Quillforge",
+            (Building::Arena, _) => "The Pit",
+            (Building::Bank, _) => "Deepcoin Vault",
             (Building::Inn, Zone::Quillhaven) => "The Hearthstone",
             (Building::Shop, Zone::Quillhaven) => "Prickle's Provisions",
             (Building::Inn, _) => "The Sleeping Stag",
@@ -653,6 +729,22 @@ impl Building {
             (Building::Shop, Zone::Emberhold) => {
                 "Jars of pale blue salve line the shelves, beside strings of dried peppers. A gecko in a leather satchel \
                  hops onto the counter. \"Heading for the ash? You'll want salve. Buying or selling?\""
+            }
+            (Building::Inn, Zone::Burrowdeep) => {
+                "A plump mole in a nightcap leads you down a side tunnel to a round little room lined with moss. \
+                 It's dark, warm and perfectly quiet. You sleep like a stone and wake fully healed."
+            }
+            (Building::Shop, Zone::Burrowdeep) => {
+                "Lanterns of every size glow along the walls. A mole with very thick spectacles squints in your direction. \
+                 \"Is someone there? Buying or selling?\""
+            }
+            (Building::Arena, _) => {
+                "Tiered stone benches ring a sandy pit, and the crowd of moles, bats and shrews roars as you step down. \
+                 A bat in a red bow tie flaps overhead. \"A challenger! Wave after wave, and the purse grows with every one!\""
+            }
+            (Building::Bank, _) => {
+                "Iron doors as thick as a troll stand open on a vault cut deep into the rock. An old mole with a ledger \
+                 the size of a door looks up. \"Whatever you leave here stays here, whatever happens to you out there.\""
             }
             (Building::Forge, _) => {
                 "Heat rolls out of the doorway. A broad-shouldered hedgehog in a scorched leather apron sets down her hammer. \
@@ -702,6 +794,12 @@ pub enum Villager {
     Gecko,
     /// Sable, a fennec fox who guides travellers across the dunes.
     Fox,
+    /// Old Tunnelby, who dug the first tunnel of Burrowdeep.
+    Mole,
+    /// Flitch, a bat who calls the fights at the Pit.
+    Bat,
+    /// Nibs, a shrew who runs messages through the tunnels.
+    Shrew,
 }
 
 impl Villager {
@@ -722,6 +820,9 @@ impl Villager {
             Villager::Chameleon => "Mira Shiftscale",
             Villager::Gecko => "Tikka",
             Villager::Fox => "Sable",
+            Villager::Mole => "Old Tunnelby",
+            Villager::Bat => "Flitch",
+            Villager::Shrew => "Nibs",
         }
     }
 
@@ -815,6 +916,22 @@ impl Villager {
                 "When a sandworm dives under, it's coming back up right where you're standing. Step back, or brace for it.",
                 "Scorpions only poison you if the sting goes in. Raise your guard and it'll skid off your armor.",
             ],
+            Villager::Mole => &[
+                "Mind your head, surface-dweller. We dig our ceilings for moles, not for you lot.",
+                "Dug the very first tunnel of Burrowdeep with these two paws. Took me forty years. The trolls next door didn't help.",
+                "Put your gold in the Deepcoin Vault. Whatever becomes of you out there, the vault keeps it for whoever comes after.",
+            ],
+            Villager::Bat => &[
+                "Step right up to the Pit! Every wave you beat pays more than the last!",
+                "Nobody dies in the Pit, friend. Go down and you yield, and we haul you out. Your purse and your pride take the beating.",
+                "Beat three waves and the crowd'll know your name. Beat ten, and they'll be chanting it!",
+                "Your wounds come with you from wave to wave. Know when to walk away with your winnings.",
+            ],
+            Villager::Shrew => &[
+                "Can't stop, can't stop! Messages to deliver! ...Alright, I can stop for a second.",
+                "I've run every tunnel in Burrowdeep. Most of them twice. Some of them three times, because I got lost.",
+                "The Troll Caverns are just east through the tunnel. We bricked up the rest. The trolls aren't great neighbors.",
+            ],
         }
     }
 }
@@ -863,8 +980,9 @@ pub enum Event {
     Waystone { newly_lit: bool },
     /// The hero moved, and a waystone they were nearing turned out to be a mirage.
     Mirage,
-    /// A battle starts. `ambush` is true when the monster caught the hero, not the other way around.
-    Encounter { monster: Monster, ambush: bool },
+    /// A battle starts. `ambush` is true when the monster caught the hero, not the other way
+    /// around; `boss` is true when it's the zone's boss.
+    Encounter { monster: Monster, ambush: bool, boss: bool },
 }
 
 pub struct World {
@@ -877,6 +995,8 @@ pub struct World {
     pub npcs: Vec<Npc>,
     /// Which zones' waystones have been lit, by [`Zone::index`].
     lit: [bool; Zone::ALL.len()],
+    /// Which zones' bosses have been beaten, by [`Zone::index`].
+    beaten: [bool; Zone::ALL.len()],
     /// For each zone (by [`Zone::index`]), which of its tiles have been on screen.
     explored: Vec<Vec<bool>>,
     /// How many tiles fit on screen, across and down. Exploring reveals everything in view.
@@ -907,6 +1027,9 @@ impl World {
             (Zone::Emberhold, Villager::Chameleon, Pos { x: 6, y: 5 }),
             (Zone::Emberhold, Villager::Gecko, Pos { x: 13, y: 5 }),
             (Zone::Emberhold, Villager::Fox, Pos { x: 14, y: 14 }),
+            (Zone::Burrowdeep, Villager::Mole, Pos { x: 7, y: 6 }),
+            (Zone::Burrowdeep, Villager::Bat, Pos { x: 14, y: 13 }),
+            (Zone::Burrowdeep, Villager::Shrew, Pos { x: 20, y: 7 }),
         ]
         .map(|(zone, villager, pos)| Npc { zone, pos, villager, said: 0 })
         .into();
@@ -918,6 +1041,7 @@ impl World {
             roamers: Vec::new(),
             npcs,
             lit: Default::default(),
+            beaten: Default::default(),
             explored,
             view: (VIEW_COLS as f32, VIEW_ROWS as f32),
             steps: 0,
@@ -1024,6 +1148,8 @@ impl World {
             Tile::InnDoor => Event::Enter(Building::Inn),
             Tile::ShopDoor => Event::Enter(Building::Shop),
             Tile::ForgeDoor => Event::Enter(Building::Forge),
+            Tile::ArenaDoor => Event::Enter(Building::Arena),
+            Tile::BankDoor => Event::Enter(Building::Bank),
             Tile::CottageDoor => say("The cottage door is latched. From inside comes the smell of baking and the sound of someone humming."),
             Tile::WakingDoor => say("The Waking Door: an old stone arch standing on its own. Through it you see only the square, but the air inside it shimmers faintly, like a memory of home."),
             Tile::Well => say("The village well. Someone has carved a stag's antlers into the stone rim."),
@@ -1053,13 +1179,16 @@ impl World {
             return Event::Blocked;
         }
         match self.tile(target) {
-            // Shop, inn and forge doors open as you walk into them.
-            Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor => return self.interact(),
+            // Shop, inn, forge, arena and bank doors open as you walk into them.
+            Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor => return self.interact(),
             tile if !tile.walkable() => return Event::Blocked,
             _ => {}
         }
         if let Some(i) = self.roamer_at(target) {
-            return Event::Encounter { monster: self.roamers.remove(i).monster, ambush: false };
+            return Event::Encounter { monster: self.roamers.remove(i).monster, ambush: false, boss: false };
+        }
+        if self.boss_at(target) {
+            return self.boss_encounter(rng);
         }
 
         self.hero = target;
@@ -1071,10 +1200,27 @@ impl World {
                 break;
             }
             if let Some(i) = self.roamer_at(next) {
-                return Event::Encounter { monster: self.roamers.remove(i).monster, ambush: false };
+                return Event::Encounter { monster: self.roamers.remove(i).monster, ambush: false, boss: false };
+            }
+            if self.boss_at(next) {
+                return self.boss_encounter(rng);
             }
             self.hero = next;
             self.look_around();
+        }
+        // Low gravity: on the crater floor, every step carries the hero a second tile, if there's room.
+        if self.tile(self.hero) == Tile::Starstone {
+            let next = self.hero.step(dir);
+            if self.tile(next).walkable() && !self.npc_at(next) {
+                if let Some(i) = self.roamer_at(next) {
+                    return Event::Encounter { monster: self.roamers.remove(i).monster, ambush: false, boss: false };
+                }
+                if self.boss_at(next) {
+                    return self.boss_encounter(rng);
+                }
+                self.hero = next;
+                self.look_around();
+            }
         }
         // Quicksand: every other step across it, the hero gets dragged a tile toward the middle.
         if self.tile(self.hero) == Tile::Quicksand {
@@ -1096,7 +1242,7 @@ impl World {
         }
         let caught = self.move_roamers(rng).or_else(|| if self.mired() { self.move_roamers(rng) } else { None });
         match caught {
-            Some(i) => Event::Encounter { monster: self.roamers.remove(i).monster, ambush: true },
+            Some(i) => Event::Encounter { monster: self.roamers.remove(i).monster, ambush: true, boss: false },
             None if mirage => Event::Mirage,
             None => Event::Moved,
         }
@@ -1122,7 +1268,7 @@ impl World {
             Dir::Up
         };
         let to = self.hero.step(dir);
-        (map.tile(to) == Tile::Quicksand && self.roamer_at(to).is_none() && !self.npc_at(to)).then_some(to)
+        (map.tile(to) == Tile::Quicksand && self.roamer_at(to).is_none() && !self.npc_at(to) && !self.boss_at(to)).then_some(to)
     }
 
     /// Mirages near the hero vanish. Returns whether any did just now.
@@ -1135,6 +1281,45 @@ impl World {
         let any = !near.is_empty();
         self.vanished.extend(near);
         any
+    }
+
+    /// The boss still standing in the hero's zone, if there is one.
+    pub fn boss_here(&self) -> Option<Boss> {
+        self.zone.boss().filter(|_| !self.beaten[self.zone.index()])
+    }
+
+    fn boss_at(&self, pos: Pos) -> bool {
+        self.boss_here().is_some_and(|boss| boss.pos == pos)
+    }
+
+    /// The hero walks up to the zone's boss, and the fight begins.
+    fn boss_encounter(&self, rng: &mut impl Rng) -> Event {
+        let boss = self.boss_here().expect("there's a boss here");
+        let danger = self.zone.danger();
+        let monster = if boss.is_heart() { Monster::spawn_heart(danger, rng) } else { Monster::spawn_boss(boss.species, boss.name, danger, rng) };
+        Event::Encounter { monster, ambush: false, boss: true }
+    }
+
+    /// Whether `zone`'s boss has been beaten.
+    pub fn boss_beaten(&self, zone: Zone) -> bool {
+        self.beaten[zone.index()]
+    }
+
+    /// Mini bosses still standing, out in the zones.
+    pub fn bosses_left(&self) -> usize {
+        Zone::ALL.iter().filter(|&&zone| zone != Zone::StarfallCrater && zone.boss().is_some() && !self.boss_beaten(zone)).count()
+    }
+
+    /// Marks `zone`'s boss beaten. When the last mini boss falls, Starfall Crater's waystone wakes,
+    /// and this returns true.
+    pub fn defeat_boss(&mut self, zone: Zone) -> bool {
+        self.beaten[zone.index()] = true;
+        let crater = Zone::StarfallCrater.index();
+        if zone != Zone::StarfallCrater && self.bosses_left() == 0 && !self.lit[crater] {
+            self.lit[crater] = true;
+            return true;
+        }
+        false
     }
 
     /// Mirages in the hero's zone that have vanished.
@@ -1199,7 +1384,7 @@ impl World {
     fn move_roamers(&mut self, rng: &mut impl Rng) -> Option<usize> {
         for i in 0..self.roamers.len() {
             let pos = self.roamers[i].pos;
-            let can_enter = |world: &World, to: Pos| world.tile(to).wild() && world.roamer_at(to).is_none();
+            let can_enter = |world: &World, to: Pos| world.tile(to).wild() && world.roamer_at(to).is_none() && !world.boss_at(to);
 
             let next = if pos.distance(self.hero) <= CHASE_RANGE {
                 // Take whichever step gets closest, as long as it actually gets closer.
@@ -1236,7 +1421,7 @@ impl World {
             .map()
             .positions()
             .filter(|&pos| self.tile(pos).wild())
-            .filter(|&pos| pos.distance(self.hero) >= SPAWN_DISTANCE && self.roamer_at(pos).is_none())
+            .filter(|&pos| pos.distance(self.hero) >= SPAWN_DISTANCE && self.roamer_at(pos).is_none() && !self.boss_at(pos))
             .collect();
         if spots.is_empty() || zone.monsters().is_empty() {
             return;
@@ -1568,6 +1753,10 @@ mod tests {
             while map.tile(pos) == Tile::Ice && map.tile(pos.step(dir)).walkable() {
                 pos = pos.step(dir);
             }
+            // Low gravity carries the hero a second tile across starstone.
+            if map.tile(pos) == Tile::Starstone && map.tile(pos.step(dir)).walkable() {
+                pos = pos.step(dir);
+            }
             Some(pos)
         }
         for zone in Zone::ALL {
@@ -1850,6 +2039,124 @@ mod tests {
 
         world.hero = Pos { x: 12, y: 17 };
         assert!(matches!(world.step(Dir::Down, &mut rng), Event::Arrived(Zone::SunscorchDunes)));
+    }
+
+    #[test]
+    fn burrowdeep_is_a_safe_town_west_of_the_troll_caverns() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::TrollCaverns, Pos { x: 0, y: 9 }, &mut rng);
+        world.roamers.clear();
+        assert!(matches!(world.step(Dir::Left, &mut rng), Event::Arrived(Zone::Burrowdeep)));
+        assert!(world.roamers.is_empty());
+        assert_eq!(world.wilds(), None);
+
+        let town = Zone::Burrowdeep.map();
+        for (door, building) in
+            [(Tile::InnDoor, Building::Inn), (Tile::ShopDoor, Building::Shop), (Tile::ArenaDoor, Building::Arena), (Tile::BankDoor, Building::Bank)]
+        {
+            let at = town.find(door).unwrap_or_else(|| panic!("Burrowdeep has a {building:?}"));
+            world.hero = at.step(Dir::Down);
+            assert!(matches!(world.step(Dir::Up, &mut rng), Event::Enter(b) if b == building));
+        }
+    }
+
+    #[test]
+    fn every_wild_zone_has_a_mini_boss_that_blocks_nothing() {
+        for zone in Zone::ALL.into_iter().filter(|zone| zone.population() > 0) {
+            let boss = zone.boss().unwrap_or_else(|| panic!("{} has no boss", zone.name()));
+            let map = zone.map();
+            assert!(map.tile(boss.pos).walkable() && map.tile(boss.pos).wild(), "{} boss stands on {:?}", zone.name(), map.tile(boss.pos));
+            assert!(zone.monsters().contains(&boss.species) || boss.is_heart(), "{} boss is a {}", zone.name(), boss.species);
+            // With the boss standing there, every other open tile can still be reached.
+            let (start, _) = zone.waystone_arrival();
+            let mut seen = HashSet::from([start]);
+            let mut queue = VecDeque::from([start]);
+            while let Some(pos) = queue.pop_front() {
+                for next in Dir::ALL.map(|dir| pos.step(dir)) {
+                    if map.tile(next).walkable() && next != boss.pos && seen.insert(next) {
+                        queue.push_back(next);
+                    }
+                }
+            }
+            for pos in map.positions().filter(|&p| map.tile(p).walkable() && p != boss.pos) {
+                assert!(seen.contains(&pos), "{}'s boss cuts off {pos:?}", zone.name());
+            }
+        }
+    }
+
+    #[test]
+    fn walking_into_a_boss_starts_a_boss_fight_and_it_stays_beaten() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::Greenhollow, Pos { x: 10, y: 0 }, &mut rng);
+        world.roamers.clear();
+        let boss = world.boss_here().expect("a boss in Greenhollow");
+        world.hero = boss.pos.step(Dir::Left);
+        match world.step(Dir::Right, &mut rng) {
+            Event::Encounter { monster, boss: true, ambush: false } => assert_eq!(monster.name, "Goblin Chieftain"),
+            _ => panic!("expected a boss fight"),
+        }
+        assert_eq!(world.hero, boss.pos.step(Dir::Left), "the boss holds its ground");
+        // Monsters never wander onto the boss's spot.
+        for _ in 0..200 {
+            world.spawn(&mut rng);
+            world.move_roamers(&mut rng);
+            assert!(world.roamers.iter().all(|r| r.pos != boss.pos));
+            world.roamers.truncate(6);
+        }
+        world.defeat_boss(Zone::Greenhollow);
+        assert_eq!(world.boss_here(), None);
+        world.roamers.clear();
+        assert!(matches!(world.step(Dir::Right, &mut rng), Event::Moved | Event::Encounter { boss: false, .. }));
+    }
+
+    #[test]
+    fn beating_every_mini_boss_wakes_the_crater_waystone() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        let wild: Vec<Zone> = Zone::ALL.into_iter().filter(|z| z.population() > 0 && *z != Zone::StarfallCrater).collect();
+        assert_eq!(world.bosses_left(), wild.len());
+        for (i, &zone) in wild.iter().enumerate() {
+            let last = i == wild.len() - 1;
+            assert_eq!(world.defeat_boss(zone), last, "{}", zone.name());
+            assert_eq!(world.is_lit(Zone::StarfallCrater), last);
+        }
+        assert_eq!(world.bosses_left(), 0);
+        // From any lit waystone, the crater is now a journey away.
+        let (pos, facing) = Zone::Bramblewick.waystone_arrival();
+        world.hero = pos;
+        world.facing = facing;
+        world.interact();
+        assert!(world.travel(Zone::StarfallCrater, &mut rng));
+        assert_eq!(world.zone, Zone::StarfallCrater);
+        assert!(world.boss_here().is_some_and(|boss| boss.is_heart()));
+    }
+
+    #[test]
+    fn no_road_leads_to_the_crater() {
+        assert!(Zone::StarfallCrater.exits().is_empty());
+        assert!(Zone::ALL.iter().all(|zone| zone.exits().iter().all(|exit| exit.to != Zone::StarfallCrater)));
+        let map = Zone::StarfallCrater.map();
+        assert!(!map.positions().any(|p| map.tile(p) == Tile::Road));
+    }
+
+    #[test]
+    fn low_gravity_carries_you_two_tiles() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::StarfallCrater, Zone::StarfallCrater.waystone_arrival().0, &mut rng);
+        world.roamers.clear();
+        world.hero = Pos { x: 8, y: 5 };
+        assert_eq!(world.tile(Pos { x: 9, y: 5 }), Tile::Starstone);
+        world.step(Dir::Right, &mut rng);
+        assert_eq!(world.hero, Pos { x: 10, y: 5 });
+        // Against a wall, you only get the one tile.
+        world.roamers.clear();
+        // A fallen star-rock stands at (13, 2).
+        world.hero = Pos { x: 13, y: 4 };
+        world.step(Dir::Up, &mut rng);
+        assert_eq!(world.hero, Pos { x: 13, y: 3 }, "the rock stops the hop");
     }
 
     #[test]

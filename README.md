@@ -28,6 +28,7 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 | Saltglass Coast (south of Greenhollow, down the meadow road) | Reefclaw, Siren | +50% |
 | Saltmarrow (east along the coast road) | none | safe |
 | Troll Caverns (north of the Darkwood, through the mountains) | Cave Troll, Orc Brute | +70% |
+| Burrowdeep (west of the Troll Caverns, through a tunnel) | none | safe |
 | Fenmire Marsh (east of the Darkwood) | Marsh Leech, Bog Wraith | +90% |
 | Croakwater (east of Fenmire, along the boardwalk) | none | safe |
 | Frostspine Peaks (north of Fenmire, up the boardwalk) | Yeti, Ice Wyrm | +110% |
@@ -36,6 +37,16 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 | Emberhold (east of the Ashen Wastes waystone, along the cinder road) | none | safe |
 | Sunscorch Dunes (south of Emberhold) | Dune Scorpion, Sandworm | +150% |
 
+- **Burrowdeep** is a mole city in a great cavern, through a tunnel west of the Troll Caverns, with an inn
+  (**The Deep Rest**), a shop (**The Lantern Stall**), a waystone, and villagers (Old Tunnelby the mole, Flitch
+  the bat, and Nibs the shrew). It also has:
+  - **The Pit**, an arena. Fight wave after wave, each tougher than the last, for a purse that grows every wave
+    (15 gold times the wave number, on top of the usual rewards). Your wounds carry over between waves, and
+    leaving the Pit ends the run. Nobody dies in the Pit: lose a bout and you yield, hauled out with 1 HP. Your
+    best run earns a title: Pit Scrapper (3 waves), Pit Veteran (6), Champion of the Pit (10) and Legend of the
+    Pit (15).
+  - **The Deepcoin Vault**, a bank. Gold in the vault survives anything, even death: when you start a new
+    hero, they can withdraw it.
 - **Croakwater** is a town of frogs on stilts at the east end of Fenmire's boardwalk. Like Bramblewick, it has
   an inn (**The Drowsy Lily**) and a shop (**The Reed Basket**), a waystone, and villagers to talk to
   (Granny Murk the toad, Tad Reedwhistle the frog, and Old Mossback the turtle), so you can rest without

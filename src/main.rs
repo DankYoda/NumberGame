@@ -1,3 +1,4 @@
+mod arena;
 mod battle;
 mod dialogue;
 mod gear;

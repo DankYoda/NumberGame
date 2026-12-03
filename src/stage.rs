@@ -80,7 +80,7 @@ impl BattleStage {
         BattleStage {
             zone,
             hero_sprite: sprites::hero(hero),
-            monster_sprite: sprites::monster(&monster.name),
+            monster_sprite: if monster.boss { sprites::boss(monster.species) } else { sprites::monster(monster.species) },
             monster_name: monster.name.clone(),
             monster_quirk: monster.quirk,
             monster_enraged: monster.enraged,
@@ -268,13 +268,15 @@ fn draw_backdrop(frame: &mut Frame, zone: Zone, w: f32, h: f32, ground_y: f32, t
         Zone::SunkenRuins => backdrop_sunken_ruins(frame, w, h, ground_y, t),
         // No monsters roam Saltmarrow, but if a fight ever happens there, it looks like the beach around it.
         Zone::SaltglassCoast | Zone::Saltmarrow => backdrop_saltglass_coast(frame, w, h, ground_y, t),
-        Zone::TrollCaverns => backdrop_troll_caverns(frame, w, h, ground_y, t),
+        // Bouts in the Pit are fought underground too.
+        Zone::TrollCaverns | Zone::Burrowdeep => backdrop_troll_caverns(frame, w, h, ground_y, t),
         // No monsters roam Croakwater, but if a fight ever happens there, it looks like the marsh around it.
         Zone::FenmireMarsh | Zone::Croakwater => backdrop_fenmire_marsh(frame, w, h, ground_y, t),
         Zone::FrostspinePeaks | Zone::Quillhaven => backdrop_frostspine_peaks(frame, w, h, ground_y, t),
         // No monsters roam Emberhold, but if a fight ever happens there, it looks like the wastes beside it.
         Zone::AshenWastes | Zone::Emberhold => backdrop_ashen_wastes(frame, w, h, ground_y, t),
         Zone::SunscorchDunes => backdrop_sunscorch_dunes(frame, w, h, ground_y, t),
+        Zone::StarfallCrater => backdrop_starfall_crater(frame, w, h, ground_y, t),
     }
 }
 
@@ -637,6 +639,43 @@ fn backdrop_sunscorch_dunes(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t:
     }
 }
 
+fn backdrop_starfall_crater(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32) {
+    sky_bands(frame, w, ground_y, &[rgb(0x0b0614), rgb(0x150c26), rgb(0x22143a), rgb(0x2e1a4d)]);
+    // A sky crowded with stars, twinkling.
+    for i in 0..40 {
+        let x = ((i * 157 + 23) % 997) as f32 / 997.0 * w;
+        let y = ((i * 89 + 11) % 467) as f32 / 467.0 * (ground_y - 50.0);
+        let glow = 0.4 + 0.5 * (t * 2.0 + i as f32 * 0.9).sin().abs();
+        let size = if i % 7 == 0 { 3.0 } else { 2.0 };
+        frame.fill_rectangle(Point::new(x, y), Size::new(size, size), rgba(0xf5f3ff, glow));
+    }
+    // A falling star streaking across now and then.
+    let streak = (t * 0.25).fract();
+    if streak < 0.3 {
+        let p = streak / 0.3;
+        let (sx, sy) = (w * (0.9 - 0.6 * p), ground_y * (0.1 + 0.3 * p));
+        for i in 0..6 {
+            let fi = i as f32;
+            frame.fill_rectangle(Point::new(sx + fi * 6.0, sy - fi * 3.0), Size::new(4.0, 2.0), rgba(0xfde047, 1.0 - fi / 6.0));
+        }
+    }
+    // The crater's rim, and crystal spires along it.
+    pixel_hills(frame, w, ground_y, 34.0, 12.0, 0.025, 1.3, rgb(0x1f1a2b));
+    for &(frac, tall) in &[(0.1, 60.0), (0.16, 36.0), (0.84, 48.0), (0.9, 70.0)] {
+        let x = w * frac;
+        frame.fill_rectangle(Point::new(x, ground_y - tall), Size::new(10.0, tall), rgb(0x8b5cf6));
+        frame.fill_rectangle(Point::new(x + 2.0, ground_y - tall), Size::new(3.0, tall), rgb(0xc4b5fd));
+        frame.fill_rectangle(Point::new(x - 4.0, ground_y - tall - 6.0), Size::new(18.0, tall + 6.0), rgba(0xa78bfa, 0.12));
+    }
+    // Dark starstone underfoot, flecked with light.
+    frame.fill_rectangle(Point::new(0.0, ground_y), Size::new(w, h - ground_y), rgb(0x2e2440));
+    for i in 0..14 {
+        let x = ((i * 211 + 40) % 991) as f32 / 991.0 * w;
+        let y = ground_y + 6.0 + ((i * 37) % 40) as f32;
+        frame.fill_rectangle(Point::new(x, y), Size::new(2.0, 2.0), rgb(0xc4b5fd));
+    }
+}
+
 fn backdrop_frostspine_peaks(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32) {
     sky_bands(frame, w, ground_y, &[rgb(0x5288ba), rgb(0x78aad4), rgb(0xa3cbe8), rgb(0xd0e7f7)]);
 
@@ -839,6 +878,7 @@ fn draw_intent_cue(frame: &mut Frame, intent: Intent, cx: f32, y: f32, t: f32) {
         Intent::Steal | Intent::Song => rgb(0xf59e0b),
         Intent::Shell | Intent::Burrow => rgb(0x60a5fa),
         Intent::Erupt => rgb(0xef4444),
+        Intent::Warp => rgb(0xa78bfa),
         Intent::Light | Intent::Advance => return,
     };
     let bob = (t * 6.5).sin().abs() * 4.0;

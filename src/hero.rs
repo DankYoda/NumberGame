@@ -81,6 +81,8 @@ pub struct Hero {
     pub poison: u32,
     /// Steps across ash left before Emberhold's cooling salve wears off.
     pub cooled: u32,
+    /// The most waves of the Pit this hero has beaten in one go.
+    pub arena_best: u32,
 }
 
 impl Hero {
@@ -99,6 +101,7 @@ impl Hero {
             pack: Pack::default(),
             poison: 0,
             cooled: 0,
+            arena_best: 0,
         }
     }
 
@@ -366,7 +369,7 @@ mod tests {
     }
 
     fn bare_hero() -> Hero {
-        Hero { level: 1, xp: 0, max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new(), gold: 0, pack: Pack::default(), poison: 0, cooled: 0 }
+        Hero { level: 1, xp: 0, max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new(), gold: 0, pack: Pack::default(), poison: 0, cooled: 0, arena_best: 0 }
     }
 
     #[test]

@@ -683,6 +683,9 @@ pub fn monster(name: &str) -> Option<Sprite> {
         "Siren" => (&SIREN, SIREN_LEGEND),
         "Dune Scorpion" => (&DUNE_SCORPION, SCORPION_LEGEND),
         "Sandworm" => (&SANDWORM, SANDWORM_LEGEND),
+        "Starspawn" => (&STARSPAWN, STARSPAWN_LEGEND),
+        "Crater Golem" => (&CRATER_GOLEM, GOLEM_LEGEND),
+        crate::monster::HEART => (&HEART, HEART_LEGEND),
         _ => return None,
     };
     Some(Sprite::blank().paint(grid, legend, Color::BLACK))
@@ -1004,6 +1007,125 @@ const SALAMANDER: Grid = [
     "................",
 ];
 
+/// A zone's mini boss: its kind of monster, wearing a gold crown. The Crater's Heart needs no crown.
+pub fn boss(species: &str) -> Option<Sprite> {
+    let sprite = monster(species)?;
+    if species == crate::monster::HEART {
+        return Some(sprite);
+    }
+    Some(sprite.paint(&CROWN, CROWN_LEGEND, Color::BLACK))
+}
+
+const CROWN_LEGEND: Legend = &[
+    ('y', rgb(0xfacc15)), // gold
+    ('Y', rgb(0xfde047)), // lit gold
+    ('r', rgb(0xdc2626)), // ruby
+];
+
+#[rustfmt::skip]
+const CROWN: Grid = [
+    "....y..y..y.....",
+    "....yyYyyYyy....",
+    "....yryyyyry....",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+
+const STARSPAWN_LEGEND: Legend = &[
+    ('v', rgb(0x6d28d9)), // violet body
+    ('V', rgb(0xa78bfa)), // lit points
+    ('k', rgb(0x0b0614)), // the void within
+    ('y', rgb(0xfde047)), // eye
+    ('w', rgb(0xf5f3ff)), // star glints
+];
+
+#[rustfmt::skip]
+const STARSPAWN: Grid = [
+    ".......w........",
+    ".......V........",
+    "......vVv.......",
+    "w....vVVVv....w.",
+    ".V..vVkkkVv..V..",
+    "..vvVkkkkkVvv...",
+    "...vVkkykkVv....",
+    "vVVVVkyyykVVVVv.",
+    "...vVkkykkVv....",
+    "..vvVkkkkkVvv...",
+    ".V..vVkkkVv..V..",
+    "w....vVVVv....w.",
+    "......vVv.......",
+    ".......V........",
+    ".......w........",
+    "................",
+];
+
+const GOLEM_LEGEND: Legend = &[
+    ('r', rgb(0x3b3152)), // rock
+    ('R', rgb(0x5b4b78)), // lit rock
+    ('k', rgb(0x1f1a2b)), // shadow
+    ('c', rgb(0xa78bfa)), // glowing cracks
+    ('e', rgb(0xfde047)), // eyes
+];
+
+#[rustfmt::skip]
+const CRATER_GOLEM: Grid = [
+    "................",
+    "....rrrrrrrr....",
+    "...rRRRRRRRRr...",
+    "...rReRRRReRr...",
+    "...rRRRccRRRr...",
+    "..rrrRRRRRRrrr..",
+    ".rRRrrcRRcrrRRr.",
+    "rRRRRrRccRrRRRRr",
+    "rRcRRrRRRRrRRcRr",
+    "rRRRkrRRcRrkRRRr",
+    ".rrr.rRRRRr.rrr.",
+    "kRRk.rcRRRr.kRRk",
+    ".kk..rRRcRr..kk.",
+    ".....rrrrrr.....",
+    "....rrr..rrr....",
+    "...kkkk..kkkk...",
+];
+
+const HEART_LEGEND: Legend = &[
+    ('d', rgb(0x4c1d95)), // dark shards
+    ('P', rgb(0xa78bfa)), // crystal
+    ('w', rgb(0xfdf4ff)), // white-hot rim
+    ('y', rgb(0xfde047)), // burning core
+    ('o', rgb(0xf97316)), // core embers
+];
+
+#[rustfmt::skip]
+const HEART: Grid = [
+    "......d..d......",
+    ".d...dPddPd...d.",
+    "..d.dPPPPPPd.d..",
+    "...dPPwwwwPPd...",
+    "..dPPwyyyywPPd..",
+    ".dPPwyoyyoywPPd.",
+    "dPPwyooyyooywPPd",
+    "dPPwyoyyyyoywPPd",
+    ".dPPwyoyyoywPPd.",
+    "..dPPwyyyywPPd..",
+    "...dPPwwwwPPd...",
+    "..d.dPPPPPPd.d..",
+    ".d...dPPPPd...d.",
+    "......dPPd......",
+    ".......dd.......",
+    "................",
+];
+
 // ============================================================================
 // Villagers
 // ============================================================================
@@ -1025,6 +1147,9 @@ pub fn villager(villager: Villager) -> Sprite {
         Villager::Chameleon => (&CHAMELEON, CHAMELEON_LEGEND),
         Villager::Gecko => (&GECKO, GECKO_LEGEND),
         Villager::Fox => (&FENNEC, FENNEC_LEGEND),
+        Villager::Mole => (&MOLE, MOLE_LEGEND),
+        Villager::Bat => (&BAT, BAT_LEGEND),
+        Villager::Shrew => (&SHREW, SHREW_LEGEND),
     };
     Sprite::blank().paint(grid, legend, Color::BLACK)
 }
@@ -1596,6 +1721,93 @@ const FENNEC: Grid = [
     "...........fff..",
 ];
 
+const MOLE_LEGEND: Legend = &[
+    ('b', rgb(0x4b3b36)), // velvet fur
+    ('B', rgb(0x6b5650)), // lit fur
+    ('p', rgb(0xf4a6b6)), // nose and digging claws
+    ('k', rgb(0x111111)), // tiny eyes
+    ('h', rgb(0xd4a017)), // miner's helmet
+    ('l', rgb(0xfef08a)), // helmet lamp
+];
+
+#[rustfmt::skip]
+const MOLE: Grid = [
+    ".......ll.......",
+    ".....hhllhh.....",
+    "....hhhhhhhh....",
+    "...bbbbbbbbbb...",
+    "...bBkbbbbkBb...",
+    "...bBBbppbBBb...",
+    "....bbbppbbb....",
+    ".....bbbbbb.....",
+    "...bbbbbbbbbb...",
+    "..pbbBBBBBBbbp..",
+    "..ppbBBBBBBbpp..",
+    "....bBBBBBBb....",
+    "....bbbbbbbb....",
+    "....bb....bb....",
+    "...ppp....ppp...",
+    "................",
+];
+
+const BAT_LEGEND: Legend = &[
+    ('d', rgb(0x3b2f4a)), // fur
+    ('D', rgb(0x5b4a72)), // lit fur
+    ('w', rgb(0x7c6a96)), // wing membrane
+    ('k', rgb(0xfacc15)), // bright eyes
+    ('t', rgb(0xf5f5f4)), // fangs
+    ('r', rgb(0xdc2626)), // bow tie
+];
+
+#[rustfmt::skip]
+const BAT: Grid = [
+    "...d........d...",
+    "...dd......dd...",
+    "...dDd....dDd...",
+    "....dddddddd....",
+    "....dkDDDDkd....",
+    "....dDDttDDd....",
+    "d....drrrrd....d",
+    "dw..dDDDDDDd..wd",
+    "dww.dDDDDDDd.wwd",
+    "dwwwdDDDDDDdwwwd",
+    ".dwwwdDDDDdwwwd.",
+    "..dwwdDDDDdwwd..",
+    "...ddd.dd.ddd...",
+    ".......dd.......",
+    "................",
+    "................",
+];
+
+const SHREW_LEGEND: Legend = &[
+    ('b', rgb(0x8b6b4a)), // fur
+    ('l', rgb(0xd6bfa0)), // pale belly
+    ('k', rgb(0x111111)), // eyes
+    ('n', rgb(0xf4a6b6)), // long nose and feet
+    ('s', rgb(0x78350f)), // satchel
+    ('e', rgb(0xf5f5f4)), // a letter
+];
+
+#[rustfmt::skip]
+const SHREW: Grid = [
+    "................",
+    "................",
+    ".....bb..bb.....",
+    ".....bbbbbb.....",
+    "....bbkbbkbb....",
+    "....bbbbbbbb....",
+    ".....bbnnbb.....",
+    "......bnnb......",
+    ".......nn.......",
+    "....sbbbbbbs....",
+    "...ssllllllbs...",
+    "...esllllllb....",
+    "....bllllllb....",
+    "....bb....bb....",
+    "...nnn....nnn...",
+    "................",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1652,6 +1864,13 @@ mod tests {
             ("chameleon", &CHAMELEON, CHAMELEON_LEGEND),
             ("gecko", &GECKO, GECKO_LEGEND),
             ("fennec", &FENNEC, FENNEC_LEGEND),
+            ("mole", &MOLE, MOLE_LEGEND),
+            ("bat", &BAT, BAT_LEGEND),
+            ("shrew", &SHREW, SHREW_LEGEND),
+            ("crown", &CROWN, CROWN_LEGEND),
+            ("starspawn", &STARSPAWN, STARSPAWN_LEGEND),
+            ("crater golem", &CRATER_GOLEM, GOLEM_LEGEND),
+            ("heart", &HEART, HEART_LEGEND),
         ]
     }
 
@@ -1679,6 +1898,14 @@ mod tests {
         }
         assert_eq!(hero_facing(&hero, Dir::Left), hero_facing(&hero, Dir::Right).flipped());
         assert_eq!(hero_facing(&hero, Dir::Right), self::hero(&hero));
+    }
+
+    #[test]
+    fn mini_bosses_wear_crowns() {
+        let wolf = monster("Dire Wolf").unwrap();
+        let alpha = boss("Dire Wolf").unwrap();
+        assert_ne!(wolf, alpha);
+        assert_eq!(boss(crate::monster::HEART), monster(crate::monster::HEART), "the Heart needs no crown");
     }
 
     #[test]
