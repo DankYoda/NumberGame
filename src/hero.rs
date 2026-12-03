@@ -21,6 +21,51 @@ pub const POISON_LENGTH: u32 = 12;
 pub const POISON_BATTLE: f32 = 0.04;
 pub const POISON_STEP: f32 = 0.02;
 
+/// How many battles a shrine's blessing lasts.
+pub const BLESSING_BATTLES: u32 = 3;
+
+/// Temporary boon granted by a shrine out in the wilds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Blessing {
+    /// Restores full HP immediately, cures poison, and heals 10% max HP after each won battle.
+    Mending,
+    /// +25% crit chance and +15% attack damage in battle.
+    Keenness,
+    /// -20% damage taken and start each battle Braced.
+    Ward,
+    /// +5 speed and start each battle with +1 stamina.
+    Wind,
+}
+
+impl Blessing {
+    pub fn name(self) -> &'static str {
+        match self {
+            Blessing::Mending => "Shrine of Mending",
+            Blessing::Keenness => "Shrine of Keenness",
+            Blessing::Ward => "Shrine of Ward",
+            Blessing::Wind => "Shrine of Wind",
+        }
+    }
+
+    pub fn short_name(self) -> &'static str {
+        match self {
+            Blessing::Mending => "Mending",
+            Blessing::Keenness => "Keenness",
+            Blessing::Ward => "Ward",
+            Blessing::Wind => "Wind",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Blessing::Mending => "Full heal now, and restore 10% HP after each win",
+            Blessing::Keenness => "+15% attack and +25% crit chance",
+            Blessing::Ward => "-20% damage taken and start fights Braced",
+            Blessing::Wind => "+5 speed and +1 starting stamina",
+        }
+    }
+}
+
 /// Where a piece of the hero's gear is: worn, or in the bag at an index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GearSpot {
@@ -109,6 +154,9 @@ pub struct Hero {
     /// The most waves of the Pit this hero has beaten in one go.
     #[serde(default)]
     pub arena_best: u32,
+    /// Active shrine blessing and how many battles remain on it.
+    #[serde(default)]
+    pub blessing: Option<(Blessing, u32)>,
 }
 
 impl Hero {
@@ -133,6 +181,28 @@ impl Hero {
             poison: 0,
             cooled: 0,
             arena_best: 0,
+            blessing: None,
+        }
+    }
+
+    /// The currently active shrine blessing, if any battles remain on it.
+    pub fn active_blessing(&self) -> Option<Blessing> {
+        self.blessing.and_then(|(b, left)| (left > 0).then_some(b))
+    }
+
+    /// Grants `blessing` for [`BLESSING_BATTLES`] battles. Mending also heals and cures poison at once.
+    pub fn grant_blessing(&mut self, blessing: Blessing) {
+        if blessing == Blessing::Mending {
+            self.hp = self.max_hp;
+            self.poison = 0;
+        }
+        self.blessing = Some((blessing, BLESSING_BATTLES));
+    }
+
+    /// Uses one battle charge of the active shrine blessing, clearing it when spent.
+    pub fn tick_blessing(&mut self) {
+        if let Some((b, left)) = self.blessing {
+            self.blessing = (left > 1).then_some((b, left - 1));
         }
     }
 
@@ -141,7 +211,11 @@ impl Hero {
     }
 
     pub fn stats(&self) -> Stats {
-        Stats::from_gear(self.strength(), self.weapon.as_ref(), self.armor.as_ref(), self.helmet.as_ref())
+        let mut stats = Stats::from_gear(self.strength(), self.weapon.as_ref(), self.armor.as_ref(), self.helmet.as_ref());
+        if self.active_blessing() == Some(Blessing::Wind) {
+            stats.speed += 5;
+        }
+        stats
     }
 
     pub fn xp_to_next_level(&self) -> u32 {
@@ -400,7 +474,7 @@ mod tests {
     }
 
     fn bare_hero() -> Hero {
-        Hero { gender: Gender::Male, level: 1, xp: 0, max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new(), gold: 0, pack: Pack::default(), poison: 0, cooled: 0, arena_best: 0 }
+        Hero { gender: Gender::Male, level: 1, xp: 0, max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new(), gold: 0, pack: Pack::default(), poison: 0, cooled: 0, arena_best: 0, blessing: None }
     }
 
     #[test]

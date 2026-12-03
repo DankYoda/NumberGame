@@ -11,7 +11,7 @@ use iced::widget::canvas::{self, Canvas};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
 
 use crate::gear::{Armor, Weapon};
-use crate::hero::{Gender, Hero};
+use crate::hero::{Blessing, Gender, Hero};
 use crate::ui::rarity_color;
 use crate::world::{Dir, Villager};
 
@@ -104,11 +104,16 @@ impl Sprite {
     /// Paints the sprite onto `surface` with its top-left corner at `origin`, `px` screen pixels
     /// per sprite pixel, surrounded by a 1-sprite-pixel dark outline for contrast.
     pub fn draw(&self, surface: &mut dyn Surface, origin: Point, px: f32) {
+        self.draw_outlined(surface, origin, px, OUTLINE);
+    }
+
+    /// Paints the sprite surrounded by a 1-sprite-pixel outline in `outline` (used for Rare Elites).
+    pub fn draw_outlined(&self, surface: &mut dyn Surface, origin: Point, px: f32, outline: Color) {
         let size = Size::new(px, px);
         for y in -1..=SIZE as i32 {
             for x in -1..=SIZE as i32 {
                 if self.is_outline(x, y) {
-                    surface.fill(Point::new(origin.x + x as f32 * px, origin.y + y as f32 * px), size, OUTLINE);
+                    surface.fill(Point::new(origin.x + x as f32 * px, origin.y + y as f32 * px), size, outline);
                 }
             }
         }
@@ -119,6 +124,94 @@ impl Sprite {
                 }
             }
         }
+    }
+
+    /// A treasure chest sitting out in the wilds, closed and gleaming or already looted.
+    pub fn chest(opened: bool) -> Sprite {
+        const CLOSED: Grid = [
+            "................",
+            "................",
+            "................",
+            "................",
+            "...gggggggggg...",
+            "..gwwwwwwwwwwg..",
+            "..g*wwwwwwww*g..",
+            "..ggggg**ggggg..",
+            "..gdddd**ddddg..",
+            "..gddddggddddg..",
+            "..gwwwwwwwwwwg..",
+            "..gddddddddddg..",
+            "..gwwwwwwwwwwg..",
+            "...gggggggggg...",
+            "................",
+            "................",
+        ];
+        const OPENED: Grid = [
+            "................",
+            "................",
+            "...gggggggggg...",
+            "..gddddddddddg..",
+            "..gkkkkkkkkkkg..",
+            "..gggggggggggg..",
+            "..gkkkkkkkkkkg..",
+            "..gkkkkkkkkkkg..",
+            "..gddddddddddg..",
+            "..gwwwwwwwwwwg..",
+            "..gddddddddddg..",
+            "..gwwwwwwwwwwg..",
+            "..gddddddddddg..",
+            "...gggggggggg...",
+            "................",
+            "................",
+        ];
+        const LEGEND: Legend = &[
+            ('w', rgb(0x9a5b2c)),
+            ('d', rgb(0x6b3a19)),
+            ('g', rgb(0xd99b26)),
+            ('k', rgb(0x231710)),
+        ];
+        let trim = if opened { rgb(0x8a6d3b) } else { rgb(0xfef08a) };
+        let grid = if opened { &OPENED } else { &CLOSED };
+        Sprite::blank().paint(grid, LEGEND, trim)
+    }
+
+    /// A weathered stone shrine topped with a crystal orb tinted by its blessing.
+    pub fn shrine(blessing: Blessing, used: bool) -> Sprite {
+        const GRID: Grid = [
+            "................",
+            ".......h........",
+            "......h*h.......",
+            ".....h***h......",
+            "......***.......",
+            ".......*........",
+            ".....lllll......",
+            "....lsssssl.....",
+            ".....sddds......",
+            ".....s*s*s......",
+            ".....sssss......",
+            "....lsssssl.....",
+            "...lsssssssl....",
+            "...ddddddddd....",
+            "................",
+            "................",
+        ];
+        const LEGEND: Legend = &[
+            ('l', rgb(0xcbd5e1)),
+            ('s', rgb(0x94a3b8)),
+            ('d', rgb(0x475569)),
+            ('h', rgb(0xf8fafc)),
+        ];
+        let trim = if used {
+            rgb(0x64748b)
+        } else {
+            match blessing {
+                Blessing::Mending => rgb(0x34d399),
+                Blessing::Keenness => rgb(0xf97316),
+                Blessing::Ward => rgb(0x60a5fa),
+                Blessing::Wind => rgb(0x38bdf8),
+            }
+        };
+        Sprite::blank().paint(&GRID, LEGEND, trim)
     }
 
     /// A widget that draws this sprite (with its 1px outline), `scale` screen pixels per sprite pixel.

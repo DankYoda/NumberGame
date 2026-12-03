@@ -70,8 +70,10 @@ pub struct MapView {
     hero: (Glide, Sprite),
     hero_facing: Dir,
     hero_sprinting: bool,
-    /// Monsters (with their current overworld mood) and villagers.
-    others: Vec<(Glide, Sprite, RoamerMood)>,
+    /// Interactive world props (treasure chests and shrines) with their sprites and whether they glow.
+    props: Vec<(Pos, Sprite, bool)>,
+    /// Monsters (with their current overworld mood and elite flag) and villagers.
+    others: Vec<(Glide, Sprite, RoamerMood, bool)>,
 }
 
 impl MapView {
@@ -85,10 +87,18 @@ impl MapView {
     /// The camera follows the hero.
     pub fn gliding(world: &World, hero_sprite: Sprite, hero: Glide, hero_sprinting: bool, roamers: Vec<Glide>) -> Self {
         let map = world.map();
-        let monsters = world.roamers.iter().zip(roamers).filter_map(|(m, at)| Some((at, sprites::monster(m.monster.species)?, m.mood)));
-        let boss = world.boss_here().and_then(|boss| Some((Glide::at(boss.pos), sprites::boss(boss.species)?, RoamerMood::Idle)));
+        let chests = world.zone.chests().iter().map(|&pos| {
+            let opened = world.chest_opened(pos);
+            (pos, Sprite::chest(opened), !opened)
+        });
+        let shrines = world.zone.shrines().iter().map(|shrine| {
+            let used = world.shrine_used(shrine.pos);
+            (shrine.pos, Sprite::shrine(shrine.blessing, used), !used)
+        });
+        let monsters = world.roamers.iter().zip(roamers).filter_map(|(m, at)| Some((at, sprites::monster(m.monster.species)?, m.mood, m.monster.elite)));
+        let boss = world.boss_here().and_then(|boss| Some((Glide::at(boss.pos), sprites::boss(boss.species)?, RoamerMood::Idle, false)));
         let villagers =
-            world.npcs.iter().filter(|npc| npc.zone == world.zone).map(|npc| (Glide::at(npc.pos), sprites::villager(npc.villager), RoamerMood::Idle));
+            world.npcs.iter().filter(|npc| npc.zone == world.zone).map(|npc| (Glide::at(npc.pos), sprites::villager(npc.villager), RoamerMood::Idle, false));
         MapView {
             map,
             biome: Biome::of(map),
@@ -97,6 +107,7 @@ impl MapView {
             hero: (hero, hero_sprite),
             hero_facing: world.facing,
             hero_sprinting,
+            props: chests.chain(shrines).collect(),
             others: monsters.chain(boss).chain(villagers).collect(),
         }
     }
@@ -150,10 +161,34 @@ impl<Message> canvas::Program<Message> for MapView {
                 }
             }
         }
-        for (at, sprite, _) in self.others.iter() {
+        for &(pos, sprite, gleaming) in &self.props {
+            let origin = screen(camera, pos.x as f32, pos.y as f32);
+            draw_entity_shadow(&mut frame, origin, TILE_SCALE);
+            if gleaming {
+                sprite.draw_outlined(&mut frame, origin, TILE_SCALE, rgb(0x3b2f1e));
+                // Subtle golden glint pixel at top-right corner of unopened chests / active shrines.
+                frame.fill_rectangle(
+                    Point::new(origin.x + 12.0 * TILE_SCALE, origin.y + 1.0 * TILE_SCALE),
+                    Size::new(2.0 * TILE_SCALE, 2.0 * TILE_SCALE),
+                    Color { a: 0.85, ..rgb(0xfef08a) },
+                );
+            } else {
+                sprite.draw(&mut frame, origin, TILE_SCALE);
+            }
+        }
+        for (at, sprite, _, elite) in self.others.iter() {
             let origin = screen(camera, at.x, at.y);
             draw_entity_shadow(&mut frame, origin, TILE_SCALE);
-            sprite.draw(&mut frame, Point::new(origin.x, origin.y - hop(at.stride) * TILE_SCALE), TILE_SCALE);
+            let draw_at = Point::new(origin.x, origin.y - hop(at.stride) * TILE_SCALE);
+            if *elite {
+                sprite.draw_outlined(&mut frame, draw_at, TILE_SCALE, rgb(0xe879f9));
+                // Twin golden starlight sparkles beside Rare Elites.
+                let sparkle = rgb(0xfef08a);
+                frame.fill_rectangle(Point::new(draw_at.x + 1.0 * TILE_SCALE, draw_at.y + 1.0 * TILE_SCALE), Size::new(2.0 * TILE_SCALE, 2.0 * TILE_SCALE), sparkle);
+                frame.fill_rectangle(Point::new(draw_at.x + 14.0 * TILE_SCALE, draw_at.y + 4.0 * TILE_SCALE), Size::new(1.5 * TILE_SCALE, 1.5 * TILE_SCALE), sparkle);
+            } else {
+                sprite.draw(&mut frame, draw_at, TILE_SCALE);
+            }
         }
         {
             let (at, sprite) = &self.hero;
@@ -166,8 +201,8 @@ impl<Message> canvas::Program<Message> for MapView {
             draw_entity_shadow(&mut frame, origin, TILE_SCALE);
             sprite.draw(&mut frame, Point::new(origin.x, origin.y - hop(at.stride) * TILE_SCALE), TILE_SCALE);
         }
-        // Overworld awareness badges (`!` spotted/chasing, `?` searching, cyan `!` fleeing).
-        for (at, _, mood) in self.others.iter().filter(|(_, _, mood)| *mood != RoamerMood::Idle) {
+        // Overworld awareness badges (`!` spotted/chasing, `?` searching, cyan `!!` fleeing).
+        for (at, _, mood, _) in self.others.iter().filter(|(_, _, mood, _)| *mood != RoamerMood::Idle) {
             let origin = screen(camera, at.x, at.y);
             draw_mood_badge(&mut frame, Point::new(origin.x, origin.y - hop(at.stride) * TILE_SCALE), *mood, TILE_SCALE);
         }
@@ -279,11 +314,16 @@ pub struct Minimap {
     /// The part of the zone on screen, in fractional tiles, from [`visible_tiles`].
     visible: Rectangle,
     hero: Pos,
+    /// Unopened chests and active shrines in this zone, shown on the minimap once explored.
+    chests: Vec<Pos>,
+    shrines: Vec<Pos>,
 }
 
 impl Minimap {
     pub fn new(world: &World, visible: Rectangle) -> Self {
-        Minimap { map: world.map(), explored: world.explored(world.zone).to_vec(), visible, hero: world.hero }
+        let chests = world.zone.chests().iter().copied().filter(|&p| !world.chest_opened(p)).collect();
+        let shrines = world.zone.shrines().iter().filter(|s| !world.shrine_used(s.pos)).map(|s| s.pos).collect();
+        Minimap { map: world.map(), explored: world.explored(world.zone).to_vec(), visible, hero: world.hero, chests, shrines }
     }
 
     pub fn view<'a, Message: 'a>(self) -> Element<'a, Message> {
@@ -302,6 +342,16 @@ impl<Message> canvas::Program<Message> for Minimap {
         for pos in self.map.positions() {
             let color = if self.explored[self.map.index(pos)] { map_color(self.map.tile(pos)) } else { UNEXPLORED };
             frame.fill_rectangle(at(pos), Size::new(t, t), color);
+        }
+        for &pos in &self.chests {
+            if self.explored[self.map.index(pos)] {
+                frame.fill_rectangle(at(pos), Size::new(t, t), rgb(0xfacc15));
+            }
+        }
+        for &pos in &self.shrines {
+            if self.explored[self.map.index(pos)] {
+                frame.fill_rectangle(at(pos), Size::new(t, t), rgb(0x38bdf8));
+            }
         }
         // Outline what's on screen, trimmed to the zone (and snapped to whole pixels so the line stays crisp).
         let v = self.visible;
@@ -548,7 +598,12 @@ pub fn export_png(world: &World, hero: Sprite, path: &std::path::Path, scale: us
         }
     }
     let view = MapView::new(world, hero);
-    for (glide, sprite) in view.others.iter().map(|(g, s, _)| (g, s)).chain([(&view.hero.0, &view.hero.1)]) {
+    for (pos, sprite, _) in &view.props {
+        let origin = at(world.zone, *pos);
+        draw_entity_shadow(&mut image, origin, px);
+        sprite.draw(&mut image, origin, px);
+    }
+    for (glide, sprite) in view.others.iter().map(|(g, s, _, _)| (g, s)).chain([(&view.hero.0, &view.hero.1)]) {
         let origin = at(world.zone, Pos { x: glide.x as i32, y: glide.y as i32 });
         draw_entity_shadow(&mut image, origin, px);
         sprite.draw(&mut image, origin, px);

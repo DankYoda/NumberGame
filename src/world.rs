@@ -20,7 +20,10 @@ use std::sync::LazyLock;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
+use crate::gear::{Item, Rarity, CATALOG};
+use crate::hero::Blessing;
 use crate::monster::{Monster, Quirk, HEART};
+use crate::shop::Supply;
 
 /// Tiles shown across and down around the hero. Odd, so the hero can stand in the middle.
 pub const VIEW_COLS: i32 = 17;
@@ -50,6 +53,8 @@ const HIGH_TIDE_STEPS: u32 = 8;
 const MIRAGE_RANGE: u32 = 2;
 /// New monsters appear at least this far from the hero.
 const SPAWN_DISTANCE: u32 = 7;
+/// Chance a newly spawned roamer is a shimmering Rare Elite (at most one per zone at a time).
+const ELITE_CHANCE: f64 = 0.15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Pos {
@@ -651,6 +656,73 @@ impl Zone {
             Zone::StarfallCrater => 5,
         }
     }
+
+    /// Hidden one-time treasure chests tucked around this zone.
+    pub fn chests(self) -> &'static [Pos] {
+        const fn at(x: i32, y: i32) -> Pos {
+            Pos { x, y }
+        }
+        const GREENHOLLOW: &[Pos] = &[at(2, 1), at(31, 3)];
+        const DARKWOOD: &[Pos] = &[at(2, 2), at(27, 4)];
+        const SUNKEN_RUINS: &[Pos] = &[at(5, 5), at(26, 14)];
+        const SALTGLASS_COAST: &[Pos] = &[at(7, 15), at(31, 2)];
+        const TROLL_CAVERNS: &[Pos] = &[at(20, 2), at(22, 10)];
+        const FENMIRE_MARSH: &[Pos] = &[at(3, 17), at(26, 17)];
+        const FROSTSPINE_PEAKS: &[Pos] = &[at(4, 2), at(29, 2)];
+        const ASHEN_WASTES: &[Pos] = &[at(30, 17), at(14, 11)];
+        const SUNSCORCH_DUNES: &[Pos] = &[at(36, 10), at(3, 19)];
+        const STARFALL_CRATER: &[Pos] = &[at(3, 2), at(33, 13)];
+        match self {
+            Zone::Greenhollow => GREENHOLLOW,
+            Zone::Darkwood => DARKWOOD,
+            Zone::SunkenRuins => SUNKEN_RUINS,
+            Zone::SaltglassCoast => SALTGLASS_COAST,
+            Zone::TrollCaverns => TROLL_CAVERNS,
+            Zone::FenmireMarsh => FENMIRE_MARSH,
+            Zone::FrostspinePeaks => FROSTSPINE_PEAKS,
+            Zone::AshenWastes => ASHEN_WASTES,
+            Zone::SunscorchDunes => SUNSCORCH_DUNES,
+            Zone::StarfallCrater => STARFALL_CRATER,
+            _ => &[],
+        }
+    }
+
+    /// Mysterious shrines standing in this zone that grant a temporary blessing.
+    pub fn shrines(self) -> &'static [Shrine] {
+        const fn shrine(x: i32, y: i32, blessing: Blessing) -> Shrine {
+            Shrine { pos: Pos { x, y }, blessing }
+        }
+        const GREENHOLLOW: &[Shrine] = &[shrine(2, 15, Blessing::Mending)];
+        const DARKWOOD: &[Shrine] = &[shrine(2, 15, Blessing::Keenness)];
+        const SUNKEN_RUINS: &[Shrine] = &[shrine(24, 5, Blessing::Ward)];
+        const SALTGLASS_COAST: &[Shrine] = &[shrine(2, 4, Blessing::Wind)];
+        const TROLL_CAVERNS: &[Shrine] = &[shrine(17, 6, Blessing::Mending)];
+        const FENMIRE_MARSH: &[Shrine] = &[shrine(17, 18, Blessing::Ward)];
+        const FROSTSPINE_PEAKS: &[Shrine] = &[shrine(14, 2, Blessing::Keenness)];
+        const ASHEN_WASTES: &[Shrine] = &[shrine(16, 2, Blessing::Mending)];
+        const SUNSCORCH_DUNES: &[Shrine] = &[shrine(19, 19, Blessing::Wind)];
+        const STARFALL_CRATER: &[Shrine] = &[shrine(31, 3, Blessing::Keenness)];
+        match self {
+            Zone::Greenhollow => GREENHOLLOW,
+            Zone::Darkwood => DARKWOOD,
+            Zone::SunkenRuins => SUNKEN_RUINS,
+            Zone::SaltglassCoast => SALTGLASS_COAST,
+            Zone::TrollCaverns => TROLL_CAVERNS,
+            Zone::FenmireMarsh => FENMIRE_MARSH,
+            Zone::FrostspinePeaks => FROSTSPINE_PEAKS,
+            Zone::AshenWastes => ASHEN_WASTES,
+            Zone::SunscorchDunes => SUNSCORCH_DUNES,
+            Zone::StarfallCrater => STARFALL_CRATER,
+            _ => &[],
+        }
+    }
+}
+
+/// An ancient shrine out in the wilds that bestows a temporary blessing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shrine {
+    pub pos: Pos,
+    pub blessing: Blessing,
 }
 
 /// A boss standing guard somewhere in its zone. Bosses never wander: the hero walks up to one
@@ -1052,6 +1124,10 @@ pub enum Event {
     /// A battle starts. `ambush` is true when the monster caught the hero; `surprised` is true
     /// when the hero walked into an unalerted monster; `boss` is true when it's the zone's boss.
     Encounter { monster: Monster, ambush: bool, surprised: bool, boss: bool },
+    /// The hero opened an overworld treasure chest.
+    OpenChest { item: Item, gold: u32, supply: Supply },
+    /// The hero activated an overworld shrine and received its blessing.
+    UseShrine(Blessing),
 }
 
 pub struct World {
@@ -1070,6 +1146,10 @@ pub struct World {
     lit: [bool; Zone::ALL.len()],
     /// Which zones' bosses have been beaten, by [`Zone::index`].
     beaten: [bool; Zone::ALL.len()],
+    /// One-time treasure chests already opened across the world.
+    opened_chests: Vec<(Zone, Pos)>,
+    /// Shrines already claimed during this visit to the current zone.
+    used_shrines: Vec<Pos>,
     /// For each zone (by [`Zone::index`]), which of its tiles have been on screen.
     explored: Vec<Vec<bool>>,
     /// How many tiles fit on screen, across and down. Exploring reveals everything in view.
@@ -1104,6 +1184,8 @@ pub struct WorldSave {
     pub sinking: bool,
     #[serde(default)]
     pub vanished: Vec<Pos>,
+    #[serde(default)]
+    pub opened_chests: Vec<(Zone, Pos)>,
 }
 
 impl WorldSave {
@@ -1158,6 +1240,8 @@ impl World {
             npcs,
             lit: Default::default(),
             beaten: Default::default(),
+            opened_chests: Vec::new(),
+            used_shrines: Vec::new(),
             explored,
             view: (VIEW_COLS as f32, VIEW_ROWS as f32),
             steps: 0,
@@ -1199,6 +1283,7 @@ impl World {
             steps: self.steps,
             sinking: self.sinking,
             vanished: self.vanished.clone(),
+            opened_chests: self.opened_chests.clone(),
         }
     }
 
@@ -1230,6 +1315,7 @@ impl World {
         world.steps = save.steps;
         world.sinking = save.sinking;
         world.vanished = save.vanished.iter().copied().filter(|&p| world.map().contains(p)).collect();
+        world.opened_chests = save.opened_chests.iter().copied().filter(|&(z, p)| z.chests().contains(&p)).collect();
         world.populate(rng);
         world.look_around();
         world
@@ -1314,8 +1400,52 @@ impl World {
         self.tile(self.hero.step(self.facing)) == Tile::Waystone
     }
 
+    /// Whether the chest at `pos` in the current zone has already been opened.
+    pub fn chest_opened(&self, pos: Pos) -> bool {
+        self.opened_chests.contains(&(self.zone, pos))
+    }
+
+    /// Whether the shrine at `pos` in the current zone has already been used on this visit.
+    pub fn shrine_used(&self, pos: Pos) -> bool {
+        self.used_shrines.contains(&pos)
+    }
+
+    fn chest_at(&self, pos: Pos) -> bool {
+        self.zone.chests().contains(&pos)
+    }
+
+    fn shrine_at(&self, pos: Pos) -> Option<Shrine> {
+        self.zone.shrines().iter().copied().find(|s| s.pos == pos)
+    }
+
+    /// Opens an unopened chest or explains it is empty.
+    fn open_chest(&mut self, pos: Pos, rng: &mut impl Rng) -> Event {
+        if self.chest_opened(pos) {
+            return Event::Talk { speaker: None, line: "An empty treasure chest. You've already cleared it out." };
+        }
+        self.opened_chests.push((self.zone, pos));
+        let min_rarity = if self.zone.danger() >= 13 { Rarity::Legendary } else { Rarity::Rare };
+        let item = CATALOG.roll_loot_min_rarity(min_rarity, rng);
+        let gold = 35 + self.zone.danger() * 12;
+        let supplies = [Supply::Potion, Supply::Whetstone, Supply::IronbarkTonic, Supply::StaminaDraught];
+        let supply = supplies[rng.random_range(0..supplies.len())];
+        Event::OpenChest { item, gold, supply }
+    }
+
+    /// Activates an untouched shrine, or reports its quiet stone if already used this visit.
+    fn activate_shrine(&mut self, shrine: Shrine) -> Event {
+        if self.shrine_used(shrine.pos) {
+            return Event::Talk {
+                speaker: None,
+                line: "The shrine's crystal rests dim and quiet. Leave and return later to draw on it again.",
+            };
+        }
+        self.used_shrines.push(shrine.pos);
+        Event::UseShrine(shrine.blessing)
+    }
+
     /// Interacts with whatever the hero is facing: talks to a villager, goes through a door, lights
-    /// a waystone, or takes a look at something. No time passes.
+    /// a waystone, opens a chest, prays at a shrine, or takes a look at something. No time passes.
     pub fn interact(&mut self) -> Event {
         let target = self.hero.step(self.facing);
         let zone = self.zone;
@@ -1324,6 +1454,12 @@ impl World {
             let line = lines[npc.said % lines.len()];
             npc.said += 1;
             return Event::Talk { speaker: Some(npc.villager.name()), line };
+        }
+        if self.chest_at(target) {
+            return self.open_chest(target, &mut rand::rng());
+        }
+        if let Some(shrine) = self.shrine_at(target) {
+            return self.activate_shrine(shrine);
         }
         let say = |line: &'static str| Event::Talk { speaker: None, line };
         match self.tile(target) {
@@ -1361,6 +1497,12 @@ impl World {
         if self.npc_at(target) {
             return Event::Blocked;
         }
+        if self.chest_at(target) {
+            return self.open_chest(target, rng);
+        }
+        if let Some(shrine) = self.shrine_at(target) {
+            return self.activate_shrine(shrine);
+        }
         match self.tile(target) {
             // Shop, inn, forge, arena and bank doors open as you walk into them.
             Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor => return self.interact(),
@@ -1381,7 +1523,7 @@ impl World {
         // Ice is slippery: the hero keeps sliding the same way until something stops them.
         while self.tile(self.hero) == Tile::Ice {
             let next = self.hero.step(dir);
-            if !self.tile(next).walkable() || self.npc_at(next) {
+            if !self.tile(next).walkable() || self.npc_at(next) || self.chest_at(next) || self.shrine_at(next).is_some() {
                 break;
             }
             if let Some(i) = self.roamer_at(next) {
@@ -1398,7 +1540,7 @@ impl World {
         // Low gravity: on the crater floor, every step carries the hero a second tile, if there's room.
         if self.tile(self.hero) == Tile::Starstone {
             let next = self.hero.step(dir);
-            if self.tile(next).walkable() && !self.npc_at(next) {
+            if self.tile(next).walkable() && !self.npc_at(next) && !self.chest_at(next) && self.shrine_at(next).is_none() {
                 if let Some(i) = self.roamer_at(next) {
                     let roamer = self.roamers.remove(i);
                     let surprised = !roamer.alerted();
@@ -1532,6 +1674,7 @@ impl World {
         self.respawn_ms = 0;
         self.sinking = false;
         self.vanished.clear();
+        self.used_shrines.clear();
         self.populate(rng);
         self.look_around();
     }
@@ -1717,7 +1860,11 @@ impl World {
 
     /// Whether a roaming monster may step onto `to`.
     fn can_roamer_enter(&self, to: Pos) -> bool {
-        self.tile(to).wild() && self.roamer_at(to).is_none() && !self.boss_at(to)
+        self.tile(to).wild()
+            && self.roamer_at(to).is_none()
+            && !self.boss_at(to)
+            && !self.chest_at(to)
+            && self.shrine_at(to).is_none()
     }
 
     /// Valid moves from `from` for a pursuing monster. Ethereal monsters (Bog Wraiths) can also
@@ -1807,15 +1954,23 @@ impl World {
             .map()
             .positions()
             .filter(|&pos| self.tile(pos).wild())
-            .filter(|&pos| pos.distance(self.hero) >= SPAWN_DISTANCE && self.roamer_at(pos).is_none() && !self.boss_at(pos))
+            .filter(|&pos| {
+                pos.distance(self.hero) >= SPAWN_DISTANCE
+                    && self.roamer_at(pos).is_none()
+                    && !self.boss_at(pos)
+                    && !self.chest_at(pos)
+                    && self.shrine_at(pos).is_none()
+            })
             .collect();
         if spots.is_empty() || zone.monsters().is_empty() {
             return;
         }
         let pos = spots[rng.random_range(0..spots.len())];
         let missing_guardian = zone.guardian().filter(|&name| !self.roamers.iter().any(|m| m.monster.name == name));
+        let has_elite = self.roamers.iter().any(|m| m.monster.elite);
         let monster = match missing_guardian {
             Some(name) => Monster::spawn(&[name], zone.danger(), rng),
+            None if !has_elite && rng.random_bool(ELITE_CHANCE) => Monster::spawn_elite(zone.monsters(), zone.danger(), rng),
             None => Monster::spawn(zone.monsters(), zone.danger(), rng),
         };
         let id = self.next_roamer_id;
@@ -2714,5 +2869,111 @@ mod tests {
         // (0, 5) is a tree.
         assert!(matches!(world.step(Dir::Left, &mut rand::rng()), Event::Blocked));
         assert_eq!(world.hero, Pos { x: 1, y: 5 });
+    }
+
+    #[test]
+    fn every_chest_and_shrine_is_reachable_and_blocks_nothing() {
+        for zone in Zone::ALL {
+            let map = zone.map();
+            let chests = zone.chests();
+            let shrines = zone.shrines();
+            if zone.population() > 0 {
+                assert!(!chests.is_empty(), "{} should have treasure chests", zone.name());
+                assert!(!shrines.is_empty(), "{} should have a shrine", zone.name());
+            }
+            let boss = zone.boss().map(|b| b.pos);
+            let mut features: HashSet<Pos> = HashSet::new();
+            for &pos in chests {
+                assert!(map.tile(pos).walkable() && map.tile(pos).wild(), "{} chest at {pos:?} isn't wild", zone.name());
+                assert_ne!(Some(pos), boss, "{} chest overlaps boss", zone.name());
+                assert!(features.insert(pos), "{} duplicate feature at {pos:?}", zone.name());
+            }
+            for shrine in shrines {
+                let pos = shrine.pos;
+                assert!(map.tile(pos).walkable() && map.tile(pos).wild(), "{} shrine at {pos:?} isn't wild", zone.name());
+                assert_ne!(Some(pos), boss, "{} shrine overlaps boss", zone.name());
+                assert!(features.insert(pos), "{} duplicate feature at {pos:?}", zone.name());
+            }
+            // With all chests, shrines, and the boss standing there, every other open tile is still reachable.
+            let mut solid = features.clone();
+            if let Some(b) = boss {
+                solid.insert(b);
+            }
+            let (start, _) = zone.waystone_arrival();
+            let mut seen = HashSet::from([start]);
+            let mut queue = VecDeque::from([start]);
+            while let Some(pos) = queue.pop_front() {
+                for next in Dir::ALL.map(|dir| pos.step(dir)) {
+                    if map.tile(next).walkable() && !solid.contains(&next) && seen.insert(next) {
+                        queue.push_back(next);
+                    }
+                }
+            }
+            for &pos in &features {
+                assert!(
+                    Dir::ALL.iter().any(|&d| seen.contains(&pos.step(d))),
+                    "{} feature at {pos:?} cannot be reached",
+                    zone.name()
+                );
+            }
+            for pos in map.positions().filter(|&p| map.tile(p).walkable() && !solid.contains(&p)) {
+                assert!(seen.contains(&pos), "{} feature blocks access to {pos:?}", zone.name());
+            }
+        }
+    }
+
+    #[test]
+    fn chests_open_once_persist_in_saves_and_shrines_refresh_on_reentry() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::Greenhollow, Pos { x: 10, y: 1 }, &mut rng);
+        world.roamers.clear();
+
+        // Open Greenhollow's NW chest at (2, 1).
+        let chest = Zone::Greenhollow.chests()[0];
+        world.hero = chest.step(Dir::Right);
+        assert!(!world.chest_opened(chest));
+        match world.step(Dir::Left, &mut rng) {
+            Event::OpenChest { item, gold, .. } => {
+                assert!(item.rarity() >= Rarity::Rare);
+                assert!(gold >= 35);
+            }
+            _ => panic!("expected chest reward"),
+        }
+        assert!(world.chest_opened(chest));
+        assert!(matches!(world.step(Dir::Left, &mut rng), Event::Talk { .. }), "re-opening reports empty");
+
+        // Opened chest persists across save/load.
+        let restored = World::from_save(&world.to_save(), &mut rng);
+        assert!(restored.chest_opened(chest));
+
+        // Activate Greenhollow's shrine at (2, 15).
+        let shrine = Zone::Greenhollow.shrines()[0];
+        world.hero = shrine.pos.step(Dir::Right);
+        assert!(!world.shrine_used(shrine.pos));
+        assert!(matches!(world.step(Dir::Left, &mut rng), Event::UseShrine(b) if b == shrine.blessing));
+        assert!(world.shrine_used(shrine.pos));
+        assert!(matches!(world.step(Dir::Left, &mut rng), Event::Talk { .. }), "already claimed this visit");
+
+        // Re-entering the zone refreshes the shrine.
+        world.enter(Zone::Bramblewick, Pos { x: 10, y: 17 }, &mut rng);
+        world.enter(Zone::Greenhollow, Pos { x: 10, y: 0 }, &mut rng);
+        assert!(!world.shrine_used(shrine.pos));
+    }
+
+    #[test]
+    fn rare_elites_spawn_in_wild_zones_at_most_one_at_a_time() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        let mut saw_elite = false;
+        for _ in 0..80 {
+            world.enter(Zone::Greenhollow, Zone::Greenhollow.waystone_arrival().0, &mut rng);
+            let elites = world.roamers.iter().filter(|r| r.monster.elite).count();
+            assert!(elites <= 1, "at most one Elite roamer per zone");
+            if elites == 1 {
+                saw_elite = true;
+            }
+        }
+        assert!(saw_elite, "expected at least one Rare Elite across 80 zone entries");
     }
 }

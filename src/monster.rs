@@ -28,6 +28,11 @@ const BOSS_HP: f32 = 3.0;
 const BOSS_ATTACK: f32 = 1.25;
 const BOSS_ARMOR: f32 = 1.0;
 const BOSS_REWARD: u32 = 4;
+/// A shimmering Rare Elite roamer next to an ordinary monster of its kind.
+const ELITE_HP: f32 = 1.6;
+const ELITE_ATTACK: f32 = 1.15;
+const ELITE_ARMOR: f32 = 1.0;
+const ELITE_REWARD: f32 = 2.5;
 /// The final boss, who waits in the heart of Starfall Crater.
 pub const HEART: &str = "The Crater's Heart";
 /// How hard a volatile monster bursts when it dies, as a multiple of its attack.
@@ -173,6 +178,8 @@ pub struct Monster {
     pub statuses: Statuses,
     /// A zone's mini boss, wearing a crown.
     pub boss: bool,
+    /// A shimmering Rare Elite roamer: tougher, with guaranteed Rare+ loot.
+    pub elite: bool,
     /// Which of its three phases The Crater's Heart is in; 0 for every other monster.
     pub phase: u8,
 }
@@ -201,9 +208,24 @@ impl Monster {
             extra: Vec::new(),
             enraged: false,
             boss: false,
+            elite: false,
             phase: 0,
             statuses: Statuses::default(),
         }
+    }
+
+    /// A shimmering Rare Elite variant of a zone monster: tougher and guaranteed Rare+ loot.
+    pub fn spawn_elite(pool: &[&str], danger: u32, rng: &mut impl Rng) -> Self {
+        let mut elite = Monster::spawn(pool, danger, rng);
+        elite.name = format!("Elite {}", elite.species);
+        elite.max_hp = (elite.max_hp as f32 * ELITE_HP).round() as u32;
+        elite.hp = elite.max_hp;
+        elite.attack = (elite.attack as f32 * ELITE_ATTACK).round() as u32;
+        elite.armor += ELITE_ARMOR;
+        elite.xp = (elite.xp as f32 * ELITE_REWARD).round() as u32;
+        elite.gold = (elite.gold as f32 * ELITE_REWARD).round() as u32;
+        elite.elite = true;
+        elite
     }
 
     /// A zone's mini boss: a `species` monster named `name`, far tougher than the usual kind, and
@@ -438,5 +460,16 @@ mod tests {
         assert_eq!(goblin.quirk, Quirk::Thief);
         assert!((0..200).all(|_| goblin.choose_intent(0, 0, &mut rng) != Intent::Steal));
         assert!((0..200).any(|_| goblin.choose_intent(3, 0, &mut rng) == Intent::Steal));
+    }
+
+    #[test]
+    fn rare_elites_are_tougher_and_richer_than_ordinary_monsters() {
+        let mut rng = rand::rng();
+        let wolf = Monster::spawn(&["Dire Wolf"], 2, &mut rng);
+        let elite = Monster::spawn_elite(&["Dire Wolf"], 2, &mut rng);
+        assert!(elite.elite && !elite.boss);
+        assert_eq!(elite.name, "Elite Dire Wolf");
+        assert!(elite.max_hp > wolf.max_hp && elite.attack > wolf.attack && elite.armor > wolf.armor);
+        assert!(elite.xp > wolf.xp * 2 && elite.gold > wolf.gold * 2);
     }
 }

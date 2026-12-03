@@ -299,6 +299,44 @@ impl Catalog {
         }
     }
 
+    /// A random drop guaranteed to be at least `min` rarity (used for treasure chests and Rare Elites).
+    /// If a slot has no catalog items at or above `min`, tempers a rolled item up to `min`.
+    pub fn roll_loot_min_rarity(&self, min: Rarity, rng: &mut impl Rng) -> Item {
+        let mut item = match rng.random_range(0..10) {
+            0..=3 => {
+                let pool: Vec<&Weapon> = self.weapons.iter().filter(|w| w.rarity >= min).collect();
+                if pool.is_empty() {
+                    self.roll_loot(rng)
+                } else {
+                    Item::Weapon((*pick_weighted(&pool, |w| w.rarity, rng)).clone())
+                }
+            }
+            4..=6 => {
+                let pool: Vec<&Armor> = self.armors.iter().filter(|a| a.rarity >= min).collect();
+                if pool.is_empty() {
+                    self.roll_loot(rng)
+                } else {
+                    Item::Armor((*pick_weighted(&pool, |a| a.rarity, rng)).clone())
+                }
+            }
+            _ => {
+                let pool: Vec<&Armor> = self.helmets.iter().filter(|a| a.rarity >= min).collect();
+                if pool.is_empty() {
+                    self.roll_loot(rng)
+                } else {
+                    Item::Helmet((*pick_weighted(&pool, |a| a.rarity, rng)).clone())
+                }
+            }
+        };
+        while item.rarity() < min {
+            match item.tempered() {
+                Some(better) => item = better,
+                None => break,
+            }
+        }
+        item
+    }
+
     /// A random Common weapon and Common armor to start a new hero with.
     pub fn starter_kit(&self, rng: &mut impl Rng) -> (Option<Weapon>, Option<Armor>) {
         let weapons: Vec<&Weapon> = self.weapons.iter().filter(|w| w.rarity == Rarity::Common).collect();
@@ -391,6 +429,15 @@ mod tests {
         let slots: Vec<Slot> = (0..500).map(|_| CATALOG.roll_loot(&mut rng).slot()).collect();
         for slot in [Slot::Weapon, Slot::Armor, Slot::Helmet] {
             assert!(slots.contains(&slot), "never rolled a {}", slot.name());
+        }
+    }
+
+    #[test]
+    fn min_rarity_loot_rolls_always_meet_the_floor() {
+        let mut rng = rand::rng();
+        for _ in 0..100 {
+            assert!(CATALOG.roll_loot_min_rarity(Rarity::Rare, &mut rng).rarity() >= Rarity::Rare);
+            assert!(CATALOG.roll_loot_min_rarity(Rarity::Legendary, &mut rng).rarity() >= Rarity::Legendary);
         }
     }
 }

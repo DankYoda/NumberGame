@@ -12,7 +12,7 @@ use crate::battle::{
     POWER_ATTACK_COST, POWER_ATTACK_MULTIPLIER, RETREAT_COST,
 };
 use crate::gear::{Item, Rarity, Slot};
-use crate::hero::{GearSpot, Gender, Hero, Stats, HP_PER_LEVEL, POISON_STEP, STRENGTH_PER_LEVEL};
+use crate::hero::{Blessing, GearSpot, Gender, Hero, Stats, BLESSING_BATTLES, HP_PER_LEVEL, POISON_STEP, STRENGTH_PER_LEVEL};
 use crate::monster::Intent;
 use crate::popups::Popups;
 use crate::save::{SaveData, SaveStore, SlotState, SLOT_COUNT};
@@ -345,6 +345,7 @@ impl Game {
                             }
                             self.hero.gold += battle.gold;
                             self.hero.pack = std::mem::take(&mut battle.pack); // unused supplies come along
+                            self.hero.tick_blessing();
                             self.wins += 1;
                             self.popups.clear();
                             match (arena_wave, boss_zone) {
@@ -370,6 +371,7 @@ impl Game {
                             let now = Instant::now();
                             let name = battle.monster.name.clone();
                             self.hero.pack = std::mem::take(&mut battle.pack); // unused supplies come along
+                            self.hero.tick_blessing();
                             self.popups.clear();
                             self.world.calm_roamers(POST_FLEE_GRACE_MS);
                             self.walk.snap(&self.world, now);
@@ -639,6 +641,12 @@ impl Game {
             Event::Encounter { monster, ambush, surprised, boss } => {
                 let opener = if boss {
                     format!("The {} rises to meet you!", monster.name)
+                } else if monster.elite && ambush {
+                    format!("A shimmering {} ambushes you!", monster.name)
+                } else if monster.elite && surprised {
+                    format!("You catch a shimmering {} off guard!", monster.name)
+                } else if monster.elite {
+                    format!("A shimmering {} steps forward to fight!", monster.name)
                 } else if ambush {
                     format!("The {} ambushes you!", monster.name)
                 } else if surprised {
@@ -658,6 +666,29 @@ impl Game {
                 self.now = Instant::now();
                 self.popups.start_battle(battle.distance, self.now);
                 self.screen = Screen::Battle(battle);
+            }
+            Event::OpenChest { item, gold, supply } => {
+                let now = Instant::now();
+                let item_label = format!("{} [{}]", item.name(), item.rarity().name());
+                self.hero.bag.push(item);
+                self.hero.gold += gold;
+                let extra = if self.hero.pack.has_room_for(supply) {
+                    self.hero.pack.add(supply);
+                    format!(" and a {}", supply.name())
+                } else {
+                    String::new()
+                };
+                self.notices.push(format!("Treasure chest! Found {item_label}, +{gold} gold{extra}."), now);
+                self.autosave();
+            }
+            Event::UseShrine(blessing) => {
+                let now = Instant::now();
+                self.hero.grant_blessing(blessing);
+                self.notices.push(
+                    format!("{}! {} ({BLESSING_BATTLES} battles).", blessing.name(), blessing.description()),
+                    now,
+                );
+                self.autosave();
             }
         }
     }
@@ -1059,6 +1090,16 @@ fn world_view<'a>(
     }
     if hero.cooled > 0 && world.scorching() {
         place = place.push(text(format!("Cooling salve: the ash can't burn you ({} steps left).", hero.cooled)).size(12).color(Color::from_rgb8(0x7d, 0xd3, 0xfc)));
+    }
+    if let Some((blessing, left)) = hero.blessing {
+        let color = match blessing {
+            Blessing::Mending => Color::from_rgb8(0x34, 0xd3, 0x99),
+            Blessing::Keenness => Color::from_rgb8(0xfb, 0x92, 0x3c),
+            Blessing::Ward => Color::from_rgb8(0x60, 0xa5, 0xfa),
+            Blessing::Wind => Color::from_rgb8(0x38, 0xbd, 0xf8),
+        };
+        let fights = if left == 1 { "1 battle" } else { &format!("{left} battles") };
+        place = place.push(text(format!("Blessing of {}: {} ({fights} left)", blessing.short_name(), blessing.description())).size(12).color(color));
     }
     if world.tidal() {
         let turns = world.tide_turns_in();
@@ -1548,6 +1589,8 @@ fn help_view<'a>() -> Element<'a, Message> {
         "Monsters roam the wilds on their own. When one spots you (!), it gives chase — if you slip out of sight, it checks your last known spot (?). Catch an unalerted one for +1 stamina; getting caught starts in melee.",
         "Different beasts hunt differently: Dire Wolves spot you from farther away, Bog Wraiths phase through trees and ponds, and outmatched Goblins bolt (!!) when they see you.",
         "Sprinting (Shift) lets you outrun chasers and cross bog faster, though loud footsteps attract monsters from a tile farther.",
+        "Explore off-road corners for Treasure Chests (gold, supplies, and guaranteed Rare+ gear) and glowing Shrines (3-battle blessings). Unopened chests and active shrines mark your minimap once explored.",
+        "Watch for shimmering Rare Elite roamers outlined in violet — they're tougher than normal beasts, but guarantee Rare+ gear and extra rewards.",
         "Roads, bridges and towns are safe: monsters never set foot on them and break off pursuit.",
         "Follow a road off the edge of the map to reach the next area. Each is tougher than the last.",
         "Light the waystone in each area to travel between them.",
@@ -1966,10 +2009,16 @@ fn battle_view<'a>(
     if !buffs.is_empty() {
         hero_info += &format!("\n{}", buffs.join(" · "));
     }
+    if let Some((blessing, left)) = hero.blessing {
+        hero_info += &format!("\nBlessing of {} ({left} left): {}", blessing.short_name(), blessing.description());
+    }
     let hero_hud = combatant_hud(hero_name, hero_info, hero.hp, hero.max_hp, None);
 
     let monster = &battle.monster;
     let mut monster_info = format!("Battle {} · {} XP · {}", wins + 1, monster.xp, monster.quirk_summary());
+    if monster.elite {
+        monster_info += "\nRARE ELITE: tougher foe · guaranteed Rare+ loot";
+    }
     if monster.enraged {
         monster_info += "\nENRAGED: hits harder, more heavy attacks";
     }

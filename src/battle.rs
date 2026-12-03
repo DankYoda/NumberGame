@@ -1,7 +1,7 @@
 use rand::Rng;
 
-use crate::gear::{Item, CATALOG};
-use crate::hero::{Hero, POISON_BATTLE, POISON_LENGTH};
+use crate::gear::{Item, Rarity, CATALOG};
+use crate::hero::{Blessing, Hero, POISON_BATTLE, POISON_LENGTH};
 use crate::monster::{Intent, Monster, Quirk, DRAIN_FRACTION, ETHEREAL_DODGE, VOLATILE_BURST};
 use crate::shop::{Pack, Supply, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
 use crate::status::Effect;
@@ -11,8 +11,14 @@ pub const STARTING_POTIONS: u32 = 3;
 /// Potions restore this fraction of max HP.
 const POTION_HEAL: f32 = 0.35;
 const CRIT_CHANCE: f64 = 0.10;
-/// Chance of a second piece of loot after a win.
+/// Chance of a second piece of loot after a win (higher for Rare Elites).
 const BONUS_LOOT_CHANCE: f64 = 0.35;
+const ELITE_BONUS_LOOT_CHANCE: f64 = 0.75;
+/// Shrine blessing combat modifiers.
+const KEENNESS_ATTACK_BONUS: f32 = 1.15;
+const KEENNESS_CRIT_BONUS: f64 = 0.25;
+const WARD_DAMAGE_TAKEN: f32 = 0.80;
+const MENDING_WIN_HEAL: f32 = 0.10;
 /// Defending against a light attack strikes back for this fraction of your attack.
 const RIPOSTE_POWER: f32 = 0.5;
 /// Bracing against a heavy attack boosts your next strike by this much.
@@ -163,6 +169,17 @@ impl Battle {
         } else {
             battle.log.push("It's still at a distance. Close in or let it come to you.".to_string());
         }
+        match hero.active_blessing() {
+            Some(Blessing::Ward) => {
+                battle.braced = true;
+                battle.log.push("The Shrine of Ward braces your stance.".to_string());
+            }
+            Some(Blessing::Wind) => {
+                battle.gain_stamina(1);
+                battle.log.push("The Shrine of Wind quickens your step (+1 stamina).".to_string());
+            }
+            _ => {}
+        }
         battle
     }
 
@@ -267,7 +284,11 @@ impl Battle {
 
     /// The hero's attack against this monster, before any per-strike modifiers.
     fn base_power(&self, hero: &Hero) -> f32 {
-        hero.stats().attack as f32 * self.monster.weapon_multiplier(hero.weapon.as_ref()) * if self.sharpened { WHETSTONE_BONUS } else { 1.0 }
+        let keen = if hero.active_blessing() == Some(Blessing::Keenness) { KEENNESS_ATTACK_BONUS } else { 1.0 };
+        hero.stats().attack as f32
+            * self.monster.weapon_multiplier(hero.weapon.as_ref())
+            * if self.sharpened { WHETSTONE_BONUS } else { 1.0 }
+            * keen
     }
 
     /// Power of a normal attack right now, counting weapon effectiveness, supplies, bracing and point-blank shots.
@@ -347,6 +368,7 @@ impl Battle {
                     self.log.push("You strike from a braced stance!".to_string());
                 }
                 let ranged = Battle::reach(hero) > 0;
+                let crit_chance = CRIT_CHANCE + if hero.active_blessing() == Some(Blessing::Keenness) { KEENNESS_CRIT_BONUS } else { 0.0 };
                 let landed = if action == Action::Attack {
                     self.gain_stamina(ATTACK_STAMINA_GAIN);
                     let verb = if ranged { "shoot" } else { "strike" };
@@ -357,13 +379,13 @@ impl Battle {
                     } else {
                         HitKind::Melee
                     };
-                    self.hero_strike(format!("You {verb} with your {weapon_name}."), power, 95, effectiveness, kind, rng)
+                    self.hero_strike(format!("You {verb} with your {weapon_name}."), power, 95, effectiveness, crit_chance, kind, rng)
                 } else {
                     self.stamina -= POWER_ATTACK_COST;
                     let message = format!("You wind up a power attack with your {weapon_name}!");
                     let power = power * POWER_ATTACK_MULTIPLIER;
                     let kind = if ranged { HitKind::Ranged } else { HitKind::Power };
-                    self.hero_strike(message, power, POWER_ATTACK_ACCURACY, effectiveness, kind, rng)
+                    self.hero_strike(message, power, POWER_ATTACK_ACCURACY, effectiveness, crit_chance, kind, rng)
                 };
                 if landed && !self.monster.is_defeated() {
                     let chance_multiplier = if action == Action::PowerAttack { POWER_ATTACK_EFFECT_MULTIPLIER } else { 1.0 };
@@ -429,7 +451,7 @@ impl Battle {
     }
 
     /// Returns whether the strike landed.
-    fn hero_strike(&mut self, message: String, power: f32, accuracy: u32, effectiveness: f32, kind: HitKind, rng: &mut impl Rng) -> bool {
+    fn hero_strike(&mut self, message: String, power: f32, accuracy: u32, effectiveness: f32, crit_chance: f64, kind: HitKind, rng: &mut impl Rng) -> bool {
         self.log.push(message);
         if rng.random_range(1..=100) > accuracy {
             self.log.push("You miss!".to_string());
@@ -444,7 +466,7 @@ impl Battle {
             self.log.push(format!("Your blow passes straight through the {}!", self.monster.name));
             return false;
         }
-        let critical = rng.random_bool(CRIT_CHANCE);
+        let critical = rng.random_bool(crit_chance);
         let damage = self.damage_to_monster(if critical { power * 1.5 } else { power }, rng);
         self.hit_monster(damage, critical, kind);
         if critical {
@@ -617,7 +639,12 @@ impl Battle {
             return;
         }
 
-        let mut damage = power * rng.random_range(0.85..=1.0) * stats.damage_taken_multiplier() * if self.fortified { TONIC_DAMAGE_TAKEN } else { 1.0 };
+        let ward = if hero.active_blessing() == Some(Blessing::Ward) { WARD_DAMAGE_TAKEN } else { 1.0 };
+        let mut damage = power
+            * rng.random_range(0.85..=1.0)
+            * stats.damage_taken_multiplier()
+            * if self.fortified { TONIC_DAMAGE_TAKEN } else { 1.0 }
+            * ward;
         if self.defending {
             damage *= if self.heavy_intent() { HEAVY_GUARD } else { GUARD };
         }
@@ -736,9 +763,22 @@ impl Battle {
                     self.log.push(format!("The {} bursts into flame as it falls! You take {burst} damage.", self.monster.name));
                 }
             }
-            self.loot.push(CATALOG.roll_loot(rng));
-            if rng.random_bool(BONUS_LOOT_CHANCE) {
+            if hero.active_blessing() == Some(Blessing::Mending) {
+                let healed = hero.heal((hero.max_hp as f32 * MENDING_WIN_HEAL).round().max(1.0) as u32);
+                if healed > 0 {
+                    self.log.push(format!("The Shrine of Mending restores {healed} HP."));
+                }
+            }
+            if self.monster.elite {
+                self.loot.push(CATALOG.roll_loot_min_rarity(Rarity::Rare, rng));
+                if rng.random_bool(ELITE_BONUS_LOOT_CHANCE) {
+                    self.loot.push(CATALOG.roll_loot(rng));
+                }
+            } else {
                 self.loot.push(CATALOG.roll_loot(rng));
+                if rng.random_bool(BONUS_LOOT_CHANCE) {
+                    self.loot.push(CATALOG.roll_loot(rng));
+                }
             }
         }
         self.outcome.is_some()
@@ -895,7 +935,7 @@ mod tests {
         let mut battle = Battle::new(&hero, Monster::spawn(&["Bog Wraith"], 0, &mut rng), Pack::default());
         battle.monster.max_hp = 1_000_000;
         battle.monster.hp = 1_000_000;
-        let landed = (0..400).filter(|_| battle.hero_strike(String::new(), 10.0, 100, 1.0, HitKind::Melee, &mut rng)).count();
+        let landed = (0..400).filter(|_| battle.hero_strike(String::new(), 10.0, 100, 1.0, CRIT_CHANCE, HitKind::Melee, &mut rng)).count();
         assert!((200..380).contains(&landed), "{landed} of 400 landed");
     }
 
@@ -1325,5 +1365,28 @@ mod tests {
         assert_eq!(arena_battle.flee_chance(&hero), 0);
         arena_battle.take_turn(&mut hero, Action::Flee);
         assert_eq!(arena_battle.outcome, None);
+    }
+
+    #[test]
+    fn elite_monsters_guarantee_rare_or_better_loot_and_blessings_work() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        hero.grant_blessing(Blessing::Ward);
+        let ward_battle = Battle::new(&hero, Monster::spawn_elite(&["Goblin"], 0, &mut rng), Pack::default());
+        assert!(ward_battle.braced, "Ward starts battle Braced");
+
+        hero.grant_blessing(Blessing::Wind);
+        let wind_battle = Battle::new(&hero, Monster::spawn_elite(&["Goblin"], 0, &mut rng), Pack::default());
+        assert_eq!(wind_battle.stamina, STARTING_STAMINA + 1, "Wind grants +1 starting stamina");
+
+        hero.grant_blessing(Blessing::Mending);
+        hero.hp = hero.max_hp / 2;
+        let mut battle = Battle::new(&hero, Monster::spawn_elite(&["Goblin"], 0, &mut rng), Pack::default());
+        battle.monster.hp = 0;
+        let hp_before = hero.hp;
+        assert!(battle.check_outcome(&mut hero, &mut rng));
+        assert_eq!(battle.outcome, Some(Outcome::Won));
+        assert!(hero.hp > hp_before, "Mending heals on victory");
+        assert!(battle.loot.iter().any(|item| item.rarity() >= Rarity::Rare), "Elite guarantees Rare+ gear");
     }
 }

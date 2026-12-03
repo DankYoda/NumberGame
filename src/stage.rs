@@ -46,6 +46,7 @@ pub struct BattleStage {
     monster_sprite: Option<Sprite>,
     monster_name: String,
     monster_quirk: Quirk,
+    monster_elite: bool,
     monster_enraged: bool,
     monster_stunned: bool,
     monster_bleeding: bool,
@@ -83,6 +84,7 @@ impl BattleStage {
             monster_sprite: if monster.boss { sprites::boss(monster.species) } else { sprites::monster(monster.species) },
             monster_name: monster.name.clone(),
             monster_quirk: monster.quirk,
+            monster_elite: monster.elite,
             monster_enraged: monster.enraged,
             monster_stunned: monster.statuses.stunned,
             monster_bleeding: monster.statuses.bleed_turns > 0,
@@ -175,6 +177,9 @@ impl<Message> canvas::Program<Message> for BattleStage {
             }
             if self.monster_enraged && monster_alive {
                 draw_enraged_aura(frame, monster_cx, ground_y - sprite_span * 0.48, self.elapsed);
+            } else if self.monster_elite && monster_alive {
+                let pulse = 0.25 + 0.12 * (self.elapsed * 4.0).sin();
+                frame.fill(&Path::circle(Point::new(monster_cx, ground_y - sprite_span * 0.48), sprite_span * 0.56), Color { a: pulse, ..rgb(0xd946ef) });
             }
 
             // 5. Hero sprite + front buffs.
@@ -202,11 +207,18 @@ impl<Message> canvas::Program<Message> for BattleStage {
                     } else if self.monster_enraged {
                         monster_sprite = monster_sprite.tint(rgb(0xdc2626), 0.35);
                     }
+                    let outline = if self.monster_elite { Some(rgb(0xe879f9)) } else { None };
                     if self.defeat_visibility >= 0.99 {
-                        monster_sprite.draw(frame, monster_origin, SPRITE_PX);
+                        match outline {
+                            Some(color) => monster_sprite.draw_outlined(frame, monster_origin, SPRITE_PX, color),
+                            None => monster_sprite.draw(frame, monster_origin, SPRITE_PX),
+                        }
                     } else {
                         let mut faded = AlphaSurface { frame, alpha: self.defeat_visibility };
-                        monster_sprite.draw(&mut faded, monster_origin, SPRITE_PX);
+                        match outline {
+                            Some(color) => monster_sprite.draw_outlined(&mut faded, monster_origin, SPRITE_PX, color),
+                            None => monster_sprite.draw(&mut faded, monster_origin, SPRITE_PX),
+                        }
                     }
                 }
             }
