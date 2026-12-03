@@ -324,7 +324,9 @@ impl Game {
             Screen::Battle(battle) => battle_view(self.world.zone, &self.hero, battle, self.wins, &self.popups, self.now),
             _ => world_view(&self.hero, &self.world, &self.world_log, &self.walk, self.now),
         };
-        let page = container(content).padding(24).width(Fill).height(Fill);
+        // The world map runs right to the edges of the window; other screens get a margin.
+        let padding = if matches!(self.screen, Screen::Battle(_)) { 24 } else { 0 };
+        let page = container(content).padding(padding).width(Fill).height(Fill);
         match menu {
             Some((menu, max_width)) => stack![page, overlay(menu, max_width)].into(),
             None => page.into(),
@@ -440,37 +442,32 @@ fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String], walk: &Walk,
     } else {
         progress_bar::danger
     };
-    let mut place = column![text(world.place_name()).size(26), danger].spacing(2);
+    let mut place = column![text(world.place_name()).size(22).color(Color::WHITE), danger].spacing(2);
     if world.mired() {
         place = place.push(text("Wading through bog: monsters move twice as fast").size(12).color(Color::from_rgb8(0xc0, 0x8a, 0x4a)));
     }
     if world.scorching() {
         place = place.push(text("Scorching ash: every step burns you. The cinder road is cool.").size(12).color(Color::from_rgb8(0xf9, 0x73, 0x16)));
     }
-    let header = row![
-        place,
-        space::horizontal(),
-        column![
-            text(format!("Lv. {} · HP {}/{}", hero.level, hero.hp, hero.max_hp)).size(14),
-            progress_bar(0.0..=hero.max_hp as f32, hero.hp as f32).girth(8).length(160).style(hp_style),
-        ]
-        .spacing(4)
-        .align_x(iced::Right),
-        gold_text(hero.gold, 16),
+    let xp_needed = hero.xp_to_next_level();
+    let vitals = column![
+        row![text(format!("Lv. {} · HP {}/{}", hero.level, hero.hp, hero.max_hp)).size(14).color(Color::WHITE), gold_text(hero.gold, 14)]
+            .spacing(12),
+        progress_bar(0.0..=hero.max_hp as f32, hero.hp as f32).girth(8).length(180).style(hp_style),
+        text(format!("XP {}/{xp_needed}", hero.xp)).size(12).color(Color::WHITE),
+        progress_bar(0.0..=xp_needed as f32, hero.xp as f32).girth(6).length(180).style(progress_bar::primary),
     ]
-    .spacing(18)
-    .align_y(Center);
+    .spacing(4)
+    .align_x(iced::Right);
 
-    let minimap = container(Minimap::new(world).view()).padding(4).style(|_| container::Style {
-        background: Some(Color { a: 0.75, ..Color::from_rgb8(0x14, 0x12, 0x10) }.into()),
-        border: iced::Border { color: Color::from_rgb8(0x57, 0x52, 0x4c), width: 2.0, radius: 6.0.into() },
-        ..container::Style::default()
-    });
+    let minimap = container(Minimap::new(world).view()).padding(4).style(hud_box);
+    // The place name sits in the bottom-left corner of the map and the hero's level, HP, gold and XP in the bottom-right.
     let map = stack![
         MapView::gliding(world, sprites::hero_facing(hero, world.facing), walk.hero(world, now), walk.roamers(world, now)).view(),
         container(minimap).padding(8).width(Fill).align_right(Fill),
+        container(container(place).padding([6, 10]).style(hud_box)).padding(8).width(Fill).height(Fill).align_left(Fill).align_bottom(Fill),
+        container(container(vitals).padding([6, 10]).style(hud_box)).padding(8).width(Fill).height(Fill).align_right(Fill).align_bottom(Fill),
     ];
-    let map = container(map).width(Fill).center_x(Fill);
 
     let lines = log.iter().rev().take(WORLD_LOG_LINES_SHOWN).rev().map(|line| text(line).size(13).into());
     let log = container(Column::with_children(lines).spacing(2)).padding(10).width(Fill).style(container::bordered_box);
@@ -485,7 +482,17 @@ fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String], walk: &Walk,
     )
     .size(12);
 
-    column![header, map, log, hint].spacing(12).into()
+    let below = column![log, hint].spacing(12).padding(12);
+    column![map, below].into()
+}
+
+/// A dark, see-through box for things drawn over the map.
+fn hud_box(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Color { a: 0.75, ..Color::from_rgb8(0x14, 0x12, 0x10) }.into()),
+        border: iced::Border { color: Color::from_rgb8(0x57, 0x52, 0x4c), width: 2.0, radius: 6.0.into() },
+        ..container::Style::default()
+    }
 }
 
 // ============================================================================

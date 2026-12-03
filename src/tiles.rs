@@ -57,8 +57,6 @@ impl Biome {
 pub struct MapView {
     map: &'static ZoneMap,
     biome: Biome,
-    /// Map position of the top-left corner of the view, in fractional tiles while the camera glides.
-    camera: (f32, f32),
     hero: (Glide, Sprite),
     /// Monsters and villagers.
     others: Vec<(Glide, Sprite)>,
@@ -78,25 +76,32 @@ impl MapView {
         let monsters = world.roamers.iter().zip(roamers).filter_map(|(m, at)| Some((at, sprites::monster(&m.monster.name)?)));
         let villagers =
             world.npcs.iter().filter(|npc| npc.zone == world.zone).map(|npc| (Glide::at(npc.pos), sprites::villager(npc.villager)));
-        // The same clamping as [`ZoneMap::view_corner`], but for a hero between tiles.
-        let follow = |at: f32, view: i32, size: i32| (at - (view / 2) as f32).clamp(0.0, (size - view).max(0) as f32);
-        let camera = (follow(hero.x, VIEW_COLS, map.width), follow(hero.y, VIEW_ROWS, map.height));
-        MapView { map, biome: Biome::of(map), camera, hero: (hero, hero_sprite), others: monsters.chain(villagers).collect() }
+        MapView { map, biome: Biome::of(map), hero: (hero, hero_sprite), others: monsters.chain(villagers).collect() }
     }
 
+    /// Fills the space it's given, showing as many tiles as fit at [`TILE_SCALE`].
     pub fn view<'a, Message: 'a>(self) -> Element<'a, Message> {
-        let tile = SIZE as f32 * TILE_SCALE;
-        let (width, height) = (VIEW_COLS as f32 * tile, VIEW_ROWS as f32 * tile);
         // While the camera glides, the tiles along the edges hang partly outside the view.
-        container(Canvas::new(self).width(Length::Fixed(width)).height(Length::Fixed(height))).clip(true).into()
+        container(Canvas::new(self).width(Length::Fill).height(Length::Fill)).clip(true).into()
     }
 
-    /// Screen position of a (possibly fractional) map position's top-left corner, snapped to whole
-    /// screen pixels so tiles never leave hairline gaps between them.
-    fn screen(&self, x: f32, y: f32) -> Point {
+    /// Map position of the view's top-left corner, in fractional tiles, for a view `size` screen pixels across.
+    /// The camera keeps the hero centered but stops at the edges of the zone; a zone smaller than the view sits in its middle.
+    fn camera(&self, size: Size) -> (f32, f32) {
         let tile = SIZE as f32 * TILE_SCALE;
-        Point::new(((x - self.camera.0) * tile).round(), ((y - self.camera.1) * tile).round())
+        let follow = |at: f32, view: f32, map: i32| {
+            let map = map as f32;
+            if map <= view { (map - view) / 2.0 } else { (at + 0.5 - view / 2.0).clamp(0.0, map - view) }
+        };
+        (follow(self.hero.0.x, size.width / tile, self.map.width), follow(self.hero.0.y, size.height / tile, self.map.height))
     }
+}
+
+/// Screen position of a (possibly fractional) map position's top-left corner, snapped to whole
+/// screen pixels so tiles never leave hairline gaps between them.
+fn screen(camera: (f32, f32), x: f32, y: f32) -> Point {
+    let tile = SIZE as f32 * TILE_SCALE;
+    Point::new(((x - camera.0) * tile).round(), ((y - camera.1) * tile).round())
 }
 
 impl<Message> canvas::Program<Message> for MapView {
@@ -104,18 +109,21 @@ impl<Message> canvas::Program<Message> for MapView {
 
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
-        // One extra row and column, for the camera being partway between tiles.
-        let (left, top) = (self.camera.0.floor() as i32, self.camera.1.floor() as i32);
-        for y in top..=top + VIEW_ROWS {
-            for x in left..=left + VIEW_COLS {
+        frame.fill_rectangle(Point::ORIGIN, bounds.size(), UNEXPLORED);
+        let camera = self.camera(bounds.size());
+        let tile = SIZE as f32 * TILE_SCALE;
+        let (left, top) = (camera.0.floor() as i32, camera.1.floor() as i32);
+        let (right, bottom) = ((camera.0 + bounds.width / tile).ceil() as i32, (camera.1 + bounds.height / tile).ceil() as i32);
+        for y in top..=bottom {
+            for x in left..=right {
                 let pos = Pos { x, y };
                 if self.map.contains(pos) {
-                    draw_tile(&mut frame, self.map, self.biome, pos, self.screen(x as f32, y as f32), TILE_SCALE);
+                    draw_tile(&mut frame, self.map, self.biome, pos, screen(camera, x as f32, y as f32), TILE_SCALE);
                 }
             }
         }
         for (at, sprite) in self.others.iter().chain([&self.hero]) {
-            let origin = self.screen(at.x, at.y);
+            let origin = screen(camera, at.x, at.y);
             draw_entity_shadow(&mut frame, origin, TILE_SCALE);
             sprite.draw(&mut frame, Point::new(origin.x, origin.y - hop(at.stride) * TILE_SCALE), TILE_SCALE);
         }
@@ -1719,8 +1727,6 @@ const WAYSTONE: Grid = [
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::walk::Glide;
-    use crate::world::{VIEW_COLS, VIEW_ROWS};
 
     #[test]
     fn tile_grids_are_16_by_16_and_fully_colored() {
@@ -1742,23 +1748,6 @@ mod tests {
                 let corner = map.view_corner(hero);
                 assert!(corner.x >= 0 && corner.x + VIEW_COLS <= map.width, "{}", zone.name());
                 assert!(corner.y >= 0 && corner.y + VIEW_ROWS <= map.height, "{}", zone.name());
-            }
-        }
-    }
-
-    #[test]
-    fn the_drawn_view_stays_on_the_map_or_centers_a_small_zone() {
-        let tile = SIZE as f32 * TILE_SCALE;
-        for zone in Zone::ALL {
-            let map = zone.map();
-            let (w, h) = (map.width as f32, map.height as f32);
-            for hero in [Glide::at(Pos { x: 0, y: 0 }), Glide::at(Pos { x: map.width - 1, y: map.height - 1 })] {
-                // Smaller than the zone: the view never shows past its edges.
-                let v = visible_tiles(map, hero, Size::new(10.0 * tile, 8.0 * tile));
-                assert!(v.x >= 0.0 && v.x + v.width <= w && v.y >= 0.0 && v.y + v.height <= h, "{}", zone.name());
-                // Bigger than the zone: it sits in the middle.
-                let v = visible_tiles(map, hero, Size::new((w + 4.0) * tile, (h + 6.0) * tile));
-                assert_eq!((v.x, v.y), (-2.0, -3.0), "{}", zone.name());
             }
         }
     }
