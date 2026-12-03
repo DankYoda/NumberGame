@@ -74,6 +74,7 @@ struct MapActor {
     mood: RoamerMood,
     elite: bool,
     ethereal: bool,
+    footed: bool,
     phase: f32,
 }
 
@@ -135,6 +136,8 @@ impl MapView {
                 mood: m.mood,
                 elite: m.monster.elite,
                 ethereal: m.monster.has(Quirk::Ethereal),
+                footed: !matches!(m.monster.species, "Bog Wraith" | "Marsh Leech" | "Ice Wyrm" | "Siren" | "Sandworm" | "Starspawn")
+                    && m.monster.species != crate::monster::HEART,
                 phase: (m.id as f32 * 1.37) % 6.28,
             })
         });
@@ -145,6 +148,7 @@ impl MapView {
                 mood: RoamerMood::Idle,
                 elite: false,
                 ethereal: false,
+                footed: false,
                 phase: 0.7,
             })
         });
@@ -154,6 +158,7 @@ impl MapView {
             mood: RoamerMood::Idle,
             elite: false,
             ethereal: false,
+            footed: false,
             phase: ((npc.pos.x * 3 + npc.pos.y * 5) as f32 * 0.7) % 6.28,
         });
         MapView {
@@ -296,6 +301,8 @@ impl<Message> canvas::Program<Message> for MapView {
                     let origin = screen(camera, scale, actor.at.x, actor.at.y);
                     let lift = entity_lift(actor.at.stride, self.elapsed, actor.phase, actor.ethereal);
                     let draw_at = Point::new(origin.x, (origin.y - lift * scale).round());
+                    let stepping = actor.footed && actor.at.stride.is_some_and(|t| (0.12..0.88).contains(&t));
+                    let sprite = if stepping { actor.sprite.walk_pose(actor.at.left_foot) } else { actor.sprite };
                     if actor.elite {
                         let center = Point::new(origin.x + 8.0 * scale, origin.y + 9.0 * scale);
                         let pulse = 0.22 + 0.08 * (self.elapsed * 4.0 + actor.phase).sin();
@@ -303,7 +310,7 @@ impl<Message> canvas::Program<Message> for MapView {
                     }
                     draw_entity_shadow(&mut frame, origin, scale);
                     if actor.elite {
-                        actor.sprite.draw_outlined(&mut frame, draw_at, scale, rgb(0xe879f9));
+                        sprite.draw_outlined(&mut frame, draw_at, scale, rgb(0xe879f9));
                         let orbit = self.elapsed * 3.2 + actor.phase;
                         let sx1 = 8.0 + orbit.cos() * 7.0;
                         let sy1 = 5.0 + orbit.sin() * 3.0;
@@ -313,7 +320,7 @@ impl<Message> canvas::Program<Message> for MapView {
                         frame.fill_rectangle(Point::new(draw_at.x + sx1 * scale, draw_at.y + sy1 * scale), Size::new(1.8 * scale, 1.8 * scale), sparkle);
                         frame.fill_rectangle(Point::new(draw_at.x + sx2 * scale, draw_at.y + sy2 * scale), Size::new(1.4 * scale, 1.4 * scale), rgb(0xf5d0fe));
                     } else {
-                        actor.sprite.draw(&mut frame, draw_at, scale);
+                        sprite.draw(&mut frame, draw_at, scale);
                     }
                 }
                 DrawEntry::Hero => {
@@ -325,6 +332,8 @@ impl<Message> canvas::Program<Message> for MapView {
                         }
                     }
                     let lift = entity_lift(at.stride, self.elapsed, 0.0, false);
+                    let stepping = at.stride.is_some_and(|t| (0.12..0.88).contains(&t));
+                    let sprite = if stepping { sprite.walk_pose(at.left_foot) } else { *sprite };
                     draw_entity_shadow(&mut frame, origin, scale);
                     sprite.draw(&mut frame, Point::new(origin.x, (origin.y - lift * scale).round()), scale);
                 }

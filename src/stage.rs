@@ -188,8 +188,18 @@ impl<Message> canvas::Program<Message> for BattleStage {
                 frame.fill(&Path::circle(Point::new(monster_cx, ground_y - sprite_span * 0.48), sprite_span * 0.56), Color { a: pulse, ..rgb(0xd946ef) });
             }
 
-            // 5. Hero sprite + front buffs.
+            // 5. Hero sprite + dynamic battle pose (attack lean, braced crouch, or stride) + front buffs.
+            let moving_distance = (self.display_distance - self.distance as f32).abs() > 0.08;
             let mut hero_sprite = self.hero_sprite;
+            if hero_alive {
+                if self.hero_lunge > 2.0 {
+                    hero_sprite = hero_sprite.attack_pose(true);
+                } else if moving_distance {
+                    hero_sprite = hero_sprite.walk_pose(((self.elapsed * 12.0) as u32).is_multiple_of(2));
+                } else if self.hero_braced {
+                    hero_sprite = hero_sprite.guard_pose();
+                }
+            }
             if self.hero_flashing {
                 hero_sprite = hero_sprite.tint(Color::WHITE, 0.85);
             } else if !hero_alive {
@@ -205,9 +215,16 @@ impl<Message> canvas::Program<Message> for BattleStage {
                 }
             }
 
-            // 6. Monster sprite + status/telegraph cues.
+            // 6. Monster sprite + dynamic lunge/stride pose + status/telegraph cues.
             if let Some(mut monster_sprite) = self.monster_sprite {
                 if self.defeat_visibility > 0.02 {
+                    if monster_alive {
+                        if self.monster_lunge < -2.0 {
+                            monster_sprite = monster_sprite.attack_pose(false);
+                        } else if moving_distance && self.monster_quirk != Quirk::Ethereal {
+                            monster_sprite = monster_sprite.walk_pose(((self.elapsed * 12.0) as u32).is_multiple_of(2));
+                        }
+                    }
                     if self.monster_flashing {
                         monster_sprite = monster_sprite.tint(Color::WHITE, 0.85);
                     } else if self.monster_enraged {

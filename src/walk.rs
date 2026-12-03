@@ -38,11 +38,13 @@ pub struct Glide {
     pub y: f32,
     /// How far through a walking step, from 0 to 1, for the little hop. `None` when sliding or standing.
     pub stride: Option<f32>,
+    /// Alternates left/right foot between consecutive steps for 2-frame walk animation.
+    pub left_foot: bool,
 }
 
 impl Glide {
     pub fn at(pos: Pos) -> Self {
-        Glide { x: pos.x as f32, y: pos.y as f32, stride: None }
+        Glide { x: pos.x as f32, y: pos.y as f32, stride: None, left_foot: false }
     }
 }
 
@@ -52,11 +54,12 @@ struct RoamerGlide {
     to: Pos,
     started: Instant,
     duration: Duration,
+    left_foot: bool,
 }
 
 impl RoamerGlide {
     fn stationary(pos: Pos, now: Instant) -> Self {
-        RoamerGlide { from: pos, to: pos, started: now, duration: Duration::ZERO }
+        RoamerGlide { from: pos, to: pos, started: now, duration: Duration::ZERO, left_foot: false }
     }
 
     fn moving(&self, now: Instant) -> bool {
@@ -70,12 +73,14 @@ impl RoamerGlide {
             (now.saturating_duration_since(self.started).as_secs_f32() / self.duration.as_secs_f32()).min(1.0)
         };
         let stride = (self.from != self.to && t < 1.0).then_some(t);
-        glide(self.from, self.to, t, stride)
+        glide(self.from, self.to, t, stride, self.left_foot)
     }
 }
 
 pub struct Walk {
     hero_from: Pos,
+    /// Alternates left/right foot on each hero step.
+    hero_left_foot: bool,
     /// Each roamer's independent glide state, keyed by [`crate::world::Roamer::id`].
     roamers: HashMap<u64, RoamerGlide>,
     started: Instant,
@@ -102,6 +107,7 @@ impl Walk {
         let roamers = world.roamers.iter().map(|r| (r.id, RoamerGlide::stationary(r.pos, now))).collect();
         Walk {
             hero_from: world.hero,
+            hero_left_foot: false,
             roamers,
             started: now,
             duration: Duration::ZERO,
@@ -227,6 +233,7 @@ impl Walk {
             return;
         }
         self.hero_from = hero_from;
+        self.hero_left_foot = !self.hero_left_foot;
         self.sliding = tiles > 1;
         let can_sprint = !self.sliding && self.shift_held && !self.exhausted && self.sprint_energy >= SPRINT_STEP_COST;
         if can_sprint {
@@ -268,6 +275,7 @@ impl Walk {
                         entry.to = roamer.pos;
                         entry.started = now;
                         entry.duration = Duration::from_millis(roamer.glide_ms() as u64);
+                        entry.left_foot = !entry.left_foot;
                     } else {
                         *entry = RoamerGlide::stationary(roamer.pos, now);
                     }
@@ -298,7 +306,7 @@ impl Walk {
     pub fn hero(&self, world: &World, now: Instant) -> Glide {
         let t = self.progress(now);
         let stride = (!self.sliding && t < 1.0).then_some(t);
-        glide(self.hero_from, world.hero, t, stride)
+        glide(self.hero_from, world.hero, t, stride, self.hero_left_foot)
     }
 
     /// Where to draw each of [`World::roamers`], in the same order.
@@ -316,11 +324,12 @@ impl Walk {
 }
 
 /// Moves at an even pace, so steps taken back to back join into one smooth walk.
-fn glide(from: Pos, to: Pos, t: f32, stride: Option<f32>) -> Glide {
+fn glide(from: Pos, to: Pos, t: f32, stride: Option<f32>, left_foot: bool) -> Glide {
     Glide {
         x: from.x as f32 + (to.x - from.x) as f32 * t,
         y: from.y as f32 + (to.y - from.y) as f32 * t,
         stride,
+        left_foot: stride.is_some() && left_foot,
     }
 }
 
@@ -332,9 +341,9 @@ mod tests {
     fn gliding_goes_from_the_old_tile_to_the_new_one() {
         let from = Pos { x: 3, y: 5 };
         let to = Pos { x: 4, y: 5 };
-        assert_eq!(glide(from, to, 0.0, None), Glide { x: 3.0, y: 5.0, stride: None });
-        assert_eq!(glide(from, to, 0.5, None), Glide { x: 3.5, y: 5.0, stride: None });
-        assert_eq!(glide(from, to, 1.0, None), Glide::at(to));
+        assert_eq!(glide(from, to, 0.0, None, false), Glide { x: 3.0, y: 5.0, stride: None, left_foot: false });
+        assert_eq!(glide(from, to, 0.5, None, false), Glide { x: 3.5, y: 5.0, stride: None, left_foot: false });
+        assert_eq!(glide(from, to, 1.0, None, false), Glide::at(to));
     }
 
     #[test]

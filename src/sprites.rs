@@ -10,7 +10,7 @@ use iced::mouse;
 use iced::widget::canvas::{self, Canvas};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
 
-use crate::gear::{Armor, Weapon};
+use crate::gear::{Armor, Rarity, Weapon};
 use crate::hero::{Blessing, Gender, Hero};
 use crate::ui::rarity_color;
 use crate::world::{Dir, Villager};
@@ -88,6 +88,47 @@ impl Sprite {
         self
     }
 
+    /// Alternating 2-frame walking stride: lifts either the left or right foot pixels by 1px so
+    /// walking heroes and roaming monsters visibly step as they glide between tiles.
+    pub fn walk_pose(&self, left_foot: bool) -> Self {
+        let mut out = *self;
+        let xs = if left_foot { 0..SIZE / 2 } else { SIZE / 2..SIZE };
+        for x in xs {
+            for y in 12..SIZE - 1 {
+                out.pixels[y][x] = self.pixels[y + 1][x];
+            }
+            out.pixels[SIZE - 1][x] = None;
+        }
+        out
+    }
+
+    /// Dynamic forward-leaning attack pose for battle lunges (`facing_right = true` for the hero).
+    pub fn attack_pose(&self, facing_right: bool) -> Self {
+        let mut out = *self;
+        for y in 0..12 {
+            for x in 0..SIZE {
+                let src = if facing_right { x.checked_sub(1) } else { (x + 1 < SIZE).then_some(x + 1) };
+                out.pixels[y][x] = src.and_then(|sx| self.pixels[y][sx]);
+            }
+        }
+        out
+    }
+
+    /// Planted low combat crouch used when the hero is Braced on the battle stage.
+    pub fn guard_pose(&self) -> Self {
+        let mut out = Sprite::blank();
+        for y in 1..SIZE {
+            out.pixels[y] = self.pixels[y - 1];
+        }
+        // Keep the boots firmly planted on the bottom row.
+        for x in 0..SIZE {
+            if self.pixels[SIZE - 1][x].is_some() {
+                out.pixels[SIZE - 1][x] = self.pixels[SIZE - 1][x];
+            }
+        }
+        out
+    }
+
     fn has_pixel(&self, x: i32, y: i32) -> bool {
         (0..SIZE as i32).contains(&x)
             && (0..SIZE as i32).contains(&y)
@@ -101,26 +142,87 @@ impl Sprite {
                 .any(|(dx, dy)| self.has_pixel(x + dx, y + dy))
     }
 
+    /// Computes a selective colored outline ("sel-out") for an outline pixel at `(x, y)` by
+    /// darkening the average color of its adjacent sprite pixels toward cool midnight.
+    fn outline_color_at(&self, x: i32, y: i32) -> Color {
+        let mut r = 0.0f32;
+        let mut g = 0.0f32;
+        let mut b = 0.0f32;
+        let mut count = 0.0f32;
+        for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+            let (nx, ny) = (x + dx, y + dy);
+            if (0..SIZE as i32).contains(&nx) && (0..SIZE as i32).contains(&ny) {
+                if let Some(c) = self.pixels[ny as usize][nx as usize] {
+                    r += c.r;
+                    g += c.g;
+                    b += c.b;
+                    count += 1.0;
+                }
+            }
+        }
+        if count == 0.0 {
+            return OUTLINE;
+        }
+        r /= count;
+        g /= count;
+        b /= count;
+        // Deepen to ~26% brightness and nudge slightly toward cool shadow so every sprite pops cleanly.
+        Color::from_rgb(
+            (r * 0.24 + OUTLINE.r * 0.45).min(1.0),
+            (g * 0.22 + OUTLINE.g * 0.45).min(1.0),
+            (b * 0.28 + OUTLINE.b * 0.45).min(1.0),
+        )
+    }
+
+    /// Subtle directional volume shading: top edges catch warm sky light; undersides cool-shade.
+    fn shade_pixel(&self, x: usize, y: usize, color: Color) -> Color {
+        let above_empty = y == 0 || self.pixels[y - 1][x].is_none();
+        let below_empty = y + 1 >= SIZE || self.pixels[y + 1][x].is_none();
+        if above_empty && !below_empty {
+            // Subtle warm top rim light.
+            Color::from_rgb(
+                (color.r + (1.0 - color.r) * 0.11).min(1.0),
+                (color.g + (0.97 - color.g) * 0.09).min(1.0),
+                (color.b + (0.88 - color.b) * 0.05).min(1.0),
+            )
+        } else if below_empty && !above_empty {
+            // Subtle cool underside shadow.
+            Color::from_rgb(
+                (color.r * 0.86).max(0.0),
+                (color.g * 0.85).max(0.0),
+                (color.b * 0.90).max(0.0),
+            )
+        } else {
+            color
+        }
+    }
+
     /// Paints the sprite onto `surface` with its top-left corner at `origin`, `px` screen pixels
-    /// per sprite pixel, surrounded by a 1-sprite-pixel dark outline for contrast.
+    /// per sprite pixel, using selective colored outlines and subtle directional volume shading.
     pub fn draw(&self, surface: &mut dyn Surface, origin: Point, px: f32) {
-        self.draw_outlined(surface, origin, px, OUTLINE);
+        self.draw_inner(surface, origin, px, None);
     }
 
     /// Paints the sprite surrounded by a 1-sprite-pixel outline in `outline` (used for Rare Elites).
     pub fn draw_outlined(&self, surface: &mut dyn Surface, origin: Point, px: f32, outline: Color) {
+        self.draw_inner(surface, origin, px, Some(outline));
+    }
+
+    fn draw_inner(&self, surface: &mut dyn Surface, origin: Point, px: f32, fixed_outline: Option<Color>) {
         let size = Size::new(px, px);
         for y in -1..=SIZE as i32 {
             for x in -1..=SIZE as i32 {
                 if self.is_outline(x, y) {
-                    surface.fill(Point::new(origin.x + x as f32 * px, origin.y + y as f32 * px), size, outline);
+                    let color = fixed_outline.unwrap_or_else(|| self.outline_color_at(x, y));
+                    surface.fill(Point::new(origin.x + x as f32 * px, origin.y + y as f32 * px), size, color);
                 }
             }
         }
         for (y, row) in self.pixels.iter().enumerate() {
             for (x, pixel) in row.iter().enumerate() {
                 if let Some(color) = pixel {
-                    surface.fill(Point::new(origin.x + x as f32 * px, origin.y + y as f32 * px), size, *color);
+                    let shaded = self.shade_pixel(x, y, *color);
+                    surface.fill(Point::new(origin.x + x as f32 * px, origin.y + y as f32 * px), size, shaded);
                 }
             }
         }
@@ -296,6 +398,14 @@ fn hero_body_layer(gender: Gender, view: View) -> (&'static Grid, Legend) {
 fn hero_view(hero: &Hero, view: View) -> Sprite {
     let (body, legend) = hero_body_layer(hero.gender, view);
     let mut sprite = Sprite::blank();
+    let cloak = hero.armor.as_ref().filter(|a| a.rarity >= Rarity::Rare).map(|a| rarity_color(a.rarity));
+    // Rare+ armor grants a flowing adventurer's cloak (drawn behind the hero on Side/Front views).
+    if let Some(trim) = cloak {
+        if view != View::Back {
+            let grid = if view == View::Side { &CLOAK_SIDE } else { &CLOAK_FRONT };
+            sprite = sprite.paint(grid, CLOAK_LEGEND, trim);
+        }
+    }
     // Seen from behind, the weapon is held in front of the hero, so the body covers it.
     let weapon = hero.weapon.as_ref().map(|weapon| (weapon_layer(weapon), rarity_color(weapon.rarity)));
     if view == View::Back {
@@ -307,6 +417,11 @@ fn hero_view(hero: &Hero, view: View) -> Sprite {
     if let Some(armor) = &hero.armor {
         let (grid, legend) = armor_layer(armor, hero.gender);
         sprite = sprite.paint(grid, legend, rarity_color(armor.rarity));
+    }
+    if let Some(trim) = cloak {
+        if view == View::Back {
+            sprite = sprite.paint(&CLOAK_BACK, CLOAK_LEGEND, trim);
+        }
     }
     if hero.gender == Gender::Female && view == View::Back {
         sprite = sprite.paint(&HERO_FEMALE_BACK_HAIR, HERO_FEMALE_LEGEND, Color::BLACK);
@@ -359,85 +474,94 @@ fn weapon_layer(weapon: &Weapon) -> &'static Grid {
 }
 
 const HERO_LEGEND: Legend = &[
-    ('h', rgb(0x52321b)), // short dark brown hair
+    ('h', rgb(0x52321b)), // dark brown hair
+    ('H', rgb(0x7c4f2b)), // warm hair highlight
     ('s', rgb(0xf1c27d)), // skin
+    ('S', rgb(0xd49b5c)), // skin shade
     ('e', rgb(0x1f2937)), // eye
+    ('l', rgb(0x4a82bd)), // tunic highlight
     ('c', rgb(0x2f649e)), // blue tunic
-    ('C', rgb(0x234c78)), // tunic shading
+    ('C', rgb(0x1e436b)), // tunic shading
     ('b', rgb(0x5c3a1e)), // belt
+    ('g', rgb(0xfacc15)), // belt buckle
     ('p', rgb(0x3f4956)), // trousers
-    ('k', rgb(0x3b2614)), // heavy boots
+    ('P', rgb(0x2b3340)), // trouser shade
+    ('k', rgb(0x472d18)), // leather boots
+    ('K', rgb(0x2e1b0d)), // boot sole
 ];
 
 #[rustfmt::skip]
 const HERO_BODY: Grid = [
     "................",
-    ".....hhhh.......",
-    "....hhhhhh......",
+    ".....hHHh.......",
+    "....hHHhhh......",
     "....hssssh......",
     "....hssses......",
     "....hsssss......",
-    "....ssssss......",
-    ".....ssss.......",
-    "...cccccccc.....",
+    "....ssSSss......",
+    ".....sSSs.......",
+    "...clllllcc.....",
     "..scCccccCcs....",
-    "...sccccccs.....",
-    "....bbbbbb......",
-    "....pppppp......",
-    "....pp..pp......",
-    "....pp..pp......",
-    "...kkk..kkk.....",
+    "...sCccccCs.....",
+    "....bbggbb......",
+    "....ppPPpp......",
+    "....pP..pP......",
+    "....pP..pP......",
+    "...kkK..kkK.....",
 ];
 
 #[rustfmt::skip]
 const HERO_FRONT: Grid = [
     "................",
-    ".....hhhh.......",
-    "....hhhhhh......",
+    ".....hHHh.......",
+    "....hHHHHh......",
     "....hssssh......",
     "....hssssh......",
     "....hesseh......",
-    "....ssssss......",
-    ".....ssss.......",
-    "...cccccccc.....",
+    "....sSSSSs......",
+    ".....sSSs.......",
+    "...clllllcc.....",
     "..scCccccCcs....",
-    "..s.cccccc.s....",
-    "....bbbbbb......",
-    "....pppppp......",
-    "....pp..pp......",
-    "....pp..pp......",
-    "...kkk..kkk.....",
+    "..s.CccccC.s....",
+    "....bbggbb......",
+    "....ppPPpp......",
+    "....pP..pP......",
+    "....pP..pP......",
+    "...kkK..kkK.....",
 ];
 
 #[rustfmt::skip]
 const HERO_BACK: Grid = [
     "................",
+    ".....hHHh.......",
+    "....hHHHHh......",
+    "....hhhhhh......",
+    "....hhhhhh......",
+    "....hhhhhh......",
     ".....hhhh.......",
-    "....hhhhhh......",
-    "....hhhhhh......",
-    "....hhhhhh......",
-    "....hhhhhh......",
-    ".....hhhh.......",
-    ".....ssss.......",
-    "...cccccccc.....",
-    "..sccccccccs....",
-    "..s.cccccc.s....",
+    ".....sSSs.......",
+    "...clllllcc.....",
+    "..scCccccCcs....",
+    "..s.CccccC.s....",
     "....bbbbbb......",
-    "....pppppp......",
-    "....pp..pp......",
-    "....pp..pp......",
-    "...kkk..kkk.....",
+    "....ppPPpp......",
+    "....pP..pP......",
+    "....pP..pP......",
+    "...kkK..kkK.....",
 ];
 
 const HERO_FEMALE_LEGEND: Legend = &[
     ('h', rgb(0xd9a826)), // golden blonde hair
     ('H', rgb(0xfde047)), // hair highlight
     ('s', rgb(0xf5caa0)), // skin
+    ('S', rgb(0xd9a273)), // skin shade
     ('r', rgb(0xe58a8a)), // rosy cheek
     ('e', rgb(0x1f2937)), // eye
     ('c', rgb(0xa83256)), // rose-crimson tunic
     ('C', rgb(0xd45d7e)), // tunic highlight / pleats
+    ('d', rgb(0x7c203d)), // tunic shadow
     ('b', rgb(0x6b3e1f)), // slender belt
+    ('g', rgb(0xfacc15)), // belt clasp
     ('p', rgb(0x374151)), // leggings
     ('k', rgb(0x4a2c18)), // boots
 ];
@@ -446,18 +570,18 @@ const HERO_FEMALE_LEGEND: Legend = &[
 const HERO_FEMALE_BODY: Grid = [
     "................",
     "................",
-    "....hhhhh.......",
+    "....hHHHh.......",
     "...hHHhhhh......",
     "..hhhssses......",
     "..hhhssrs.......",
-    ".hhhh.ss........",
-    ".hhh..ss........",
-    ".hh..cccc.......",
-    ".h...cCcccs.....",
-    ".....bbbb.......",
-    "....cccccc......",
-    "...cccccccc.....",
-    "...cCccccCc.....",
+    ".hhhh.sS........",
+    ".hhh..sS........",
+    ".hh..cCcc.......",
+    ".h...cCccds.....",
+    ".....bggb.......",
+    "....cCcccd......",
+    "...cCcccccd.....",
+    "...dCccccCd.....",
     ".....p..p.......",
     "....kk..kk......",
 ];
@@ -466,18 +590,18 @@ const HERO_FEMALE_BODY: Grid = [
 const HERO_FEMALE_FRONT: Grid = [
     "................",
     "................",
-    "....hhhhhh......",
+    "....hHHHHh......",
     "...hhHHHHhh.....",
     "..hhhsssshhh....",
     "..hhhessehhh....",
     "..hhhrssrhhh....",
-    "..hhh.ss.hhh....",
-    "..hh.cssc.hh....",
+    "..hhh.sS.hhh....",
+    "..hh.cSSc.hh....",
     "..h.sCccCs.h....",
-    "....sbbbbs......",
-    "....cccccc......",
-    "...cccccccc.....",
-    "...cCccccCc.....",
+    "....sbggbs......",
+    "....cCcccd......",
+    "...cCcccccd.....",
+    "...dCccccCd.....",
     ".....p..p.......",
     "....kk..kk......",
 ];
@@ -486,7 +610,7 @@ const HERO_FEMALE_FRONT: Grid = [
 const HERO_FEMALE_BACK: Grid = [
     "................",
     "................",
-    "....hhhhhh......",
+    "....hHHHHh......",
     "...hhHHHHhh.....",
     "..hhhhhhhhhh....",
     "..hhhhhhhhhh....",
@@ -495,9 +619,9 @@ const HERO_FEMALE_BACK: Grid = [
     "..hhhhhhhhhh....",
     "..h.hhhhhh.h....",
     "....shhhhs......",
-    "....cccccc......",
-    "...cccccccc.....",
-    "...cCccccCc.....",
+    "....cCcccd......",
+    "...cCcccccd.....",
+    "...dCccccCd.....",
     ".....p..p.......",
     "....kk..kk......",
 ];
@@ -506,7 +630,7 @@ const HERO_FEMALE_BACK: Grid = [
 const HERO_FEMALE_BACK_HAIR: Grid = [
     "................",
     "................",
-    "....hhhhhh......",
+    "....hHHHHh......",
     "...hhHHHHhh.....",
     "..hhhhhhhhhh....",
     "..hhhhhhhhhh....",
@@ -522,9 +646,75 @@ const HERO_FEMALE_BACK_HAIR: Grid = [
     "................",
 ];
 
-const LEATHER: Legend = &[('a', rgb(0x8b5a2b)), ('d', rgb(0x5c3a1e))];
-const CHAIN: Legend = &[('a', rgb(0x9ca3af)), ('d', rgb(0x6b7280))];
-const PLATE: Legend = &[('a', rgb(0xcbd5e1)), ('d', rgb(0x64748b))];
+/// Flowing adventurer's cloak granted by Rare, Legendary, and Mythic armor.
+const CLOAK_LEGEND: Legend = &[
+    ('k', rgb(0x27202e)), // dark cloak fold
+    ('g', rgb(0xfacc15)), // cloak clasp
+];
+
+#[rustfmt::skip]
+const CLOAK_SIDE: Grid = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "..g*............",
+    ".k**............",
+    ".k***...........",
+    "k***............",
+    "k***............",
+    "k**.............",
+    ".k..............",
+    "................",
+];
+
+#[rustfmt::skip]
+const CLOAK_FRONT: Grid = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "..g........g....",
+    ".k*........*k...",
+    ".k*........*k...",
+    ".k*........*k...",
+    ".k*........*k...",
+    "..k........k....",
+    "................",
+    "................",
+];
+
+#[rustfmt::skip]
+const CLOAK_BACK: Grid = [
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "................",
+    "...g******g.....",
+    "..k********k....",
+    "..k**k**k**k....",
+    "..k********k....",
+    "..k**k**k**k....",
+    "...k******k.....",
+    "................",
+    "................",
+];
+
+const LEATHER: Legend = &[('h', rgb(0xb87d44)), ('a', rgb(0x8b5a2b)), ('d', rgb(0x5c3a1e))];
+const CHAIN: Legend = &[('h', rgb(0xd1d5db)), ('a', rgb(0x9ca3af)), ('d', rgb(0x5b6472))];
+const PLATE: Legend = &[('h', rgb(0xf8fafc)), ('a', rgb(0xcbd5e1)), ('d', rgb(0x5e6e84))];
 
 #[rustfmt::skip]
 const ARMOR_LIGHT: Grid = [
@@ -536,9 +726,9 @@ const ARMOR_LIGHT: Grid = [
     "................",
     "................",
     "................",
-    "...aaaaaaaa.....",
+    "...hhaaaahh.....",
     "...aadaadaa.....",
-    "....aaaaaa......",
+    "....aaddaa......",
     "....******......",
     "................",
     "................",
@@ -556,10 +746,10 @@ const ARMOR_LIGHT_FEMALE: Grid = [
     "................",
     "................",
     "................",
-    ".....aaaa.......",
+    ".....hhaa.......",
     ".....adda.......",
     ".....****.......",
-    "....aaaaaa......",
+    "....haaaad......",
     "................",
     "................",
     "................",
@@ -576,10 +766,10 @@ const ARMOR_MEDIUM_FEMALE: Grid = [
     "................",
     "................",
     "................",
-    "....aaaaaa......",
+    "....hhaaah......",
     ".....adad.......",
     ".....****.......",
-    "....aaaaaa......",
+    "....haaaad......",
     "...adadadad.....",
     "................",
     "................",
@@ -595,11 +785,11 @@ const ARMOR_HEAVY_FEMALE: Grid = [
     "................",
     "................",
     "................",
-    "....d....d......",
-    "...daaaaaad.....",
-    "....da**ad......",
+    "....h....h......",
+    "...dhaaaahd.....",
+    "....ha**ad......",
     ".....****.......",
-    "....aaaaaa......",
+    "....haaaad......",
     "...daaaaaad.....",
     "................",
     "................",
@@ -616,11 +806,11 @@ const ARMOR_MEDIUM: Grid = [
     "................",
     "................",
     "................",
-    "...aaaaaaaa.....",
+    "...hhaaaahh.....",
     "...adadadad.....",
     "...dadadada.....",
     "....******......",
-    "....aaaaaa......",
+    "....haaaad......",
     "................",
     "................",
     "................",
@@ -635,12 +825,12 @@ const ARMOR_HEAVY: Grid = [
     "................",
     "................",
     "................",
-    "...dd....dd.....",
-    "..ddaaaaaadd....",
-    "...daa*aaad.....",
+    "...hh....hh.....",
+    "..dhaaaaahd.....",
+    "...haa*aaad.....",
     "...daaaaaad.....",
     "....******......",
-    "....aaaaaa......",
+    "....haaaad......",
     "....aa..aa......",
     "................",
     "................",
@@ -650,7 +840,7 @@ const ARMOR_HEAVY: Grid = [
 const HELMET_LIGHT: Grid = [
     "................",
     "................",
-    ".....aaaa.......",
+    ".....hhaa.......",
     "....******......",
     "................",
     "................",
@@ -669,11 +859,11 @@ const HELMET_LIGHT: Grid = [
 #[rustfmt::skip]
 const HELMET_MEDIUM: Grid = [
     "................",
-    ".....aaaa.......",
-    "....aaaaaa......",
+    ".....hhaa.......",
+    "....hhaaaa......",
     "....******......",
-    "....a...........",
-    "....a...........",
+    "....d...........",
+    "....d...........",
     "................",
     "................",
     "................",
@@ -689,12 +879,12 @@ const HELMET_MEDIUM: Grid = [
 #[rustfmt::skip]
 const HELMET_HEAVY: Grid = [
     "................",
-    ".....aaaa.......",
-    "....aaaaaa......",
-    "....aaaaaa......",
+    ".....hhaa.......",
+    "....hhaaaa......",
+    "....haaaad......",
     "....aaaadd......",
-    "....a****a......",
-    ".....aaaa.......",
+    "....a****d......",
+    ".....aaad.......",
     "................",
     "................",
     "................",
@@ -709,11 +899,11 @@ const HELMET_HEAVY: Grid = [
 #[rustfmt::skip]
 const HELMET_MEDIUM_FRONT: Grid = [
     "................",
-    ".....aaaa.......",
-    "....aaaaaa......",
+    ".....hhaa.......",
+    "....hhaaaa......",
     "....******......",
-    "....a....a......",
-    "....a....a......",
+    "....a....d......",
+    "....a....d......",
     "................",
     "................",
     "................",
@@ -729,11 +919,11 @@ const HELMET_MEDIUM_FRONT: Grid = [
 #[rustfmt::skip]
 const HELMET_MEDIUM_BACK: Grid = [
     "................",
-    ".....aaaa.......",
-    "....aaaaaa......",
+    ".....hhaa.......",
+    "....hhaaaa......",
     "....******......",
-    "....aaaaaa......",
-    "....aaaaaa......",
+    "....aaaaad......",
+    "....aaaadd......",
     "................",
     "................",
     "................",
@@ -749,12 +939,12 @@ const HELMET_MEDIUM_BACK: Grid = [
 #[rustfmt::skip]
 const HELMET_HEAVY_FRONT: Grid = [
     "................",
-    ".....aaaa.......",
-    "....aaaaaa......",
-    "....aaaaaa......",
+    ".....hhaa.......",
+    "....hhaaaa......",
+    "....haaaad......",
     "....adddda......",
-    "....a****a......",
-    ".....aaaa.......",
+    "....a****d......",
+    ".....aaad.......",
     "................",
     "................",
     "................",
@@ -769,12 +959,12 @@ const HELMET_HEAVY_FRONT: Grid = [
 #[rustfmt::skip]
 const HELMET_HEAVY_BACK: Grid = [
     "................",
-    ".....aaaa.......",
-    "....aaaaaa......",
-    "....aaaaaa......",
-    "....aaaaaa......",
-    "....a****a......",
-    ".....aaaa.......",
+    ".....hhaa.......",
+    "....hhaaaa......",
+    "....haaaad......",
+    "....aaaaad......",
+    "....a****d......",
+    ".....aaad.......",
     "................",
     "................",
     "................",
@@ -787,9 +977,13 @@ const HELMET_HEAVY_BACK: Grid = [
 ];
 
 const WEAPON_LEGEND: Legend = &[
-    ('m', rgb(0xd1d5db)), // metal
+    ('M', rgb(0xf8fafc)), // bright steel edge
+    ('m', rgb(0xcbd5e1)), // steel body
+    ('d', rgb(0x64748b)), // shaded steel fuller
     ('g', rgb(0xd4a017)), // gold guard
+    ('G', rgb(0xfef08a)), // gold highlight
     ('w', rgb(0x8b5a2b)), // wood / grip
+    ('W', rgb(0xb87d44)), // warm wood highlight
     ('s', rgb(0xe5e7eb)), // bowstring
 ];
 
@@ -798,12 +992,12 @@ const SWORD: Grid = [
     "................",
     "................",
     "................",
+    "...........M....",
+    "...........M....",
     "...........m....",
     "...........m....",
-    "...........m....",
-    "...........m....",
-    "...........m....",
-    "..........ggg...",
+    "...........d....",
+    "..........Ggg...",
     "...........w....",
     "...........*....",
     "................",
@@ -821,9 +1015,9 @@ const DAGGER: Grid = [
     "................",
     "................",
     "................",
+    "...........M....",
     "...........m....",
-    "...........m....",
-    "..........ggg...",
+    "..........Ggg...",
     "...........w....",
     "...........*....",
     "................",
@@ -835,15 +1029,15 @@ const DAGGER: Grid = [
 
 #[rustfmt::skip]
 const GREATSWORD: Grid = [
-    "...........mm...",
-    "...........mm...",
-    "...........mm...",
-    "...........mm...",
-    "...........mm...",
-    "...........mm...",
-    "...........mm...",
-    "..........gggg..",
-    "...........w....",
+    "...........Mm...",
+    "...........Mm...",
+    "...........Mm...",
+    "...........md...",
+    "...........Mm...",
+    "...........md...",
+    "...........md...",
+    "..........Gggg..",
+    "...........W....",
     "...........w....",
     "...........*....",
     "................",
@@ -858,9 +1052,9 @@ const WARHAMMER: Grid = [
     "................",
     "................",
     "................",
-    "..........mmmm..",
-    "..........m*mm..",
-    "...........w....",
+    "..........MMmm..",
+    "..........m*dd..",
+    "...........W....",
     "...........w....",
     "...........w....",
     "...........w....",
@@ -876,10 +1070,10 @@ const WARHAMMER: Grid = [
 #[rustfmt::skip]
 const GREATHAMMER: Grid = [
     "................",
-    ".........mmmmm..",
-    ".........mm*mm..",
-    ".........mmmmm..",
-    "...........w....",
+    ".........MMMmm..",
+    ".........mm*md..",
+    ".........mdddd..",
+    "...........W....",
     "...........w....",
     "...........w....",
     "...........w....",
@@ -900,8 +1094,8 @@ const SHORTBOW: Grid = [
     "................",
     "................",
     "................",
-    "...........ww...",
-    "...........s.w..",
+    "...........Ww...",
+    "...........s.W..",
     "...........s..w.",
     "...........s..*.",
     "...........s..w.",
@@ -917,10 +1111,10 @@ const SHORTBOW: Grid = [
 const LONGBOW: Grid = [
     "................",
     "................",
-    "...........ww...",
-    "...........s.w..",
-    "...........s..w.",
-    "...........s..w.",
+    "...........Ww...",
+    "...........s.W..",
+    "...........s..W.",
+    "...........s..W.",
     "...........s..w.",
     "...........s..w.",
     "...........s..*.",
@@ -964,11 +1158,15 @@ pub fn monster(name: &str) -> Option<Sprite> {
 }
 
 const GOBLIN_LEGEND: Legend = &[
+    ('G', rgb(0x84cc16)), // bright skin highlight
     ('g', rgb(0x65a30d)), // skin
+    ('S', rgb(0x3f6212)), // skin shadow
     ('y', rgb(0xfacc15)), // eye
     ('k', rgb(0x111827)), // pupil
     ('w', rgb(0xf5f5f4)), // teeth
     ('b', rgb(0x78716c)), // rags
+    ('B', rgb(0x524c47)), // shaded rags
+    ('M', rgb(0xf8fafc)), // bright blade tip
     ('m', rgb(0xd1d5db)), // blade
     ('d', rgb(0x5c3a1e)), // hilt
 ];
@@ -979,23 +1177,26 @@ const GOBLIN: Grid = [
     "................",
     "................",
     "................",
-    "g....gggggg....g",
-    "gg..gggggggg..gg",
-    ".gggykgggykggg..",
-    "...gggggggggg...",
-    "....gwwwwwwg....",
-    ".....gggggg.....",
-    "....bbbbbbbb....",
-    "..m.gbbbbbbg....",
-    "..m.gbbbbbbg....",
-    "..dggbbbbbb.....",
-    ".....gg..gg.....",
-    "....ggg..ggg....",
+    "G....GGGGgg....G",
+    "Gg..GGgggggg..gS",
+    ".gSgykgggykgSS..",
+    "...ggggggggSS...",
+    "....gwwwwwwS....",
+    ".....ggSSSS.....",
+    "....bbbBBBBB....",
+    "..M.gbbBBBBg....",
+    "..m.SbbBBBBg....",
+    "..dSgBBBBBB.....",
+    ".....gS..gS.....",
+    "....ggS..ggS....",
 ];
 
 const SKELETON_LEGEND: Legend = &[
+    ('W', rgb(0xfafaf9)), // sunlit skull crown
     ('w', rgb(0xe7e5e4)), // bone
+    ('s', rgb(0xa8a29e)), // shaded bone
     ('k', rgb(0x1c1917)), // sockets
+    ('R', rgb(0xe09f63)), // bright rust edge
     ('r', rgb(0xc2814d)), // rusty blade
     ('h', rgb(0x57534e)), // hilt
 ];
@@ -1003,26 +1204,27 @@ const SKELETON_LEGEND: Legend = &[
 #[rustfmt::skip]
 const SKELETON: Grid = [
     "................",
-    ".....wwwwww.....",
-    "....wwwwwwww....",
-    "....wkkwwkkw....",
-    "....wkkwwkkw....",
-    ".....wwkkww.....",
-    ".....wkwkwk.....",
-    "......wwww......",
-    "..r.wwwwwwww....",
-    "..r.w.wwww.w....",
-    "..r.wwwwwwww....",
-    "..r.w.wwww.w....",
-    ".hhhw.wwww.w....",
-    "......w..w......",
-    "......w..w......",
-    ".....ww..ww.....",
+    ".....WWWWww.....",
+    "....WWwwwwss....",
+    "....wkkwwkks....",
+    "....wkkwwkks....",
+    ".....wwkkss.....",
+    ".....wkwksk.....",
+    "......wwss......",
+    "..R.WWwwwwss....",
+    "..R.w.wwss.s....",
+    "..r.wwwwssss....",
+    "..r.w.wwss.s....",
+    ".hhhw.wwss.s....",
+    "......w..s......",
+    "......w..s......",
+    ".....ws..ss.....",
 ];
 
 const WOLF_LEGEND: Legend = &[
-    ('g', rgb(0x6b7280)), // fur
-    ('d', rgb(0x374151)), // dark fur / paws
+    ('l', rgb(0x9ca3af)), // silver back fur
+    ('g', rgb(0x6b7280)), // mid fur
+    ('d', rgb(0x374151)), // dark fur / belly / paws
     ('y', rgb(0xfbbf24)), // eye
     ('k', rgb(0x111827)), // nose
     ('w', rgb(0xf9fafb)), // fangs
@@ -1036,50 +1238,56 @@ const DIRE_WOLF: Grid = [
     "................",
     "................",
     "................",
-    "..g.g...........",
-    "..gggg..........",
-    ".gyggg..........",
-    "gggggggggggggg.d",
-    "kgggggggggggggd.",
-    ".wwgggggggggggg.",
-    "...ggggggggggg..",
-    "...gg.g...g.gg..",
-    "...gg.g...g.gg..",
+    "..l.l...........",
+    "..llgg..........",
+    ".lyggg..........",
+    "llggggglllllll.d",
+    "kggggggggggggld.",
+    ".wwggggggggggdd.",
+    "...ggdddddddd...",
+    "...gg.d...g.dd..",
+    "...gg.d...g.dd..",
     "..ddd.d...d.ddd.",
 ];
 
 const ORC_LEGEND: Legend = &[
+    ('O', rgb(0x65a30d)), // lit skin
     ('o', rgb(0x4d7c0f)), // skin
+    ('s', rgb(0x365314)), // shaded skin
     ('r', rgb(0xdc2626)), // eye
     ('w', rgb(0xfef3c7)), // tusks
-    ('l', rgb(0x7c4a24)), // leather
+    ('l', rgb(0x8c552b)), // leather
+    ('L', rgb(0x5c3618)), // shaded leather
     ('k', rgb(0x292524)), // belt / boots
     ('b', rgb(0x92400e)), // club
+    ('m', rgb(0xcbd5e1)), // iron club studs
 ];
 
 #[rustfmt::skip]
 const ORC_BRUTE: Grid = [
     "................",
-    ".bb.............",
-    "bbbb..oooooo....",
-    "bbbb.oooooooo...",
-    ".bb..orooroooo..",
-    "..b..oooooooo...",
-    "..b..owoooowoo..",
-    "..b...oooooo....",
-    "..oolllllllloo..",
-    "...olllllllloo..",
-    "....llllllll.oo.",
+    ".bm.............",
+    "bbmb..OOOOoo....",
+    "mbbb.OOooooos...",
+    ".bb..oroorooos..",
+    "..b..ooooooos...",
+    "..b..owoooowos..",
+    "..b...ooooss....",
+    "..OOllLLLLllss..",
+    "...olllLLLLlss..",
+    "....llLLLLLL.os.",
     "....kkkkkkkk....",
-    "....llllllll....",
-    "....ooo..ooo....",
-    "....ooo..ooo....",
+    "....llLLLLLL....",
+    "....oos..oos....",
+    "....oos..oos....",
     "...kkkk..kkkk...",
 ];
 
 const TROLL_LEGEND: Legend = &[
+    ('T', rgb(0x94a3b8)), // sunlit stone skin
     ('t', rgb(0x64748b)), // stony skin
     ('d', rgb(0x334155)), // dark skin
+    ('M', rgb(0x65a30d)), // bright moss
     ('m', rgb(0x4d7c0f)), // moss
     ('y', rgb(0xfde047)), // eye
     ('w', rgb(0xf5f5f4)), // teeth
@@ -1088,21 +1296,21 @@ const TROLL_LEGEND: Legend = &[
 
 #[rustfmt::skip]
 const CAVE_TROLL: Grid = [
-    "....tttttt......",
-    "...tttttttt.....",
-    "..tttyttytt.....",
-    "..tttttttttt....",
-    "..ttwttttwtt....",
-    "...tttttttt.....",
-    ".mtttttttttttm..",
-    "mttttmttttttttm.",
-    "ttt.tttttttt.ttt",
-    "ttt.tttmtttt.ttt",
-    "ttt.tttttttt.ttt",
-    "tt..llllllll..tt",
+    "....TTTTtt......",
+    "...TTttttdd.....",
+    "..tttyttytd.....",
+    "..ttttttttdd....",
+    "..ttwttttwdd....",
+    "...ttttttdd.....",
+    ".MTTtttttttttM..",
+    "mTTttmtttttttdm.",
+    "ttt.tttttttd.ttd",
+    "ttt.tttMtttd.ttd",
+    "ttd.ttttttdd.ttd",
+    "td..llllllll..td",
     "dd..llllllll..dd",
-    "....ttt..ttt....",
-    "....ttt..ttt....",
+    "....ttd..ttd....",
+    "....ttd..ttd....",
     "...dddd..dddd...",
 ];
 
@@ -2093,6 +2301,9 @@ mod tests {
             ("female hero front", &HERO_FEMALE_FRONT, HERO_FEMALE_LEGEND),
             ("female hero back", &HERO_FEMALE_BACK, HERO_FEMALE_LEGEND),
             ("female hero back hair", &HERO_FEMALE_BACK_HAIR, HERO_FEMALE_LEGEND),
+            ("cloak side", &CLOAK_SIDE, CLOAK_LEGEND),
+            ("cloak front", &CLOAK_FRONT, CLOAK_LEGEND),
+            ("cloak back", &CLOAK_BACK, CLOAK_LEGEND),
             ("medium helmet front", &HELMET_MEDIUM_FRONT, CHAIN),
             ("medium helmet back", &HELMET_MEDIUM_BACK, CHAIN),
             ("heavy helmet front", &HELMET_HEAVY_FRONT, PLATE),
@@ -2211,5 +2422,23 @@ mod tests {
         for (x, y) in [(0, 0), (-1, -1), (1, 1), (-1, 1), (1, -1)] {
             assert!(!sprite.is_outline(x, y), "unexpected outline at ({x}, {y})");
         }
+    }
+
+    #[test]
+    fn rare_armor_adds_a_flowing_cloak_and_walk_poses_alternate() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let common_sprite = hero_facing(&hero, Dir::Right);
+        if let Some(armor) = hero.armor.as_mut() {
+            armor.rarity = Rarity::Rare;
+        }
+        let rare_sprite = hero_facing(&hero, Dir::Right);
+        assert_ne!(common_sprite, rare_sprite, "Rare armor should add a cloak layer");
+
+        let left_step = rare_sprite.walk_pose(true);
+        let right_step = rare_sprite.walk_pose(false);
+        assert_ne!(left_step, right_step);
+        assert_ne!(left_step, rare_sprite);
+        assert_ne!(rare_sprite.attack_pose(true), rare_sprite);
     }
 }
