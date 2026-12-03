@@ -138,6 +138,21 @@ pub enum Screen {
     Ending,
 }
 
+/// Warm fantasy RPG theme used across all screens.
+pub fn theme(_: &Game) -> Theme {
+    Theme::custom(
+        "Eldmere",
+        iced::theme::Palette {
+            background: Color::from_rgb8(0x14, 0x11, 0x10),
+            text: Color::from_rgb8(0xf3, 0xea, 0xd8),
+            primary: Color::from_rgb8(0xb4, 0x7b, 0x2b),
+            success: Color::from_rgb8(0x2e, 0xa0, 0x43),
+            warning: Color::from_rgb8(0xd9, 0x77, 0x06),
+            danger: Color::from_rgb8(0xc9, 0x3b, 0x3b),
+        },
+    )
+}
+
 pub struct Game {
     hero: Hero,
     wins: u32,
@@ -149,6 +164,8 @@ pub struct Game {
     popups: Popups,
     /// Gliding between tiles on the map, and which direction keys are held.
     walk: Walk,
+    /// When the game started, used to drive continuous overworld tile & weather animations.
+    started_at: Instant,
     now: Instant,
     /// When autonomous roaming last ticked, so elapsed time stays smooth across pauses.
     last_roam_tick: Instant,
@@ -184,6 +201,7 @@ impl Default for Game {
             popups: Popups::default(),
             walk: Walk::new(&world, now),
             world,
+            started_at: now,
             now,
             last_roam_tick: now,
             bank: 0,
@@ -821,10 +839,11 @@ impl Game {
         let typing = matches!(&self.screen, Screen::Talking(talk) if !talk.typed(now));
         let fading = !in_battle && !matches!(self.screen, Screen::Title { .. } | Screen::NewHero { .. }) && self.notices.active(now);
         let animation = if in_battle || self.popups.is_active() || walking || typing || fading {
-            // About 60 frames a second.
+            // About 60 frames a second while actively animating.
             time::every(Duration::from_millis(16)).map(Message::Tick)
         } else {
-            Subscription::none()
+            // Smooth 30fps ambient overworld clock for rippling water, lava, weather, glows & breathing.
+            time::every(Duration::from_millis(33)).map(Message::Tick)
         };
         let roaming = if matches!(self.screen, Screen::World) && self.world.zone.population() > 0 {
             time::every(ROAM_TICK).map(Message::RoamTick)
@@ -869,14 +888,18 @@ impl Game {
         };
         let show_hud = !matches!(self.screen, Screen::Title { .. } | Screen::NewHero { .. });
         let can_load_save = self.slots[self.active_slot].is_occupied();
+        let elapsed = self.now.saturating_duration_since(self.started_at).as_secs_f32();
         let content = match &self.screen {
             Screen::Battle(battle) => battle_view(self.world.zone, &self.hero, battle, self.wins, &self.popups, self.now, self.active_slot, can_load_save),
-            Screen::Talking(talk) => world_view(&self.hero, &self.world, &self.notices, &self.walk, Some(talk), self.now, true),
-            _ => world_view(&self.hero, &self.world, &self.notices, &self.walk, None, self.now, show_hud),
+            Screen::Talking(talk) => world_view(&self.hero, &self.world, &self.notices, &self.walk, Some(talk), self.now, elapsed, true),
+            _ => world_view(&self.hero, &self.world, &self.notices, &self.walk, None, self.now, elapsed, show_hud),
         };
         // The world map runs right to the edges of the window; other screens get a margin.
-        let padding = if matches!(self.screen, Screen::Battle(_)) { 24 } else { 0 };
-        let page = container(content).padding(padding).width(Fill).height(Fill);
+        let padding = if matches!(self.screen, Screen::Battle(_)) { 20 } else { 0 };
+        let page = container(content).padding(padding).width(Fill).height(Fill).style(|_| container::Style {
+            background: Some(Color::from_rgb8(0x12, 0x0f, 0x11).into()),
+            ..container::Style::default()
+        });
         match menu {
             Some((menu, max_width)) => stack![page, overlay(menu, max_width)].into(),
             None => page.into(),
@@ -1026,17 +1049,14 @@ const MENU_WIDTH: f32 = 760.0;
 const MAP_MENU_WIDTH: f32 = 1100.0;
 
 fn overlay<'a>(menu: Element<'a, Message>, max_width: f32) -> Element<'a, Message> {
-    let card = container(menu).padding(20).max_width(max_width).height(Fill).style(|theme: &Theme| {
-        let palette = theme.extended_palette();
-        container::Style {
-            background: Some(Color { a: 0.82, ..palette.background.base.color }.into()),
-            text_color: Some(palette.background.base.text),
-            border: iced::Border { color: Color::from_rgb8(0x57, 0x52, 0x4c), width: 2.0, radius: 10.0.into() },
-            ..container::Style::default()
-        }
+    let card = container(menu).padding(22).max_width(max_width).height(Fill).style(|_| container::Style {
+        background: Some(Color { a: 0.92, ..Color::from_rgb8(0x1a, 0x16, 0x14) }.into()),
+        text_color: Some(Color::from_rgb8(0xf3, 0xea, 0xd8)),
+        border: iced::Border { color: Color::from_rgb8(0x8c, 0x6f, 0x47), width: 2.0, radius: 10.0.into() },
+        ..container::Style::default()
     });
     let scrim = container(card).padding(40).width(Fill).height(Fill).center_x(Fill).style(|_| container::Style {
-        background: Some(Color { a: 0.35, ..Color::BLACK }.into()),
+        background: Some(Color { a: 0.45, ..Color::BLACK }.into()),
         ..container::Style::default()
     });
     opaque(scrim)
@@ -1049,10 +1069,11 @@ fn world_view<'a>(
     walk: &'a Walk,
     talk: Option<&'a Dialogue>,
     now: Instant,
+    elapsed: f32,
     show_hud: bool,
 ) -> Element<'a, Message> {
     if !show_hud {
-        let map = MapView::gliding(world, sprites::hero_facing(hero, world.facing), walk.hero(world, now), false, walk.roamers(world, now)).view();
+        let map = MapView::gliding(world, sprites::hero_facing(hero, world.facing), walk.hero(world, now), false, walk.roamers(world, now), elapsed).view();
         return sensor(map).on_show(Message::MapResized).on_resize(Message::MapResized).into();
     }
     let danger: Element<'_, Message> = match world.wilds() {
@@ -1068,13 +1089,7 @@ fn world_view<'a>(
         None => text("Safe").size(14).color(Color::from_rgb8(0x9a, 0x9a, 0x9a)).into(),
     };
     let ratio = hero.hp as f32 / hero.max_hp as f32;
-    let hp_style: fn(&Theme) -> progress_bar::Style = if ratio > 0.5 {
-        progress_bar::success
-    } else if ratio > 0.2 {
-        progress_bar::warning
-    } else {
-        progress_bar::danger
-    };
+    let hp_color = hp_bar_color(ratio);
     let mut place = column![text(world.place_name()).size(22).color(Color::WHITE), danger].spacing(2);
     if world.mired() {
         place = place.push(text("Wading through bog: slow going while monsters close in").size(12).color(Color::from_rgb8(0xc0, 0x8a, 0x4a)));
@@ -1121,19 +1136,15 @@ fn world_view<'a>(
     } else {
         "Sprint (Shift)"
     };
-    let sprint_style: fn(&Theme) -> progress_bar::Style = if sprint_exhausted {
-        progress_bar::danger
-    } else {
-        progress_bar::warning
-    };
+    let sprint_color = if sprint_exhausted { Color::from_rgb8(0xef, 0x44, 0x44) } else { Color::from_rgb8(0xf5, 0x9e, 0x0b) };
     let vitals = column![
         row![text(format!("Lv. {} · HP {}/{}", hero.level, hero.hp, hero.max_hp)).size(14).color(Color::WHITE), gold_text(hero.gold, 14)]
             .spacing(12),
-        progress_bar(0.0..=hero.max_hp as f32, hero.hp as f32).girth(8).length(180).style(hp_style),
-        text(format!("XP {}/{xp_needed}", hero.xp)).size(12).color(Color::WHITE),
-        progress_bar(0.0..=xp_needed as f32, hero.xp as f32).girth(6).length(180).style(progress_bar::primary),
+        progress_bar(0.0..=hero.max_hp as f32, hero.hp as f32).girth(8).length(180).style(rpg_bar(hp_color)),
+        text(format!("XP {}/{xp_needed}", hero.xp)).size(12).color(Color::from_rgb8(0xe2, 0xd9, 0xc8)),
+        progress_bar(0.0..=xp_needed as f32, hero.xp as f32).girth(6).length(180).style(rpg_bar(Color::from_rgb8(0x3b, 0x82, 0xf6))),
         text(sprint_label).size(11).color(if sprint_exhausted { Color::from_rgb8(0xf8, 0x71, 0x71) } else { Color::from_rgb8(0xfd, 0xe6, 0x8a) }),
-        progress_bar(0.0..=MAX_SPRINT_ENERGY, sprint_energy).girth(5).length(180).style(sprint_style),
+        progress_bar(0.0..=MAX_SPRINT_ENERGY, sprint_energy).girth(5).length(180).style(rpg_bar(sprint_color)),
     ]
     .spacing(4)
     .align_x(iced::Right);
@@ -1148,7 +1159,7 @@ fn world_view<'a>(
     // What just happened shows briefly in the top-left corner.
     let notices = Column::with_children(notices.shown(now).into_iter().map(|(line, alpha)| notice(line, alpha))).spacing(6);
     let mut map = stack![
-        MapView::gliding(world, sprites::hero_facing(hero, world.facing), walk.hero(world, now), walk.is_sprinting(now), walk.roamers(world, now)).view(),
+        MapView::gliding(world, sprites::hero_facing(hero, world.facing), walk.hero(world, now), walk.is_sprinting(now), walk.roamers(world, now), elapsed).view(),
         minimap,
         container(notices).padding(8),
     ];
@@ -1214,11 +1225,12 @@ fn speech_box<'a>(talk: &'a Dialogue, now: Instant) -> Element<'a, Message> {
         .into()
 }
 
-/// A dark, see-through box for things drawn over the map.
+/// A dark, warm-framed box for HUD elements drawn over the map.
 fn hud_box(_: &Theme) -> container::Style {
     container::Style {
-        background: Some(Color { a: 0.75, ..Color::from_rgb8(0x14, 0x12, 0x10) }.into()),
-        border: iced::Border { color: Color::from_rgb8(0x57, 0x52, 0x4c), width: 2.0, radius: 6.0.into() },
+        background: Some(Color { a: 0.82, ..Color::from_rgb8(0x14, 0x11, 0x0f) }.into()),
+        text_color: Some(Color::from_rgb8(0xf3, 0xea, 0xd8)),
+        border: iced::Border { color: Color::from_rgb8(0x78, 0x63, 0x49), width: 2.0, radius: 6.0.into() },
         ..container::Style::default()
     }
 }
@@ -1610,13 +1622,13 @@ fn help_view<'a>() -> Element<'a, Message> {
     column![header, scrollable(body)].spacing(14).into()
 }
 
-/// A key name drawn like a key on a keyboard.
+/// A key name drawn like a tactile fantasy keycap.
 fn keycap<'a>(keys: &'a str) -> Element<'a, Message> {
-    container(text(keys).size(13).color(Color::WHITE))
-        .padding([3, 8])
+    container(text(keys).size(12).color(Color::from_rgb8(0xfd, 0xf3, 0xd8)))
+        .padding([2, 7])
         .style(|_| container::Style {
-            background: Some(Color::from_rgb8(0x2a, 0x26, 0x22).into()),
-            border: iced::Border { color: Color::from_rgb8(0x6b, 0x65, 0x5c), width: 1.0, radius: 4.0.into() },
+            background: Some(Color::from_rgb8(0x2b, 0x23, 0x1c).into()),
+            border: iced::Border { color: Color::from_rgb8(0x8c, 0x73, 0x55), width: 1.0, radius: 4.0.into() },
             ..container::Style::default()
         })
         .into()
@@ -2044,23 +2056,29 @@ fn battle_view<'a>(
 
     let log_lines = battle.log.iter().rev().take(LOG_LINES_SHOWN).rev().map(|line| text(line).size(13).into());
     let log = container(Column::with_children(log_lines).spacing(2))
-        .padding(10)
+        .padding([10, 12])
         .width(Fill)
         .height(155)
-        .style(container::bordered_box);
+        .style(|_| container::Style {
+            background: Some(Color::from_rgb8(0x17, 0x13, 0x11).into()),
+            text_color: Some(Color::from_rgb8(0xe8, 0xdf, 0xce)),
+            border: iced::Border { color: Color::from_rgb8(0x5c, 0x4b, 0x3a), width: 1.5, radius: 6.0.into() },
+            ..container::Style::default()
+        });
 
     let controls: Element<'_, Message> = match battle.outcome {
         None => {
-            let action = |key: &'a str, label: &'a str, hint: String, msg: Option<Message>| {
+            let action = |tone: ActionTone, key: &'a str, label: &'a str, hint: String, msg: Option<Message>| {
                 button(
                     column![
                         row![keycap(key), text(label).size(15)].spacing(6).align_y(Center),
-                        text(hint).size(11),
+                        text(hint).size(11).color(Color::from_rgb8(0xd6, 0xcc, 0xbc)),
                     ]
                     .spacing(3),
                 )
                 .padding([8, 10])
                 .width(Fill)
+                .style(rpg_action_button(tone))
                 .on_press_maybe(msg)
             };
             let attack = battle.strike_power(hero);
@@ -2100,13 +2118,13 @@ fn battle_view<'a>(
                 button(
                     column![
                         row![keycap(key), text(label).size(13)].spacing(5).align_y(Center),
-                        text(hint).size(11),
+                        text(hint).size(11).color(Color::from_rgb8(0xc7, 0xd2, 0xcc)),
                     ]
                     .spacing(3),
                 )
                 .padding([7, 8])
                 .width(Fill)
-                .style(button::secondary)
+                .style(rpg_action_button(ActionTone::Supply))
                 .on_press_maybe(msg)
                 .into()
             };
@@ -2145,8 +2163,9 @@ fn battle_view<'a>(
             }
             column![
                 row![
-                    action("Q", "Attack", attack_hint, in_reach.then_some(Message::Act(Action::Attack))),
+                    action(ActionTone::Strike, "Q", "Attack", attack_hint, in_reach.then_some(Message::Act(Action::Attack))),
                     action(
+                        ActionTone::Strike,
                         "W",
                         "Power Attack",
                         format!(
@@ -2155,18 +2174,19 @@ fn battle_view<'a>(
                         ),
                         (in_reach && battle.can_power_attack()).then_some(Message::Act(Action::PowerAttack))
                     ),
-                    action("E", "Defend", defend_hint, Some(Message::Act(Action::Defend))),
+                    action(ActionTone::Guard, "E", "Defend", defend_hint, Some(Message::Act(Action::Defend))),
                 ]
                 .spacing(10),
                 row![
-                    action("R", "Advance", "Step closer".to_string(), battle.can_advance().then_some(Message::Act(Action::Advance))),
+                    action(ActionTone::Move, "R", "Advance", "Step closer".to_string(), battle.can_advance().then_some(Message::Act(Action::Advance))),
                     action(
+                        ActionTone::Move,
                         "T",
                         "Retreat",
                         format!("Step back · costs {RETREAT_COST} stamina"),
                         battle.can_retreat().then_some(Message::Act(Action::Retreat))
                     ),
-                    action("Y", "Flee", flee_hint, battle.can_flee().then_some(Message::Act(Action::Flee))),
+                    action(ActionTone::Move, "Y", "Flee", flee_hint, battle.can_flee().then_some(Message::Act(Action::Flee))),
                 ]
                 .spacing(10),
                 row(supplies_row).spacing(8),
@@ -2255,19 +2275,13 @@ fn combatant_hud<'a>(
     footer: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     let ratio = hp as f32 / max_hp as f32;
-    let bar_style: fn(&Theme) -> progress_bar::Style = if ratio > 0.5 {
-        progress_bar::success
-    } else if ratio > 0.2 {
-        progress_bar::warning
-    } else {
-        progress_bar::danger
-    };
+    let bar_color = hp_bar_color(ratio);
 
     let header = row![text(name).size(17), space::horizontal(), text(format!("HP {hp}/{max_hp}")).size(13)].align_y(Center);
     let mut content = column![
         header,
-        progress_bar(0.0..=max_hp as f32, hp as f32).girth(9).style(bar_style),
-        text(subtitle).size(12),
+        progress_bar(0.0..=max_hp as f32, hp as f32).girth(9).style(rpg_bar(bar_color)),
+        text(subtitle).size(12).color(Color::from_rgb8(0xd9, 0xcf, 0xbf)),
     ]
     .spacing(5)
     .width(Fill);
@@ -2287,19 +2301,71 @@ fn gold_text<'a>(gold: u32, size: u32) -> Element<'a, Message> {
     text(format!("{gold} gold")).size(size).color(GOLD).into()
 }
 
+#[derive(Clone, Copy)]
+enum ActionTone {
+    Strike,
+    Guard,
+    Move,
+    Supply,
+}
+
+fn rpg_action_button(tone: ActionTone) -> impl Fn(&Theme, button::Status) -> button::Style {
+    let (base, hover, border) = match tone {
+        ActionTone::Strike => (Color::from_rgb8(0x3a, 0x1a, 0x1d), Color::from_rgb8(0x52, 0x22, 0x27), Color::from_rgb8(0xb9, 0x43, 0x43)),
+        ActionTone::Guard => (Color::from_rgb8(0x18, 0x29, 0x3d), Color::from_rgb8(0x21, 0x3a, 0x56), Color::from_rgb8(0x4f, 0x86, 0xbd)),
+        ActionTone::Move => (Color::from_rgb8(0x31, 0x25, 0x17), Color::from_rgb8(0x47, 0x35, 0x20), Color::from_rgb8(0xa6, 0x7c, 0x3e)),
+        ActionTone::Supply => (Color::from_rgb8(0x17, 0x2b, 0x26), Color::from_rgb8(0x20, 0x3d, 0x36), Color::from_rgb8(0x3e, 0x8c, 0x76)),
+    };
+    move |_: &Theme, status| match status {
+        button::Status::Disabled => button::Style {
+            background: Some(Color::from_rgb8(0x1b, 0x18, 0x16).into()),
+            text_color: Color::from_rgb8(0x70, 0x67, 0x5d),
+            border: iced::Border { color: Color::from_rgb8(0x3a, 0x33, 0x2c), width: 1.2, radius: 6.0.into() },
+            ..button::Style::default()
+        },
+        button::Status::Hovered | button::Status::Pressed => button::Style {
+            background: Some(hover.into()),
+            text_color: Color::from_rgb8(0xff, 0xfa, 0xf0),
+            border: iced::Border { color: border, width: 2.0, radius: 6.0.into() },
+            ..button::Style::default()
+        },
+        button::Status::Active => button::Style {
+            background: Some(base.into()),
+            text_color: Color::from_rgb8(0xf3, 0xea, 0xd8),
+            border: iced::Border { color: border, width: 1.5, radius: 6.0.into() },
+            ..button::Style::default()
+        },
+    }
+}
+
+fn hp_bar_color(ratio: f32) -> Color {
+    if ratio > 0.5 {
+        Color::from_rgb8(0x2e, 0xb8, 0x57)
+    } else if ratio > 0.2 {
+        Color::from_rgb8(0xf5, 0x9e, 0x0b)
+    } else {
+        Color::from_rgb8(0xef, 0x44, 0x44)
+    }
+}
+
+fn rpg_bar(fill: Color) -> impl Fn(&Theme) -> progress_bar::Style {
+    move |_: &Theme| progress_bar::Style {
+        background: Color::from_rgb8(0x12, 0x0f, 0x0d).into(),
+        bar: fill.into(),
+        border: iced::Border { color: Color::from_rgb8(0x4d, 0x40, 0x33), width: 1.0, radius: 4.0.into() },
+    }
+}
+
 fn panel<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    // Slightly see-through, so panels sit nicely on the menu overlay as well as on solid screens.
+    // Warm dark-stone card with subtle bronze framing so panels look cohesive over maps and menus.
     container(content)
         .padding(14)
         .width(Fill)
-        .style(|theme: &Theme| {
-            let weak = theme.extended_palette().background.weak;
-            container::Style {
-                background: Some(Color { a: 0.7, ..weak.color }.into()),
-                text_color: Some(weak.text),
-                border: iced::border::rounded(6),
-                ..container::Style::default()
-            }
+        .style(|_| container::Style {
+            background: Some(Color { a: 0.88, ..Color::from_rgb8(0x22, 0x1d, 0x19) }.into()),
+            text_color: Some(Color::from_rgb8(0xf3, 0xea, 0xd8)),
+            border: iced::Border { color: Color::from_rgb8(0x57, 0x47, 0x37), width: 1.5, radius: 7.0.into() },
+            ..container::Style::default()
         })
         .into()
 }

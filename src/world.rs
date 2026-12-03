@@ -1079,6 +1079,8 @@ pub struct Roamer {
     pub monster: Monster,
     /// Current overworld awareness state (`Idle`, `Spotted`, `Chasing`, `Searching`, `Fleeing`).
     pub mood: RoamerMood,
+    /// Whether the sprite should face left (tracks last horizontal step).
+    pub facing_left: bool,
     /// Last tile where this monster saw the hero, used to investigate when line of pursuit breaks.
     last_seen: Option<Pos>,
     /// Milliseconds until this monster next moves.
@@ -1847,6 +1849,11 @@ impl World {
                     return Some(Event::Encounter { monster, ambush: true, surprised: false, boss: false });
                 }
                 Some(to) => {
+                    if to.x < pos.x {
+                        self.roamers[i].facing_left = true;
+                    } else if to.x > pos.x {
+                        self.roamers[i].facing_left = false;
+                    }
                     self.roamers[i].pos = to;
                     if self.roamers[i].mood == RoamerMood::Searching && self.roamers[i].last_seen.is_none() {
                         self.roamers[i].mood = RoamerMood::Idle;
@@ -1977,7 +1984,8 @@ impl World {
         self.next_roamer_id += 1;
         let max_delay = wander_interval_ms(monster.speed, rng).max(250);
         let cooldown_ms = rng.random_range(250..=max_delay);
-        self.roamers.push(Roamer { id, pos, monster, mood: RoamerMood::Idle, last_seen: None, cooldown_ms });
+        let facing_left = rng.random_bool(0.5);
+        self.roamers.push(Roamer { id, pos, monster, mood: RoamerMood::Idle, facing_left, last_seen: None, cooldown_ms });
     }
 
     fn roamer_at(&self, pos: Pos) -> Option<usize> {
@@ -2083,7 +2091,7 @@ mod tests {
 
     /// Builds a roamer with `id` at `pos` for tests.
     fn test_roamer(id: u64, pos: Pos, monster: Monster) -> Roamer {
-        Roamer { id, pos, monster, mood: RoamerMood::Idle, last_seen: None, cooldown_ms: 0 }
+        Roamer { id, pos, monster, mood: RoamerMood::Idle, facing_left: false, last_seen: None, cooldown_ms: 0 }
     }
 
     /// The hero standing on `hero` in Greenhollow, with one goblin at `monster`.
@@ -2152,7 +2160,7 @@ mod tests {
         assert!(!world.tile(Pos { x: 10, y: 5 }).wild());
         assert!(world.tile(Pos { x: 9, y: 5 }).wild());
         let goblin = Monster::spawn(&["Goblin"], 0, &mut rng);
-        world.roamers = vec![Roamer { id: 1, pos: Pos { x: 9, y: 5 }, monster: goblin, mood: RoamerMood::Chasing, last_seen: Some(Pos { x: 9, y: 5 }), cooldown_ms: 0 }];
+        world.roamers = vec![Roamer { id: 1, pos: Pos { x: 9, y: 5 }, monster: goblin, mood: RoamerMood::Chasing, facing_left: false, last_seen: Some(Pos { x: 9, y: 5 }), cooldown_ms: 0 }];
         // Standing on the road, monsters lose interest and never ambush you.
         for _ in 0..20 {
             assert!(world.tick_roamers(200, 1, false, &mut rng).is_none());

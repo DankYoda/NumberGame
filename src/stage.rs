@@ -42,6 +42,7 @@ impl Surface for AlphaSurface<'_> {
 /// Snapshot of the current battle state ready to render onto the stage canvas.
 pub struct BattleStage {
     zone: Zone,
+    arena_wave: Option<u32>,
     hero_sprite: Sprite,
     monster_sprite: Option<Sprite>,
     monster_name: String,
@@ -80,6 +81,7 @@ impl BattleStage {
         let monster = &battle.monster;
         BattleStage {
             zone,
+            arena_wave: battle.arena,
             hero_sprite: sprites::hero(hero),
             monster_sprite: if monster.boss { sprites::boss(monster.species) } else { sprites::monster(monster.species) },
             monster_name: monster.name.clone(),
@@ -131,8 +133,12 @@ impl<Message> canvas::Program<Message> for BattleStage {
         frame.with_save(|frame| {
             frame.translate(Vector::new(self.shake.0, self.shake.1));
 
-            // 1. Zone-themed pixel-art backdrop.
-            draw_backdrop(frame, self.zone, w, h, ground_y, self.elapsed);
+            // 1. Zone-themed (or Pit Arena) pixel-art backdrop.
+            if let Some(wave) = self.arena_wave {
+                backdrop_pit_arena(frame, w, h, ground_y, self.elapsed, wave);
+            } else {
+                draw_backdrop(frame, self.zone, w, h, ground_y, self.elapsed);
+            }
 
             // 2. Combatant resting & animated coordinates.
             let sprite_span = SIZE as f32 * SPRITE_PX;
@@ -260,8 +266,8 @@ impl<Message> canvas::Program<Message> for BattleStage {
             }
         });
 
-        // 9. Unshaken top overlay pills (zone name + distance status) & crisp stage border.
-        draw_stage_hud(&mut frame, self.zone, self.distance, &self.monster_name, self.in_reach, self.ranged_weapon, self.outcome, w);
+        // 9. Unshaken top overlay pills (zone/arena name + distance status) & crisp stage border.
+        draw_stage_hud(&mut frame, self.zone, self.arena_wave, self.distance, &self.monster_name, self.in_reach, self.ranged_weapon, self.outcome, w);
         draw_stage_border(&mut frame, w, h);
 
         vec![frame.into_geometry()]
@@ -486,6 +492,92 @@ fn backdrop_sunken_ruins(frame: &mut Frame, w: f32, h: f32, ground_y: f32, _t: f
     // Flooded cistern puddle in the foreground.
     frame.fill_rectangle(Point::new(w * 0.42, ground_y + 22.0), Size::new(88.0, 10.0), rgb(0x2d6cc0));
     frame.fill_rectangle(Point::new(w * 0.44, ground_y + 24.0), Size::new(28.0, 3.0), rgb(0x6ca4e8));
+}
+
+/// Burrowdeep's underground Pit: tiered stone seating, cheering crowd silhouettes, red-and-gold
+/// banners, flickering wall torches, and a raked sandy fighting ring.
+fn backdrop_pit_arena(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32, wave: u32) {
+    // Vaulted cavern dome ceiling.
+    sky_bands(frame, w, ground_y, &[rgb(0x161113), rgb(0x22191c), rgb(0x2d2124), rgb(0x3a2a2c)]);
+
+    // Stone amphitheater arches in the far background.
+    for i in 0..((w / 88.0).ceil() as i32) {
+        let ax = i as f32 * 88.0 + 8.0;
+        frame.fill_rectangle(Point::new(ax, 12.0), Size::new(56.0, ground_y - 68.0), rgb(0x1b1417));
+        frame.fill_rectangle(Point::new(ax - 6.0, 10.0), Size::new(10.0, ground_y - 62.0), rgb(0x4b3f3c));
+        frame.fill_rectangle(Point::new(ax + 52.0, 10.0), Size::new(10.0, ground_y - 62.0), rgb(0x4b3f3c));
+    }
+
+    // Tiered stone spectator benches with cheering mole/bat/shrew silhouettes.
+    let cheer_speed = 5.0 + (wave.min(10) as f32) * 0.6;
+    for tier in (0..3).rev() {
+        let bench_y = ground_y - 26.0 - tier as f32 * 22.0;
+        let stone = [rgb(0x574c47), rgb(0x4a403c), rgb(0x3e3532)][tier];
+        let edge = [rgb(0x6e6059), rgb(0x5c504b), rgb(0x4f4440)][tier];
+        frame.fill_rectangle(Point::new(0.0, bench_y), Size::new(w, 22.0), stone);
+        frame.fill_rectangle(Point::new(0.0, bench_y), Size::new(w, 3.0), edge);
+
+        // Crowd silhouettes bouncing in excitement.
+        let spacing = 22.0;
+        let count = (w / spacing) as i32;
+        for c in 0..count {
+            if (c * 7 + tier as i32 * 13) % 5 == 0 {
+                continue;
+            }
+            let cx = c as f32 * spacing + (tier as f32 * 9.0) + 4.0;
+            let phase = c as f32 * 1.13 + tier as f32 * 2.1;
+            let hop = if (t * cheer_speed + phase).sin() > 0.3 { 3.0 } else { 0.0 };
+            let silhouette = [rgb(0x231b1a), rgb(0x2a201f), rgb(0x1f1716)][(c as usize + tier) % 3];
+            frame.fill_rectangle(Point::new(cx, bench_y - 12.0 - hop), Size::new(10.0, 12.0), silhouette);
+            frame.fill_rectangle(Point::new(cx + 2.0, bench_y - 16.0 - hop), Size::new(6.0, 5.0), silhouette);
+            // Tiny ears on spectators.
+            frame.fill_rectangle(Point::new(cx + 1.0, bench_y - 18.0 - hop), Size::new(2.0, 2.0), silhouette);
+            frame.fill_rectangle(Point::new(cx + 7.0, bench_y - 18.0 - hop), Size::new(2.0, 2.0), silhouette);
+        }
+    }
+
+    // Hanging crimson-and-gold Pit banners + flickering iron wall torches.
+    for &frac in &[0.14, 0.38, 0.62, 0.86] {
+        let bx = w * frac;
+        // Banner.
+        frame.fill_rectangle(Point::new(bx - 12.0, 14.0), Size::new(24.0, 42.0), rgb(0x991b1b));
+        frame.fill_rectangle(Point::new(bx - 12.0, 14.0), Size::new(24.0, 4.0), rgb(0xf59e0b));
+        frame.fill_rectangle(Point::new(bx - 4.0, 24.0), Size::new(8.0, 16.0), rgb(0xd97706));
+        frame.fill_rectangle(Point::new(bx - 12.0, 56.0), Size::new(8.0, 6.0), rgb(0x7f1d1d));
+        frame.fill_rectangle(Point::new(bx + 4.0, 56.0), Size::new(8.0, 6.0), rgb(0x7f1d1d));
+    }
+
+    for &(i, frac) in &[0.07, 0.28, 0.50, 0.72, 0.93].iter().enumerate().collect::<Vec<_>>() {
+        let tx = w * frac;
+        let ty = ground_y - 36.0;
+        let flicker = (t * 9.5 + i as f32 * 1.9).sin();
+        let glow_r = 34.0 + flicker * 4.0;
+        frame.fill(&Path::circle(Point::new(tx, ty - 4.0), glow_r), rgba(0xf97316, 0.16 + flicker * 0.03));
+        frame.fill(&Path::circle(Point::new(tx, ty - 4.0), glow_r * 0.5), rgba(0xfde047, 0.18));
+        // Torch sconce & flame.
+        frame.fill_rectangle(Point::new(tx - 2.0, ty), Size::new(4.0, 12.0), rgb(0x44403c));
+        frame.fill_rectangle(Point::new(tx - 4.0, ty - 8.0), Size::new(8.0, 8.0), rgb(0xf97316));
+        frame.fill_rectangle(Point::new(tx - 2.0, ty - 10.0 - flicker.max(0.0) * 2.0), Size::new(4.0, 8.0), rgb(0xfef08a));
+    }
+
+    // Timber pit wall railing along the ring edge.
+    frame.fill_rectangle(Point::new(0.0, ground_y - 16.0), Size::new(w, 4.0), rgb(0x78350f));
+    frame.fill_rectangle(Point::new(0.0, ground_y - 12.0), Size::new(w, 10.0), rgb(0x57260b));
+    for i in 0..((w / 54.0).ceil() as i32) {
+        let px = i as f32 * 54.0 + 6.0;
+        frame.fill_rectangle(Point::new(px, ground_y - 20.0), Size::new(6.0, 20.0), rgb(0x92400e));
+        frame.fill_rectangle(Point::new(px, ground_y - 20.0), Size::new(6.0, 2.0), rgb(0xb45309));
+    }
+
+    // Raked sandy Pit floor.
+    frame.fill_rectangle(Point::new(0.0, ground_y - 2.0), Size::new(w, 3.0), rgb(0x9a7b4f));
+    frame.fill_rectangle(Point::new(0.0, ground_y), Size::new(w, h - ground_y), rgb(0xc9a56b));
+    frame.fill_rectangle(Point::new(0.0, ground_y + 20.0), Size::new(w, h - ground_y - 20.0), rgb(0xb59058));
+    for i in 0..18 {
+        let sx = ((i * 59 + 19) as f32) % w;
+        let sy = ground_y + 6.0 + ((i * 13) % 28) as f32;
+        frame.fill_rectangle(Point::new(sx, sy), Size::new(14.0, 2.0), rgb(0xd9ba82));
+    }
 }
 
 fn backdrop_troll_caverns(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32) {
@@ -1030,6 +1122,7 @@ fn draw_damage_number(frame: &mut Frame, number: &ActiveNumber, anchor_x: f32, a
 fn draw_stage_hud(
     frame: &mut Frame,
     zone: Zone,
+    arena_wave: Option<u32>,
     distance: u32,
     monster_name: &str,
     in_reach: bool,
@@ -1037,12 +1130,15 @@ fn draw_stage_hud(
     outcome: Option<Outcome>,
     w: f32,
 ) {
-    // Zone badge (top-left).
-    let zone_name = zone.name();
+    // Zone / Pit wave badge (top-left).
+    let zone_name = match arena_wave {
+        Some(wave) => format!("The Pit · Wave {wave}"),
+        None => zone.name().to_string(),
+    };
     let zone_w = (zone_name.len() as f32 * 7.4 + 18.0).max(90.0);
     frame.fill_rectangle(Point::new(10.0, 8.0), Size::new(zone_w, 22.0), rgba(0x110e16, 0.65));
     frame.fill_text(canvas::Text {
-        content: zone_name.to_string(),
+        content: zone_name,
         position: Point::new(19.0, 19.0),
         color: rgb(0xfde68a),
         size: Pixels(12.0),

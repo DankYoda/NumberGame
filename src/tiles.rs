@@ -5,10 +5,12 @@
 //! Trees, mountains, the well, the Waking Door and waystones are hand-drawn grids, like the battle sprites.
 
 use iced::mouse;
-use iced::widget::canvas::{self, Canvas, Frame};
+use iced::widget::canvas::{self, Canvas, Frame, Path};
 use iced::widget::container;
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
 
+use crate::hero::Blessing;
+use crate::monster::Quirk;
 use crate::png;
 use crate::sprites::{self, rgb, Grid, Legend, Sprite, Surface, SIZE, TRANSPARENT};
 use crate::walk::Glide;
@@ -65,54 +67,105 @@ impl Biome {
     }
 }
 
+/// One animated actor (monster, boss, or villager) ready to draw on the overworld.
+struct MapActor {
+    at: Glide,
+    sprite: Sprite,
+    mood: RoamerMood,
+    elite: bool,
+    ethereal: bool,
+    phase: f32,
+}
+
 /// A snapshot of the part of the world around the hero, ready to draw.
 pub struct MapView {
     map: &'static ZoneMap,
     biome: Biome,
     /// The tide is in, so tide flats are drawn as sea.
     high_tide: bool,
+    /// Whether this zone's waystone is lit (for animated runes and light halo).
+    waystone_lit: bool,
     /// Mirages the hero has seen through, drawn as plain sand.
     vanished: Vec<Pos>,
     hero: (Glide, Sprite),
     hero_facing: Dir,
     hero_sprinting: bool,
-    /// Interactive world props (treasure chests and shrines) with their sprites and whether they glow.
-    props: Vec<(Pos, Sprite, bool)>,
-    /// Monsters (with their current overworld mood and elite flag) and villagers.
-    others: Vec<(Glide, Sprite, RoamerMood, bool)>,
+    /// Continuous animation clock (seconds) driving water, lava, weather, glows, and breathing.
+    elapsed: f32,
+    /// Interactive world props (treasure chests and shrines) with their sprites and optional glow color.
+    props: Vec<(Pos, Sprite, Option<Color>)>,
+    /// Monsters, zone boss, and villagers.
+    others: Vec<MapActor>,
 }
 
 impl MapView {
-    /// Everyone standing on their tiles.
+    /// Everyone standing on their tiles (used for static PNG map exports).
     pub fn new(world: &World, hero: Sprite) -> Self {
         let roamers = world.roamers.iter().map(|r| Glide::at(r.pos)).collect();
-        MapView::gliding(world, hero, Glide::at(world.hero), false, roamers)
+        MapView::gliding(world, hero, Glide::at(world.hero), false, roamers, 0.0)
     }
 
     /// Everyone partway through a step: `hero` for the hero, and `roamers` for each of [`World::roamers`] in order.
-    /// The camera follows the hero.
-    pub fn gliding(world: &World, hero_sprite: Sprite, hero: Glide, hero_sprinting: bool, roamers: Vec<Glide>) -> Self {
+    /// The camera follows the hero, and `elapsed` drives ambient animations and biome weather.
+    pub fn gliding(world: &World, hero_sprite: Sprite, hero: Glide, hero_sprinting: bool, roamers: Vec<Glide>, elapsed: f32) -> Self {
         let map = world.map();
         let chests = world.zone.chests().iter().map(|&pos| {
             let opened = world.chest_opened(pos);
-            (pos, Sprite::chest(opened), !opened)
+            let glow = (!opened).then_some(rgb(0xfacc15));
+            (pos, Sprite::chest(opened), glow)
         });
         let shrines = world.zone.shrines().iter().map(|shrine| {
             let used = world.shrine_used(shrine.pos);
-            (shrine.pos, Sprite::shrine(shrine.blessing, used), !used)
+            let glow = (!used).then(|| match shrine.blessing {
+                Blessing::Mending => rgb(0x34d399),
+                Blessing::Keenness => rgb(0xf97316),
+                Blessing::Ward => rgb(0x60a5fa),
+                Blessing::Wind => rgb(0x38bdf8),
+            });
+            (shrine.pos, Sprite::shrine(shrine.blessing, used), glow)
         });
-        let monsters = world.roamers.iter().zip(roamers).filter_map(|(m, at)| Some((at, sprites::monster(m.monster.species)?, m.mood, m.monster.elite)));
-        let boss = world.boss_here().and_then(|boss| Some((Glide::at(boss.pos), sprites::boss(boss.species)?, RoamerMood::Idle, false)));
-        let villagers =
-            world.npcs.iter().filter(|npc| npc.zone == world.zone).map(|npc| (Glide::at(npc.pos), sprites::villager(npc.villager), RoamerMood::Idle, false));
+        let monsters = world.roamers.iter().zip(roamers).filter_map(|(m, at)| {
+            let mut sprite = sprites::monster(m.monster.species)?;
+            if m.facing_left {
+                sprite = sprite.flipped();
+            }
+            Some(MapActor {
+                at,
+                sprite,
+                mood: m.mood,
+                elite: m.monster.elite,
+                ethereal: m.monster.has(Quirk::Ethereal),
+                phase: (m.id as f32 * 1.37) % 6.28,
+            })
+        });
+        let boss = world.boss_here().and_then(|boss| {
+            Some(MapActor {
+                at: Glide::at(boss.pos),
+                sprite: sprites::boss(boss.species)?,
+                mood: RoamerMood::Idle,
+                elite: false,
+                ethereal: false,
+                phase: 0.7,
+            })
+        });
+        let villagers = world.npcs.iter().filter(|npc| npc.zone == world.zone).map(|npc| MapActor {
+            at: Glide::at(npc.pos),
+            sprite: sprites::villager(npc.villager),
+            mood: RoamerMood::Idle,
+            elite: false,
+            ethereal: false,
+            phase: ((npc.pos.x * 3 + npc.pos.y * 5) as f32 * 0.7) % 6.28,
+        });
         MapView {
             map,
             biome: Biome::of(map),
             high_tide: world.high_tide(),
+            waystone_lit: world.is_lit(world.zone),
             vanished: world.vanished().to_vec(),
             hero: (hero, hero_sprite),
             hero_facing: world.facing,
             hero_sprinting,
+            elapsed,
             props: chests.chain(shrines).collect(),
             others: monsters.chain(boss).chain(villagers).collect(),
         }
@@ -171,61 +224,540 @@ impl<Message> canvas::Program<Message> for MapView {
         let tile = SIZE as f32 * scale;
         let (left, top) = (camera.0.floor() as i32, camera.1.floor() as i32);
         let (right, bottom) = ((camera.0 + bounds.width / tile).ceil() as i32, (camera.1 + bounds.height / tile).ceil() as i32);
+
+        // 1. Ground tiles, soft terrain edge blending, and live tile animations.
         for y in top..=bottom {
             for x in left..=right {
                 let pos = Pos { x, y };
                 if self.map.contains(pos) {
                     let vanished = self.vanished.contains(&pos);
-                    draw_tile(&mut frame, self.map, self.biome, (self.high_tide, vanished), pos, screen(camera, scale, x as f32, y as f32), scale);
+                    let origin = screen(camera, scale, x as f32, y as f32);
+                    draw_tile(&mut frame, self.map, self.biome, (self.high_tide, vanished), pos, origin, scale);
+                    draw_terrain_blending(&mut frame, self.map, self.high_tide, pos, origin, scale);
+                    draw_tile_animation(&mut frame, self.map.tile(pos), pos, origin, scale, self.high_tide, vanished, self.waystone_lit, self.elapsed);
                 }
             }
         }
-        for &(pos, sprite, gleaming) in &self.props {
-            let origin = screen(camera, scale, pos.x as f32, pos.y as f32);
-            draw_entity_shadow(&mut frame, origin, scale);
-            if gleaming {
-                sprite.draw_outlined(&mut frame, origin, scale, rgb(0x3b2f1e));
-                // Subtle golden glint pixel at top-right corner of unopened chests / active shrines.
-                frame.fill_rectangle(
-                    Point::new(origin.x + 12.0 * scale, origin.y + 1.0 * scale),
-                    Size::new(2.0 * scale, 2.0 * scale),
-                    Color { a: 0.85, ..rgb(0xfef08a) },
-                );
-            } else {
-                sprite.draw(&mut frame, origin, scale);
+
+        // 2. Soft radial light halos cast by lava, lit waystones, lanterns, the Waking Door, chests, and shrines.
+        draw_tile_light_halos(&mut frame, self.map, (left, top, right, bottom), camera, scale, self.waystone_lit, self.elapsed);
+        for &(pos, _, glow) in &self.props {
+            if let Some(color) = glow {
+                let origin = screen(camera, scale, pos.x as f32, pos.y as f32);
+                let center = Point::new(origin.x + 8.0 * scale, origin.y + 8.0 * scale);
+                let pulse = 0.14 + 0.05 * (self.elapsed * 2.6 + (pos.x + pos.y) as f32).sin();
+                frame.fill(&Path::circle(center, 11.0 * scale), Color { a: pulse, ..color });
+                frame.fill(&Path::circle(center, 6.5 * scale), Color { a: pulse * 1.1, ..color });
             }
         }
-        for (at, sprite, _, elite) in self.others.iter() {
-            let origin = screen(camera, scale, at.x, at.y);
-            draw_entity_shadow(&mut frame, origin, scale);
-            let draw_at = Point::new(origin.x, origin.y - hop(at.stride) * scale);
-            if *elite {
-                sprite.draw_outlined(&mut frame, draw_at, scale, rgb(0xe879f9));
-                // Twin golden starlight sparkles beside Rare Elites.
-                let sparkle = rgb(0xfef08a);
-                frame.fill_rectangle(Point::new(draw_at.x + 1.0 * scale, draw_at.y + 1.0 * scale), Size::new(2.0 * scale, 2.0 * scale), sparkle);
-                frame.fill_rectangle(Point::new(draw_at.x + 14.0 * scale, draw_at.y + 4.0 * scale), Size::new(1.5 * scale, 1.5 * scale), sparkle);
-            } else {
-                sprite.draw(&mut frame, draw_at, scale);
-            }
+
+        // 3. Y-sorted props, monsters, villagers, and hero so entities layer naturally back-to-front.
+        #[derive(Clone, Copy)]
+        enum DrawEntry {
+            Prop(usize),
+            Actor(usize),
+            Hero,
         }
-        {
-            let (at, sprite) = &self.hero;
-            let origin = screen(camera, scale, at.x, at.y);
-            if self.hero_sprinting {
-                if let Some(t) = at.stride {
-                    draw_sprint_dust(&mut frame, origin, self.hero_facing, t, scale);
+        let mut draw_order: Vec<(f32, DrawEntry)> = Vec::with_capacity(self.props.len() + self.others.len() + 1);
+        for (i, &(pos, _, _)) in self.props.iter().enumerate() {
+            draw_order.push((pos.y as f32, DrawEntry::Prop(i)));
+        }
+        for (i, actor) in self.others.iter().enumerate() {
+            draw_order.push((actor.at.y, DrawEntry::Actor(i)));
+        }
+        draw_order.push((self.hero.0.y, DrawEntry::Hero));
+        draw_order.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        for (_, entry) in draw_order {
+            match entry {
+                DrawEntry::Prop(i) => {
+                    let (pos, sprite, glow) = self.props[i];
+                    let origin = screen(camera, scale, pos.x as f32, pos.y as f32);
+                    draw_entity_shadow(&mut frame, origin, scale);
+                    if let Some(color) = glow {
+                        sprite.draw_outlined(&mut frame, origin, scale, rgb(0x3b2f1e));
+                        let twinkle = 0.45 + 0.55 * (self.elapsed * 3.8 + (pos.x * 3 + pos.y) as f32).sin().abs();
+                        frame.fill_rectangle(
+                            Point::new(origin.x + 12.0 * scale, origin.y + 1.0 * scale),
+                            Size::new(2.0 * scale, 2.0 * scale),
+                            Color { a: twinkle, ..rgb(0xfef08a) },
+                        );
+                        frame.fill_rectangle(
+                            Point::new(origin.x + 12.5 * scale, origin.y),
+                            Size::new(1.0 * scale, 4.0 * scale),
+                            Color { a: twinkle * 0.5, ..color },
+                        );
+                    } else {
+                        sprite.draw(&mut frame, origin, scale);
+                    }
+                }
+                DrawEntry::Actor(i) => {
+                    let actor = &self.others[i];
+                    let origin = screen(camera, scale, actor.at.x, actor.at.y);
+                    let lift = entity_lift(actor.at.stride, self.elapsed, actor.phase, actor.ethereal);
+                    let draw_at = Point::new(origin.x, (origin.y - lift * scale).round());
+                    if actor.elite {
+                        let center = Point::new(origin.x + 8.0 * scale, origin.y + 9.0 * scale);
+                        let pulse = 0.22 + 0.08 * (self.elapsed * 4.0 + actor.phase).sin();
+                        frame.fill(&Path::circle(center, 10.5 * scale), Color { a: pulse, ..rgb(0xd946ef) });
+                    }
+                    draw_entity_shadow(&mut frame, origin, scale);
+                    if actor.elite {
+                        actor.sprite.draw_outlined(&mut frame, draw_at, scale, rgb(0xe879f9));
+                        let orbit = self.elapsed * 3.2 + actor.phase;
+                        let sx1 = 8.0 + orbit.cos() * 7.0;
+                        let sy1 = 5.0 + orbit.sin() * 3.0;
+                        let sx2 = 8.0 - orbit.cos() * 6.5;
+                        let sy2 = 9.0 - orbit.sin() * 2.5;
+                        let sparkle = rgb(0xfef08a);
+                        frame.fill_rectangle(Point::new(draw_at.x + sx1 * scale, draw_at.y + sy1 * scale), Size::new(1.8 * scale, 1.8 * scale), sparkle);
+                        frame.fill_rectangle(Point::new(draw_at.x + sx2 * scale, draw_at.y + sy2 * scale), Size::new(1.4 * scale, 1.4 * scale), rgb(0xf5d0fe));
+                    } else {
+                        actor.sprite.draw(&mut frame, draw_at, scale);
+                    }
+                }
+                DrawEntry::Hero => {
+                    let (at, sprite) = &self.hero;
+                    let origin = screen(camera, scale, at.x, at.y);
+                    if self.hero_sprinting {
+                        if let Some(t) = at.stride {
+                            draw_sprint_dust(&mut frame, origin, self.hero_facing, t, scale);
+                        }
+                    }
+                    let lift = entity_lift(at.stride, self.elapsed, 0.0, false);
+                    draw_entity_shadow(&mut frame, origin, scale);
+                    sprite.draw(&mut frame, Point::new(origin.x, (origin.y - lift * scale).round()), scale);
                 }
             }
-            draw_entity_shadow(&mut frame, origin, scale);
-            sprite.draw(&mut frame, Point::new(origin.x, origin.y - hop(at.stride) * scale), scale);
         }
-        // Overworld awareness badges (`!` spotted/chasing, `?` searching, cyan `!!` fleeing).
-        for (at, _, mood, _) in self.others.iter().filter(|(_, _, mood, _)| *mood != RoamerMood::Idle) {
-            let origin = screen(camera, scale, at.x, at.y);
-            draw_mood_badge(&mut frame, Point::new(origin.x, origin.y - hop(at.stride) * scale), *mood, scale);
+
+        // 4. Overworld awareness badges (`!` spotted/chasing, `?` searching, cyan `!!` fleeing).
+        for actor in self.others.iter().filter(|a| a.mood != RoamerMood::Idle) {
+            let origin = screen(camera, scale, actor.at.x, actor.at.y);
+            let lift = entity_lift(actor.at.stride, self.elapsed, actor.phase, actor.ethereal);
+            draw_mood_badge(&mut frame, Point::new(origin.x, (origin.y - lift * scale).round()), actor.mood, scale);
         }
+
+        // 5. Biome weather particles and subtle atmospheric edge vignette.
+        draw_biome_weather(&mut frame, self.biome, camera, bounds.size(), scale, self.elapsed);
+        draw_biome_vignette(&mut frame, self.biome, bounds.size());
+
         vec![frame.into_geometry()]
+    }
+}
+
+/// Vertical lift in sprite pixels: stride hop while stepping, gentle idle breathing while standing.
+fn entity_lift(stride: Option<f32>, elapsed: f32, phase: f32, ethereal: bool) -> f32 {
+    if stride.is_some() {
+        hop(stride) + if ethereal { 1.0 } else { 0.0 }
+    } else if ethereal {
+        1.2 + (elapsed * 2.6 + phase).sin() * 0.9
+    } else if (elapsed * 2.4 + phase).sin() > 0.35 {
+        0.4
+    } else {
+        0.0
+    }
+}
+
+/// Soft feathered borders where contrasting natural terrains meet, eliminating hard grid seams.
+fn draw_terrain_blending(frame: &mut Frame, map: &'static ZoneMap, high_tide: bool, pos: Pos, origin: Point, px: f32) {
+    let eff = |p: Pos| match map.tile(p) {
+        Tile::Shallows if high_tide => Tile::Water,
+        t => t,
+    };
+    let tile = eff(pos);
+    let mut rect = |x: u32, y: u32, w: u32, h: u32, color: Color| {
+        frame.fill_rectangle(
+            Point::new(origin.x + x as f32 * px, origin.y + y as f32 * px),
+            Size::new(w as f32 * px, h as f32 * px),
+            color,
+        );
+    };
+    let check_edges = |pred: &dyn Fn(Tile) -> bool| {
+        (
+            pos.y > 0 && pred(eff(Pos { x: pos.x, y: pos.y - 1 })),
+            pos.y + 1 < map.height && pred(eff(Pos { x: pos.x, y: pos.y + 1 })),
+            pos.x > 0 && pred(eff(Pos { x: pos.x - 1, y: pos.y })),
+            pos.x + 1 < map.width && pred(eff(Pos { x: pos.x + 1, y: pos.y })),
+        )
+    };
+    match tile {
+        Tile::Water => {
+            // Soft shoreline foam where water meets land.
+            let (n, s, w, e) = check_edges(&|t| t != Tile::Water && t != Tile::Bridge);
+            let foam = rgba(0xe0f2fe, 0.42);
+            let shallow = rgba(0x60a5fa, 0.25);
+            if n {
+                rect(0, 0, 16, 1, foam);
+                rect(0, 1, 16, 1, shallow);
+            }
+            if s {
+                rect(0, 15, 16, 1, foam);
+                rect(0, 14, 16, 1, shallow);
+            }
+            if w {
+                rect(0, 0, 1, 16, foam);
+                rect(1, 0, 1, 16, shallow);
+            }
+            if e {
+                rect(15, 0, 1, 16, foam);
+                rect(14, 0, 1, 16, shallow);
+            }
+        }
+        Tile::Lava => {
+            // Dark cooled basalt crust along lava edges.
+            let (n, s, w, e) = check_edges(&|t| t != Tile::Lava);
+            let crust = rgba(0x451a03, 0.65);
+            let rim = rgba(0x7c2d12, 0.45);
+            if n {
+                rect(0, 0, 16, 1, crust);
+                rect(0, 1, 16, 1, rim);
+            }
+            if s {
+                rect(0, 15, 16, 1, crust);
+                rect(0, 14, 16, 1, rim);
+            }
+            if w {
+                rect(0, 0, 1, 16, crust);
+                rect(1, 0, 1, 16, rim);
+            }
+            if e {
+                rect(15, 0, 1, 16, crust);
+                rect(14, 0, 1, 16, rim);
+            }
+        }
+        Tile::Bog => {
+            // Marsh grass fringe softening bog edges.
+            let (n, s, w, e) = check_edges(&|t| t == Tile::Marsh);
+            let fringe = rgba(0x4f6b3a, 0.55);
+            if n { rect(0, 0, 16, 2, fringe); }
+            if s { rect(0, 14, 16, 2, fringe); }
+            if w { rect(0, 0, 2, 16, fringe); }
+            if e { rect(14, 0, 2, 16, fringe); }
+        }
+        Tile::Ice => {
+            // Frosty snow rim around frozen lakes.
+            let (n, s, w, e) = check_edges(&|t| t == Tile::Snow);
+            let frost = rgba(0xf1f5f9, 0.58);
+            if n { rect(0, 0, 16, 2, frost); }
+            if s { rect(0, 14, 16, 2, frost); }
+            if w { rect(0, 0, 2, 16, frost); }
+            if e { rect(14, 0, 2, 16, frost); }
+        }
+        Tile::Quicksand => {
+            // Soft desert sand blending into quicksand pits.
+            let (n, s, w, e) = check_edges(&|t| t == Tile::Dune);
+            let rim = rgba(0xe0b872, 0.52);
+            if n { rect(0, 0, 16, 2, rim); }
+            if s { rect(0, 14, 16, 2, rim); }
+            if w { rect(0, 0, 2, 16, rim); }
+            if e { rect(14, 0, 2, 16, rim); }
+        }
+        Tile::Forest => {
+            // Soft sunlit grass overhang where forest meets meadow.
+            let (n, s, w, e) = check_edges(&|t| matches!(t, Tile::Grass | Tile::Flowers));
+            let rim = rgba(0x4a8229, 0.45);
+            if n { rect(0, 0, 16, 2, rim); }
+            if s { rect(0, 14, 16, 2, rim); }
+            if w { rect(0, 0, 2, 16, rim); }
+            if e { rect(14, 0, 2, 16, rim); }
+        }
+        _ => {}
+    }
+}
+
+/// Live animated accents drawn over water, lava, waystones, mirages, quicksand, starstone, and doors.
+#[allow(clippy::too_many_arguments)]
+fn draw_tile_animation(
+    frame: &mut Frame,
+    tile: Tile,
+    pos: Pos,
+    origin: Point,
+    px: f32,
+    high_tide: bool,
+    vanished: bool,
+    waystone_lit: bool,
+    t: f32,
+) {
+    let phase = (hash(pos, 711) % 628) as f32 * 0.01;
+    let mut rect = |x: f32, y: f32, w: f32, h: f32, color: Color| {
+        frame.fill_rectangle(Point::new(origin.x + x * px, origin.y + y * px), Size::new(w * px, h * px), color);
+    };
+    match tile {
+        Tile::Water | Tile::Shallows if tile == Tile::Water || high_tide => {
+            let drift = ((t * 2.2 + phase).sin() * 2.5).round();
+            let glint = 0.25 + 0.35 * (t * 2.8 + phase * 1.7).sin().max(0.0);
+            rect((3.0 + drift).clamp(1.0, 11.0), 4.0, 4.0, 1.0, rgba(0xbae6fd, glint));
+            rect((8.0 - drift).clamp(1.0, 11.0), 11.0, 3.0, 1.0, rgba(0xe0f2fe, glint * 0.9));
+        }
+        Tile::Lava => {
+            let pulse = 0.35 + 0.45 * (t * 2.4 + phase).sin().abs();
+            let bx = 3.0 + ((hash(pos, 720) % 9) as f32);
+            let by = 3.0 + ((hash(pos, 721) % 9) as f32);
+            rect(bx, by, 3.0, 2.0, rgba(0xfef08a, pulse));
+            let pop = (t * 1.6 + phase) % 1.0;
+            if pop < 0.35 {
+                let px2 = 2.0 + ((hash(pos, 722) % 11) as f32);
+                let py2 = 2.0 + ((hash(pos, 723) % 11) as f32);
+                rect(px2, py2, 2.0, 2.0, rgba(0xffffff, 0.7 * (1.0 - pop / 0.35)));
+            }
+        }
+        Tile::Waystone if waystone_lit => {
+            let pulse = 0.45 + 0.5 * (t * 3.0).sin().abs();
+            rect(6.0, 5.0, 4.0, 1.0, rgba(0xcffafe, pulse));
+            rect(7.0, 7.0, 2.0, 3.0, rgba(0x67e8f9, pulse));
+            let rise = (t * 4.0) % 6.0;
+            rect(5.0 + (t * 2.0).sin() * 2.0, (9.0 - rise).max(1.0), 1.5, 1.5, rgba(0xa5f3fc, 0.8 * (1.0 - rise / 6.0)));
+        }
+        Tile::Mirage if !vanished => {
+            // Subtle heat-haze shimmer distinguishes a mirage for observant players.
+            let shimmer = (t * 5.5 + phase).sin();
+            if shimmer > 0.25 {
+                rect(4.0 + shimmer * 1.5, 6.0, 8.0, 1.0, rgba(0xfef3c7, 0.35));
+                rect(3.0 - shimmer * 1.5, 10.0, 9.0, 1.0, rgba(0x67e8f9, 0.25));
+            }
+        }
+        Tile::Quicksand => {
+            let angle = t * 1.4 + phase;
+            let sx = 7.5 + angle.cos() * 4.0;
+            let sy = 7.5 + angle.sin() * 3.0;
+            rect(sx, sy, 2.0, 1.0, rgba(0x6b4c24, 0.45));
+        }
+        Tile::Starstone => {
+            let twinkle = (t * 2.2 + phase * 2.3).sin();
+            if twinkle > 0.6 {
+                let sx = (hash(pos, 730) % 14) as f32 + 1.0;
+                let sy = (hash(pos, 731) % 14) as f32 + 1.0;
+                rect(sx, sy, 1.2, 1.2, rgba(0xe9d5ff, (twinkle - 0.6) * 2.0));
+            }
+        }
+        Tile::WakingDoor => {
+            let pulse = 0.25 + 0.25 * (t * 2.5).sin().abs();
+            rect(5.0, 5.0, 6.0, 8.0, rgba(0xc4b5fd, pulse));
+        }
+        Tile::InnDoor => {
+            let flicker = 0.14 + 0.08 * (t * 6.5 + phase).sin();
+            rect(0.0, 3.0, 5.0, 7.0, rgba(0xfde047, flicker));
+        }
+        Tile::ForgeDoor => {
+            let flicker = 0.22 + 0.14 * (t * 7.2 + phase).sin().abs();
+            rect(4.0, 11.0, 8.0, 5.0, rgba(0xf97316, flicker));
+        }
+        _ => {}
+    }
+}
+
+/// Soft radial light pools cast onto nearby ground by lava, lit waystones, lanterns, and the Waking Door.
+fn draw_tile_light_halos(
+    frame: &mut Frame,
+    map: &'static ZoneMap,
+    (left, top, right, bottom): (i32, i32, i32, i32),
+    camera: (f32, f32),
+    scale: f32,
+    waystone_lit: bool,
+    t: f32,
+) {
+    let glow = |frame: &mut Frame, pos: Pos, radius: f32, color: Color, alpha: f32| {
+        let origin = screen(camera, scale, pos.x as f32, pos.y as f32);
+        let center = Point::new(origin.x + 8.0 * scale, origin.y + 8.0 * scale);
+        frame.fill(&Path::circle(center, radius * scale), Color { a: alpha, ..color });
+    };
+    for y in (top - 1).max(0)..=(bottom + 1).min(map.height - 1) {
+        for x in (left - 1).max(0)..=(right + 1).min(map.width - 1) {
+            let pos = Pos { x, y };
+            match map.tile(pos) {
+                Tile::Lava => {
+                    let pulse = 0.11 + 0.03 * (t * 2.5 + (x + y) as f32).sin();
+                    glow(frame, pos, 16.0, rgb(0xf97316), pulse);
+                }
+                Tile::Waystone if waystone_lit => {
+                    let pulse = 0.16 + 0.05 * (t * 2.8).sin();
+                    glow(frame, pos, 20.0, rgb(0x38bdf8), pulse);
+                    glow(frame, pos, 11.0, rgb(0xa5f3fc), pulse * 0.9);
+                }
+                Tile::WakingDoor => {
+                    let pulse = 0.16 + 0.06 * (t * 2.2).sin();
+                    glow(frame, pos, 22.0, rgb(0xa78bfa), pulse);
+                }
+                Tile::InnDoor => {
+                    let flicker = 0.12 + 0.04 * (t * 6.0).sin();
+                    glow(frame, pos, 16.0, rgb(0xfde047), flicker);
+                }
+                Tile::ForgeDoor => {
+                    let flicker = 0.16 + 0.06 * (t * 7.0).sin().abs();
+                    glow(frame, pos, 18.0, rgb(0xf97316), flicker);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Drifting biome-specific weather and ambient particles across the visible viewport.
+fn draw_biome_weather(frame: &mut Frame, biome: Biome, camera: (f32, f32), bounds: Size, scale: f32, t: f32) {
+    let w = bounds.width.max(1.0);
+    let h = bounds.height.max(1.0);
+    let tile = SIZE as f32 * scale;
+    let cam_x = camera.0 * tile;
+    let cam_y = camera.1 * tile;
+    let wrap = |v: f32, span: f32| ((v % span) + span) % span;
+
+    match biome {
+        Biome::Meadow => {
+            // Sunlit drifting pollen & occasional fluttering golden butterflies.
+            for i in 0..16 {
+                let seed = i as f32;
+                let wx = seed * 137.0 + t * (9.0 + (i % 3) as f32 * 4.0) + (t * 1.4 + seed).sin() * 14.0;
+                let wy = seed * 91.0 + (t * 1.1 + seed * 1.7).cos() * 18.0;
+                let x = wrap(wx - cam_x, w);
+                let y = wrap(wy - cam_y, h);
+                if i < 3 {
+                    let wing = if ((t * 9.0 + seed).sin()) > 0.0 { 2.0 } else { 1.0 };
+                    frame.fill_rectangle(Point::new(x, y), Size::new(wing * scale, 1.2 * scale), rgba(0xfef08a, 0.85));
+                } else {
+                    let alpha = 0.25 + 0.25 * (t * 2.0 + seed).sin().abs();
+                    frame.fill_rectangle(Point::new(x, y), Size::new(1.2 * scale, 1.2 * scale), rgba(0xfef9c3, alpha));
+                }
+            }
+        }
+        Biome::Forest => {
+            // Glowing emerald-gold fireflies weaving through Darkwood.
+            for i in 0..18 {
+                let seed = i as f32;
+                let wx = seed * 151.0 + (t * (0.6 + (i % 4) as f32 * 0.2) + seed).sin() * 34.0;
+                let wy = seed * 113.0 + (t * 0.8 + seed * 1.3).cos() * 26.0;
+                let x = wrap(wx - cam_x, w);
+                let y = wrap(wy - cam_y, h);
+                let glow = 0.25 + 0.65 * (t * 2.6 + seed * 1.9).sin().max(0.0);
+                frame.fill(&Path::circle(Point::new(x, y), 3.0 * scale), rgba(0xd9f99d, glow * 0.25));
+                frame.fill_rectangle(Point::new(x, y), Size::new(1.5 * scale, 1.5 * scale), rgba(0xecfccb, glow));
+            }
+        }
+        Biome::Marsh => {
+            // Rolling pale marsh mist bands + glowing bog fireflies.
+            for band in 0..3 {
+                let drift = ((t * (10.0 + band as f32 * 4.0) + band as f32 * 220.0) % (w + 260.0)) - 130.0;
+                let y = h * (0.22 + band as f32 * 0.28) + (t * 0.5 + band as f32).sin() * 10.0;
+                frame.fill_rectangle(Point::new(drift, y), Size::new(220.0, 28.0), rgba(0xd1fae5, 0.06));
+            }
+            for i in 0..14 {
+                let seed = i as f32;
+                let wx = seed * 163.0 + (t * 0.7 + seed).sin() * 28.0;
+                let wy = seed * 97.0 + (t * 0.9 + seed * 1.5).cos() * 20.0;
+                let x = wrap(wx - cam_x, w);
+                let y = wrap(wy - cam_y, h);
+                let glow = 0.2 + 0.6 * (t * 2.4 + seed * 2.1).sin().max(0.0);
+                frame.fill_rectangle(Point::new(x, y), Size::new(1.5 * scale, 1.5 * scale), rgba(0xbef264, glow));
+            }
+        }
+        Biome::Snow => {
+            // Two layers of gently slanted falling snowflakes.
+            for i in 0..34 {
+                let seed = i as f32;
+                let fast = i % 3 == 0;
+                let speed_y = if fast { 48.0 } else { 28.0 };
+                let speed_x = if fast { -22.0 } else { -12.0 };
+                let x = wrap(seed * 97.0 + t * speed_x + (t * 1.8 + seed).sin() * 8.0 - cam_x * 0.35, w);
+                let y = wrap(seed * 73.0 + t * speed_y - cam_y * 0.35, h);
+                let sz = if fast { 1.6 * scale } else { 1.1 * scale };
+                let alpha = if fast { 0.75 } else { 0.45 };
+                frame.fill_rectangle(Point::new(x, y), Size::new(sz, sz), rgba(0xf8fafc, alpha));
+            }
+        }
+        Biome::Ash => {
+            // Rising glowing embers and drifting grey ash flakes.
+            for i in 0..26 {
+                let seed = i as f32;
+                let ember = i % 2 == 0;
+                let x = wrap(seed * 109.0 + t * 14.0 + (t * 2.1 + seed).sin() * 14.0 - cam_x * 0.5, w);
+                let y = wrap(seed * 89.0 - t * (if ember { 34.0 } else { 16.0 }) - cam_y * 0.5, h);
+                if ember {
+                    let flicker = 0.5 + 0.5 * (t * 6.0 + seed).sin().abs();
+                    frame.fill_rectangle(Point::new(x, y), Size::new(1.5 * scale, 1.5 * scale), rgba(0xfb923c, flicker));
+                } else {
+                    frame.fill_rectangle(Point::new(x, y), Size::new(1.3 * scale, 1.0 * scale), rgba(0xd6d3d1, 0.38));
+                }
+            }
+        }
+        Biome::Coast => {
+            // Breezy coastal sea-spray motes drifting inland.
+            for i in 0..14 {
+                let seed = i as f32;
+                let x = wrap(seed * 131.0 - t * 24.0 - cam_x * 0.4, w);
+                let y = wrap(seed * 83.0 + (t * 1.4 + seed).sin() * 10.0 - cam_y * 0.4, h);
+                frame.fill_rectangle(Point::new(x, y), Size::new(2.0 * scale, 1.0 * scale), rgba(0xe0f2fe, 0.32));
+            }
+        }
+        Biome::Desert => {
+            // Wind-blown golden sand streaks sweeping across the dunes.
+            for i in 0..18 {
+                let seed = i as f32;
+                let x = wrap(seed * 149.0 + t * (65.0 + (i % 4) as f32 * 18.0) - cam_x * 0.4, w);
+                let y = wrap(seed * 79.0 + t * 8.0 - cam_y * 0.4, h);
+                frame.fill_rectangle(Point::new(x, y), Size::new(4.5 * scale, 0.9 * scale), rgba(0xfde68a, 0.28));
+            }
+        }
+        Biome::Cavern => {
+            // Slowly drifting faint crystal dust in the caverns.
+            for i in 0..14 {
+                let seed = i as f32;
+                let x = wrap(seed * 141.0 + (t * 0.5 + seed).sin() * 18.0 - cam_x, w);
+                let y = wrap(seed * 101.0 - t * 6.0 - cam_y, h);
+                let alpha = 0.2 + 0.35 * (t * 2.0 + seed).sin().abs();
+                frame.fill_rectangle(Point::new(x, y), Size::new(1.3 * scale, 1.3 * scale), rgba(0x67e8f9, alpha));
+            }
+        }
+        Biome::Ruins => {
+            // Ancient drifting dust motes.
+            for i in 0..14 {
+                let seed = i as f32;
+                let x = wrap(seed * 127.0 + t * 7.0 - cam_x, w);
+                let y = wrap(seed * 93.0 + (t * 0.8 + seed).sin() * 12.0 - cam_y, h);
+                frame.fill_rectangle(Point::new(x, y), Size::new(1.3 * scale, 1.3 * scale), rgba(0xe7e5e4, 0.30));
+            }
+        }
+        Biome::Crater => {
+            // Rising violet and gold starlight motes in low gravity.
+            for i in 0..24 {
+                let seed = i as f32;
+                let x = wrap(seed * 117.0 + (t * 1.1 + seed).sin() * 16.0 - cam_x * 0.6, w);
+                let y = wrap(seed * 89.0 - t * (14.0 + (i % 3) as f32 * 6.0) - cam_y * 0.6, h);
+                let alpha = 0.35 + 0.55 * (t * 3.0 + seed).sin().abs();
+                let color = if i % 3 == 0 { rgb(0xfef08a) } else { rgb(0xc4b5fd) };
+                frame.fill_rectangle(Point::new(x, y), Size::new(1.5 * scale, 1.5 * scale), Color { a: alpha, ..color });
+            }
+        }
+    }
+}
+
+/// Subtle per-biome atmospheric screen framing and color mood around viewport edges.
+fn draw_biome_vignette(frame: &mut Frame, biome: Biome, bounds: Size) {
+    let (tint, strength) = match biome {
+        Biome::Meadow | Biome::Coast => (rgb(0x0c141c), 0.10),
+        Biome::Forest => (rgb(0x071a12), 0.24),
+        Biome::Marsh => (rgb(0x0a1c17), 0.22),
+        Biome::Cavern => (rgb(0x09070b), 0.32),
+        Biome::Ruins => (rgb(0x141218), 0.20),
+        Biome::Snow => (rgb(0x0f1f33), 0.14),
+        Biome::Ash => (rgb(0x240b06), 0.22),
+        Biome::Desert => (rgb(0x291808), 0.14),
+        Biome::Crater => (rgb(0x120824), 0.28),
+    };
+    let edge = bounds.width.min(bounds.height) * 0.08;
+    for step in 0..3 {
+        let inset = step as f32 * (edge / 3.0);
+        let thick = edge / 3.0 + 1.0;
+        let alpha = strength * (1.0 - step as f32 / 3.0);
+        let color = Color { a: alpha, ..tint };
+        // Top, bottom, left, right bands.
+        frame.fill_rectangle(Point::new(0.0, inset), Size::new(bounds.width, thick), color);
+        frame.fill_rectangle(Point::new(0.0, bounds.height - inset - thick), Size::new(bounds.width, thick), color);
+        frame.fill_rectangle(Point::new(inset, inset + thick), Size::new(thick, (bounds.height - 2.0 * (inset + thick)).max(0.0)), color);
+        frame.fill_rectangle(
+            Point::new(bounds.width - inset - thick, inset + thick),
+            Size::new(thick, (bounds.height - 2.0 * (inset + thick)).max(0.0)),
+            color,
+        );
     }
 }
 
@@ -622,7 +1154,7 @@ pub fn export_png(world: &World, hero: Sprite, path: &std::path::Path, scale: us
         draw_entity_shadow(&mut image, origin, px);
         sprite.draw(&mut image, origin, px);
     }
-    for (glide, sprite) in view.others.iter().map(|(g, s, _, _)| (g, s)).chain([(&view.hero.0, &view.hero.1)]) {
+    for (glide, sprite) in view.others.iter().map(|a| (&a.at, &a.sprite)).chain([(&view.hero.0, &view.hero.1)]) {
         let origin = at(world.zone, Pos { x: glide.x as i32, y: glide.y as i32 });
         draw_entity_shadow(&mut image, origin, px);
         sprite.draw(&mut image, origin, px);

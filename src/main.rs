@@ -36,6 +36,7 @@ fn main() -> iced::Result {
 
     iced::application(Game::default, Game::update, Game::view)
         .subscription(Game::subscription)
+        .theme(ui::theme)
         .title("Iced Iced Baby: Battle!")
         .window_size((960.0, 860.0))
         .centered()
