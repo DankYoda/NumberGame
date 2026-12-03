@@ -27,6 +27,7 @@ enum Biome {
     Snow,
     Ash,
     Coast,
+    Desert,
 }
 
 impl Biome {
@@ -40,6 +41,7 @@ impl Biome {
                 Tile::Snow | Tile::Ice => return Biome::Snow,
                 Tile::Ash | Tile::Lava => return Biome::Ash,
                 Tile::Sand | Tile::Shallows => return Biome::Coast,
+                Tile::Dune | Tile::Quicksand | Tile::Mirage => return Biome::Desert,
                 Tile::Forest => forest = true,
                 Tile::Ruins => ruins = true,
                 _ => {}
@@ -61,6 +63,8 @@ pub struct MapView {
     biome: Biome,
     /// The tide is in, so tide flats are drawn as sea.
     high_tide: bool,
+    /// Mirages the hero has seen through, drawn as plain sand.
+    vanished: Vec<Pos>,
     hero: (Glide, Sprite),
     /// Monsters and villagers.
     others: Vec<(Glide, Sprite)>,
@@ -84,6 +88,7 @@ impl MapView {
             map,
             biome: Biome::of(map),
             high_tide: world.high_tide(),
+            vanished: world.vanished().to_vec(),
             hero: (hero, hero_sprite),
             others: monsters.chain(villagers).collect(),
         }
@@ -133,7 +138,8 @@ impl<Message> canvas::Program<Message> for MapView {
             for x in left..=right {
                 let pos = Pos { x, y };
                 if self.map.contains(pos) {
-                    draw_tile(&mut frame, self.map, self.biome, self.high_tide, pos, screen(camera, x as f32, y as f32), TILE_SCALE);
+                    let vanished = self.vanished.contains(&pos);
+                    draw_tile(&mut frame, self.map, self.biome, (self.high_tide, vanished), pos, screen(camera, x as f32, y as f32), TILE_SCALE);
                 }
             }
         }
@@ -368,6 +374,10 @@ fn map_color(tile: Tile) -> Color {
         Tile::Ash => 0x5f5955,
         Tile::Sand => 0xe6d3a3,
         Tile::Shallows => 0xb9a47a,
+        Tile::Dune => 0xe0b872,
+        Tile::Quicksand => 0xb8925a,
+        // From afar, a mirage looks just like a waystone, on the maps too.
+        Tile::Mirage => 0x67e8f9,
         Tile::Lava => 0xea580c,
         Tile::Road => 0xb89462,
         Tile::Bridge => 0x9a6a3a,
@@ -437,7 +447,7 @@ pub fn export_png(world: &World, hero: Sprite, path: &std::path::Path, scale: us
         let biome = Biome::of(map);
         for pos in map.positions() {
             // The whole-world picture shows every beach at low tide.
-            draw_tile(&mut image, map, biome, false, pos, at(zone, pos), px);
+            draw_tile(&mut image, map, biome, (false, false), pos, at(zone, pos), px);
         }
     }
     let view = MapView::new(world, hero);
@@ -474,6 +484,8 @@ struct Painter<'a> {
     map: &'static ZoneMap,
     biome: Biome,
     high_tide: bool,
+    /// This tile is a mirage the hero has seen through.
+    vanished: bool,
     origin: Point,
     px: f32,
     pos: Pos,
@@ -538,8 +550,10 @@ fn hash(pos: Pos, salt: u32) -> u32 {
     h ^ (h >> 15)
 }
 
-fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, high_tide: bool, pos: Pos, origin: Point, px: f32) {
-    let mut p = Painter { surface, map, biome, high_tide, origin, px, pos };
+/// Draws one tile. `(high_tide, vanished)`: whether the tide is in, and whether this tile is a
+/// mirage the hero has seen through.
+fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, (high_tide, vanished): (bool, bool), pos: Pos, origin: Point, px: f32) {
+    let mut p = Painter { surface, map, biome, high_tide, vanished, origin, px, pos };
     let tile = map.tile(pos);
     match tile {
         Tile::Grass | Tile::Lawn => grass(&mut p),
@@ -621,6 +635,10 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, hig
         Tile::Sand => sand(&mut p),
         Tile::Shallows if p.high_tide => draw_water(&mut p),
         Tile::Shallows => draw_shallows(&mut p),
+        Tile::Dune => dune(&mut p),
+        Tile::Quicksand => draw_quicksand(&mut p),
+        Tile::Mirage if p.vanished => dune(&mut p),
+        Tile::Mirage => draw_mirage(&mut p),
         Tile::Lava => draw_lava(&mut p),
         Tile::Road => draw_road(&mut p),
         Tile::Bridge => draw_bridge(&mut p),
@@ -673,6 +691,8 @@ fn draw_fence(p: &mut Painter) {
     match p.biome {
         Biome::Snow => snow(p),
         Biome::Coast => sand(p),
+        Biome::Desert => dune(p),
+        Biome::Ash => ash(p),
         _ => grass(p),
     }
     let (rail, rail_hi, post, post_hi) = (rgb(0x8b5a2b), rgb(0xa36e3b), rgb(0x6b4423), rgb(0x85552d));
@@ -771,6 +791,7 @@ fn draw_cobbles(p: &mut Painter) {
     let (ground, (g_main, g_dark)) = match p.biome {
         Biome::Snow => (Some(Tile::Snow), (rgb(0xe8eef5), rgb(0xc9d6e4))),
         Biome::Coast => (Some(Tile::Sand), (rgb(0xe6d3a3), rgb(0xcdb787))),
+        Biome::Desert => (Some(Tile::Dune), (rgb(0xe0b872), rgb(0xc99d58))),
         _ => (None, (rgb(0x5b9a35), rgb(0x4a8229))),
     };
     let is_grassy = |t: Tile| Some(t) == ground || matches!(t, Tile::Grass | Tile::Lawn | Tile::Flowers | Tile::FlowerBed | Tile::Fence);
@@ -818,6 +839,8 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
         Tile::Fence if biome == Biome::Coast => (rgb(0xe6d3a3), rgb(0xcdb787)),
         Tile::Sand => (rgb(0xe6d3a3), rgb(0xcdb787)),
         Tile::Shallows => (rgb(0xb9a47a), rgb(0x9c8a63)),
+        Tile::Dune | Tile::Mirage => (rgb(0xe0b872), rgb(0xc99d58)),
+        Tile::Quicksand => (rgb(0xb8925a), rgb(0x9a7746)),
         Tile::Grass | Tile::Lawn | Tile::Flowers | Tile::FlowerBed | Tile::Fence => (rgb(0x5b9a35), rgb(0x4a8229)),
         Tile::Forest => (rgb(0x2f5d22), rgb(0x244a1a)),
         Tile::Ruins | Tile::Wall => (rgb(0x8a8580), rgb(0x6e6a65)),
@@ -835,6 +858,7 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
             Biome::Snow => (rgb(0xe8eef5), rgb(0xc9d6e4)),
             Biome::Ash => (rgb(0x5f5955), rgb(0x47423f)),
             Biome::Coast => (rgb(0xe6d3a3), rgb(0xcdb787)),
+            Biome::Desert => (rgb(0xe0b872), rgb(0xc99d58)),
             _ => (rgb(0x5b9a35), rgb(0x4a8229)),
         },
         Tile::Mountain => match biome {
@@ -842,6 +866,7 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
             Biome::Snow => (rgb(0xe8eef5), rgb(0xc9d6e4)),
             Biome::Ash => (rgb(0x5f5955), rgb(0x47423f)),
             Biome::Coast => (rgb(0xe6d3a3), rgb(0xcdb787)),
+            Biome::Desert => (rgb(0xe0b872), rgb(0xc99d58)),
             _ => (rgb(0x6c6660), rgb(0x4e4944)),
         },
         _ => (rgb(0x93734a), rgb(0x7d613c)),
@@ -1033,6 +1058,7 @@ fn draw_water(p: &mut Painter) {
             Biome::Snow => rgb(0xe8eef5),
             Biome::Ash => rgb(0x5f5955),
             Biome::Coast => rgb(0xe6d3a3),
+            Biome::Desert => rgb(0xe0b872),
             _ => rgb(0x5b9a35),
         };
         (land, rgb(0xa68b5b), rgb(0x755e3b))
@@ -1281,6 +1307,11 @@ fn draw_tree(p: &mut Painter) {
             sand(p);
             p.grid_flipped(&PALM, PALM_LEGEND, flipped);
         }
+        // Cacti stand in the dunes.
+        Biome::Desert => {
+            dune(p);
+            p.grid_flipped(&CACTUS, CACTUS_LEGEND, flipped);
+        }
         _ => {
             grass(p);
             p.grid_flipped(&OAK, TREE_LEGEND, flipped);
@@ -1306,6 +1337,7 @@ fn draw_mountain(p: &mut Painter) {
             Biome::Snow => snow(p),
             Biome::Ash => ash(p),
             Biome::Coast => sand(p),
+            Biome::Desert => dune(p),
             _ => grass(p),
         }
     }
@@ -1313,7 +1345,7 @@ fn draw_mountain(p: &mut Painter) {
     // Basalt with glowing embers in the wastes, sandstone by the sea, snow-capped rock everywhere else.
     let legend = match p.biome {
         Biome::Ash => BASALT_LEGEND,
-        Biome::Coast => SANDSTONE_LEGEND,
+        Biome::Coast | Biome::Desert => SANDSTONE_LEGEND,
         _ => MOUNTAIN_LEGEND,
     };
     p.grid_flipped(&MOUNTAIN, legend, flipped);
@@ -1406,6 +1438,7 @@ fn draw_waystone(p: &mut Painter) {
             Biome::Snow => snow(p),
             Biome::Ash => ash(p),
             Biome::Coast => sand(p),
+            Biome::Desert => dune(p),
         }
     }
     // Small oval stone dais beneath the waystone.
@@ -1439,6 +1472,43 @@ fn draw_shallows(p: &mut Painter) {
     p.scatter(77, 3, 1, 1, rgb(0xd7e8f5));
     if hash(p.pos, 78).is_multiple_of(4) {
         p.scatter(79, 1, 2, 1, rgb(0xe07b5f));
+    }
+}
+
+/// Warm, wind-rippled desert sand.
+fn dune(p: &mut Painter) {
+    p.fill(rgb(0xe0b872));
+    // Ripples blown by the wind, in curving rows.
+    for row in 0..3u32 {
+        let y = 3 + row * 5 + hash(p.pos, 80 + row) % 2;
+        let x = hash(p.pos, 83 + row) % 6;
+        p.rect(x, y, 8, 1, rgb(0xc99d58));
+        p.rect(x + 8, y.saturating_sub(1), 3.min(16 - (x + 8)), 1, rgb(0xc99d58));
+    }
+    p.scatter(86, 4, 1, 1, rgb(0xf0d49a));
+}
+
+/// Quicksand: darker, glistening sand that swirls in toward the middle of the pit.
+fn draw_quicksand(p: &mut Painter) {
+    p.fill(rgb(0xb8925a));
+    p.scatter(87, 4, 3, 1, rgb(0x9a7746));
+    p.scatter(88, 3, 1, 1, rgb(0xd9b77c));
+    // A swirl ring.
+    p.rect(4, 5, 8, 1, rgb(0xa1814e));
+    p.rect(3, 6, 1, 4, rgb(0xa1814e));
+    p.rect(12, 6, 1, 4, rgb(0xa1814e));
+    p.rect(4, 10, 8, 1, rgb(0xa1814e));
+    p.rect(7, 7, 2, 2, rgb(0x8a6a3e));
+}
+
+/// A mirage: a waystone shimmering in the heat haze, slightly see-through and wavering.
+fn draw_mirage(p: &mut Painter) {
+    dune(p);
+    p.grid(&WAYSTONE, MIRAGE_LEGEND);
+    // Heat-haze lines rippling across it.
+    for y in [4u32, 9, 13] {
+        let x = hash(p.pos, 89 + y) % 4;
+        p.rect(x, y, 10, 1, rgba(0xfff7e0, 0.35));
     }
 }
 
@@ -1700,6 +1770,33 @@ const SANDSTONE_LEGEND: Legend = &[
     ('k', rgb(0x6e573a)), // crevice
 ];
 
+const CACTUS_LEGEND: Legend = &[
+    ('G', rgb(0x76b852)), // lit cactus
+    ('g', rgb(0x4d8b3a)), // cactus
+    ('d', rgb(0x2f5d26)), // shaded cactus
+    ('s', rgb(0xc99d58)), // shadow on the sand
+];
+
+#[rustfmt::skip]
+const CACTUS: Grid = [
+    "................",
+    ".......gg.......",
+    "......gGgd......",
+    "......gGgd......",
+    "..gd..gGgd......",
+    "..gd..gGgd..gd..",
+    "..gGddgGgd..gd..",
+    "...gggGGgd..gd..",
+    "......gGgdddgd..",
+    "......gGgggggd..",
+    "......gGgd......",
+    "......gGgd......",
+    "......gGgd......",
+    "......gGgd......",
+    ".....sgGgds.....",
+    "....sssssssss...",
+];
+
 const PALM_LEGEND: Legend = &[
     ('G', rgb(0x6cc04a)), // lit fronds
     ('g', rgb(0x3f9a3a)), // fronds
@@ -1816,6 +1913,17 @@ const WAKING_DOOR: Grid = [
     "................",
 ];
 
+/// The waystone's colors, see-through: how a mirage looks through the heat haze.
+const MIRAGE_LEGEND: Legend = &[
+    ('S', rgba(0x4b5563, 0.6)),
+    ('s', rgba(0x9ca3af, 0.6)),
+    ('l', rgba(0xc7ccd3, 0.6)),
+    ('r', rgba(0x67e8f9, 0.6)),
+    ('v', rgba(0xa5f3fc, 0.6)),
+    ('m', rgba(0x6b7f45, 0.6)),
+    ('k', rgba(0x57524c, 0.6)),
+];
+
 const WAYSTONE_LEGEND: Legend = &[
     ('S', rgb(0x4b5563)), // dark stone
     ('s', rgb(0x9ca3af)), // stone
@@ -1891,6 +1999,12 @@ mod tests {
     }
 
     #[test]
+    fn mirages_look_just_like_waystones() {
+        let chars = |legend: Legend| legend.iter().map(|&(ch, _)| ch).collect::<Vec<_>>();
+        assert_eq!(chars(MIRAGE_LEGEND), chars(WAYSTONE_LEGEND));
+    }
+
+    #[test]
     fn each_zone_detects_its_biome() {
         assert_eq!(Biome::of(Zone::Bramblewick.map()), Biome::Meadow);
         assert_eq!(Biome::of(Zone::Greenhollow.map()), Biome::Meadow);
@@ -1904,6 +2018,8 @@ mod tests {
         assert_eq!(Biome::of(Zone::AshenWastes.map()), Biome::Ash);
         assert_eq!(Biome::of(Zone::SaltglassCoast.map()), Biome::Coast);
         assert_eq!(Biome::of(Zone::Saltmarrow.map()), Biome::Coast);
+        assert_eq!(Biome::of(Zone::SunscorchDunes.map()), Biome::Desert);
+        assert_eq!(Biome::of(Zone::Emberhold.map()), Biome::Ash);
     }
 
     #[test]

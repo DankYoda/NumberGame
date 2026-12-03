@@ -1,7 +1,7 @@
 use rand::Rng;
 
 use crate::gear::{Armor, Item, Slot, Weapon, CATALOG};
-use crate::shop::{sell_price, temper_price, Pack, Supply};
+use crate::shop::{sell_price, temper_price, Pack, Supply, SALVE_PRICE, SALVE_STEPS};
 
 const BASE_HP: u32 = 60;
 const BASE_STRENGTH: u32 = 4;
@@ -13,6 +13,12 @@ pub const HP_PER_LEVEL: u32 = 8;
 pub const STRENGTH_PER_LEVEL: u32 = 2;
 /// Fraction of max HP the heat of the Ashen Wastes burns away with each step across open ash.
 pub const HEAT_BURN: f32 = 0.02;
+
+/// How long a scorpion's venom lasts: battle turns and steps on the map both count.
+pub const POISON_LENGTH: u32 = 12;
+/// Fraction of max HP poison takes each battle turn, and each step on the map.
+pub const POISON_BATTLE: f32 = 0.04;
+pub const POISON_STEP: f32 = 0.02;
 
 /// Where a piece of the hero's gear is: worn, or in the bag at an index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,12 +77,29 @@ pub struct Hero {
     pub gold: u32,
     /// Supplies bought in town, carried into every battle until used.
     pub pack: Pack,
+    /// Turns or steps of poison left.
+    pub poison: u32,
+    /// Steps across ash left before Emberhold's cooling salve wears off.
+    pub cooled: u32,
 }
 
 impl Hero {
     pub fn new(rng: &mut impl Rng) -> Self {
         let (weapon, armor) = CATALOG.starter_kit(rng);
-        Hero { level: 1, xp: 0, max_hp: BASE_HP, hp: BASE_HP, weapon, armor, helmet: None, bag: Vec::new(), gold: 0, pack: Pack::default() }
+        Hero {
+            level: 1,
+            xp: 0,
+            max_hp: BASE_HP,
+            hp: BASE_HP,
+            weapon,
+            armor,
+            helmet: None,
+            bag: Vec::new(),
+            gold: 0,
+            pack: Pack::default(),
+            poison: 0,
+            cooled: 0,
+        }
     }
 
     pub fn strength(&self) -> u32 {
@@ -212,10 +235,45 @@ impl Hero {
     /// Burns away a little HP for a step across scorching ash. The heat wears you down but never
     /// finishes you off: it stops at 1 HP. Returns how much was lost.
     pub fn scorch(&mut self) -> u32 {
+        if self.cooled > 0 {
+            self.cooled -= 1;
+            return 0;
+        }
         let burn = ((self.max_hp as f32 * HEAT_BURN).round() as u32).max(1);
         let lost = burn.min(self.hp.saturating_sub(1));
         self.hp -= lost;
         lost
+    }
+
+    /// A night at an inn: full HP, and any poison drawn out.
+    pub fn rest(&mut self) {
+        self.hp = self.max_hp;
+        self.poison = 0;
+    }
+
+    /// Poison wears on: loses `fraction` of max HP (never the last point) and a turn or step of
+    /// poison. Returns the HP lost.
+    pub fn poison_tick(&mut self, fraction: f32) -> u32 {
+        if self.poison == 0 {
+            return 0;
+        }
+        self.poison -= 1;
+        let sting = ((self.max_hp as f32 * fraction).round() as u32).max(1);
+        let lost = sting.min(self.hp.saturating_sub(1));
+        self.hp -= lost;
+        lost
+    }
+
+    pub fn can_buy_salve(&self) -> bool {
+        self.gold >= SALVE_PRICE
+    }
+
+    /// Buys and rubs on a cooling salve: the ash can't burn the hero for a while.
+    pub fn buy_salve(&mut self) {
+        if self.can_buy_salve() {
+            self.gold -= SALVE_PRICE;
+            self.cooled = SALVE_STEPS;
+        }
     }
 
     /// Heals up to `amount`, never above max HP. Returns how much was actually restored.
@@ -261,6 +319,36 @@ mod tests {
     }
 
     #[test]
+    fn cooling_salve_keeps_the_heat_off_for_a_while() {
+        let mut hero = Hero::new(&mut rand::rng());
+        hero.max_hp = 200;
+        hero.hp = 200;
+        hero.gold = SALVE_PRICE;
+        hero.buy_salve();
+        assert_eq!((hero.gold, hero.cooled), (0, SALVE_STEPS));
+        for _ in 0..SALVE_STEPS {
+            assert_eq!(hero.scorch(), 0);
+        }
+        assert_eq!(hero.hp, 200);
+        assert_eq!(hero.scorch(), 4, "the salve has worn off");
+    }
+
+    #[test]
+    fn poison_wears_off_never_kills_and_an_inn_cures_it() {
+        let mut hero = Hero::new(&mut rand::rng());
+        hero.max_hp = 100;
+        hero.hp = 100;
+        hero.poison = POISON_LENGTH;
+        assert_eq!(hero.poison_tick(POISON_STEP), 2);
+        assert_eq!(hero.poison, POISON_LENGTH - 1);
+        hero.hp = 1;
+        assert_eq!(hero.poison_tick(POISON_STEP), 0, "poison never takes the last point");
+        hero.rest();
+        assert_eq!((hero.hp, hero.poison), (100, 0));
+        assert_eq!(hero.poison_tick(POISON_STEP), 0);
+    }
+
+    #[test]
     fn heat_wears_you_down_but_never_kills() {
         let mut hero = Hero::new(&mut rand::rng());
         hero.max_hp = 200;
@@ -278,7 +366,7 @@ mod tests {
     }
 
     fn bare_hero() -> Hero {
-        Hero { level: 1, xp: 0, max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new(), gold: 0, pack: Pack::default() }
+        Hero { level: 1, xp: 0, max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new(), gold: 0, pack: Pack::default(), poison: 0, cooled: 0 }
     }
 
     #[test]

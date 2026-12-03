@@ -19,6 +19,8 @@ const FROSTSCALE_POWER: f32 = 1.5;
 const SHELL_CHANCE: f64 = 0.3;
 /// Chance a luring monster sings instead of attacking.
 const SONG_CHANCE: f64 = 0.3;
+/// Chance a burrowing monster dives underground, to erupt the turn after.
+const BURROW_CHANCE: f64 = 0.3;
 /// How hard a volatile monster bursts when it dies, as a multiple of its attack.
 pub const VOLATILE_BURST: f32 = 0.8;
 
@@ -47,6 +49,10 @@ pub enum Quirk {
     Shellbound,
     /// Sometimes sings, and a hero who doesn't guard against it loses their next turn.
     Lure,
+    /// Its hits poison the hero, unless they guard. The poison keeps hurting after the fight.
+    Venom,
+    /// Sometimes burrows out of reach for a turn, then erupts beneath the hero.
+    Burrower,
 }
 
 impl Quirk {
@@ -63,6 +69,8 @@ impl Quirk {
             Quirk::Volatile => "Volatile: bursts into flame when it dies, burning you",
             Quirk::Shellbound => "Shelled: sometimes hides in its shell, and blows can't touch it",
             Quirk::Lure => "Siren song: Defend against it, or lose your next turn",
+            Quirk::Venom => "Venomous: its hits poison you unless you Defend",
+            Quirk::Burrower => "Burrower: dives out of reach, then erupts beneath you",
         }
     }
 }
@@ -80,6 +88,10 @@ pub enum Intent {
     Shell,
     /// Sings: unless the hero guards, they lose their next turn.
     Song,
+    /// Dives underground: it doesn't attack, and takes no damage this turn. It erupts next turn.
+    Burrow,
+    /// Bursts up from underground: a heavy attack.
+    Erupt,
 }
 
 struct Template {
@@ -97,7 +109,7 @@ struct Template {
     quirk: Quirk,
 }
 
-const BESTIARY: [Template; 13] = [
+const BESTIARY: [Template; 15] = [
     Template { name: "Goblin", hp: 30, attack: 7, armor: 0.0, speed: 12, xp: 10, gold: 12, attack_name: "Stab", heavy_name: "Frenzied Stab", quirk: Quirk::Thief },
     Template { name: "Skeleton", hp: 36, attack: 8, armor: 2.0, speed: 9, xp: 12, gold: 8, attack_name: "Rusty Slash", heavy_name: "Bone Crush", quirk: Quirk::Brittle },
     Template { name: "Dire Wolf", hp: 32, attack: 9, armor: 0.0, speed: 18, xp: 15, gold: 10, attack_name: "Bite", heavy_name: "Savage Maul", quirk: Quirk::Pouncer },
@@ -110,6 +122,8 @@ const BESTIARY: [Template; 13] = [
     Template { name: "Fire Imp", hp: 48, attack: 16, armor: 1.0, speed: 16, xp: 50, gold: 40, attack_name: "Firebolt", heavy_name: "Inferno Burst", quirk: Quirk::Volatile },
     Template { name: "Reefclaw", hp: 46, attack: 9, armor: 4.0, speed: 6, xp: 20, gold: 16, attack_name: "Pinch", heavy_name: "Crushing Claw", quirk: Quirk::Shellbound },
     Template { name: "Siren", hp: 34, attack: 10, armor: 0.0, speed: 15, xp: 22, gold: 18, attack_name: "Tidal Lash", heavy_name: "Riptide", quirk: Quirk::Lure },
+    Template { name: "Dune Scorpion", hp: 54, attack: 14, armor: 3.0, speed: 13, xp: 58, gold: 44, attack_name: "Pincer", heavy_name: "Venom Sting", quirk: Quirk::Venom },
+    Template { name: "Sandworm", hp: 90, attack: 16, armor: 2.0, speed: 7, xp: 64, gold: 48, attack_name: "Bite", heavy_name: "Thrash", quirk: Quirk::Burrower },
     Template { name: "Salamander", hp: 80, attack: 15, armor: 4.0, speed: 8, xp: 55, gold: 42, attack_name: "Searing Bite", heavy_name: "Tail Lash", quirk: Quirk::Regenerates },
 ];
 
@@ -182,6 +196,7 @@ impl Monster {
             Quirk::Pouncer if rng.random_bool(0.25) => Intent::Pounce,
             Quirk::Shellbound if rng.random_bool(SHELL_CHANCE) => Intent::Shell,
             Quirk::Lure if rng.random_bool(SONG_CHANCE) => Intent::Song,
+            Quirk::Burrower if rng.random_bool(BURROW_CHANCE) => Intent::Burrow,
             _ => {
                 let heavy_chance = if self.enraged { 0.5 } else { 0.25 };
                 if rng.random_bool(heavy_chance) {
@@ -205,6 +220,8 @@ impl Monster {
             Intent::Pounce => format!("The {} crouches low, ready to pounce!", self.name),
             Intent::Shell => format!("The {} is pulling into its shell.", self.name),
             Intent::Song => format!("The {} draws breath to sing...", self.name),
+            Intent::Burrow => format!("The {} is diving under the sand!", self.name),
+            Intent::Erupt => format!("The ground shakes beneath you. The {} is about to erupt!", self.name),
         }
     }
 

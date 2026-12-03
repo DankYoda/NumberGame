@@ -8,6 +8,9 @@ pub const MAX_CARRY: u32 = 3;
 pub const WHETSTONE_BONUS: f32 = 1.25;
 /// An ironbark tonic cuts damage taken to this fraction for the rest of the fight.
 pub const TONIC_DAMAGE_TAKEN: f32 = 0.75;
+/// Emberhold's cooling salve: its price, and how many steps across ash it keeps the heat off.
+pub const SALVE_PRICE: u32 = 20;
+pub const SALVE_STEPS: u32 = 60;
 
 /// Things the shop sells. They go in your pack and are used mid-fight, taking your turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,12 +23,14 @@ pub enum Supply {
     IronbarkTonic,
     /// Refill stamina.
     StaminaDraught,
+    /// Cure poison.
+    Antidote,
 }
 
 impl Supply {
-    pub const ALL: [Supply; 4] = [Supply::Potion, Supply::Whetstone, Supply::IronbarkTonic, Supply::StaminaDraught];
+    pub const ALL: [Supply; 5] = [Supply::Potion, Supply::Whetstone, Supply::IronbarkTonic, Supply::StaminaDraught, Supply::Antidote];
     /// The supplies with their own battle button. (Potions use the Potion button.)
-    pub const USABLE: [Supply; 3] = [Supply::Whetstone, Supply::IronbarkTonic, Supply::StaminaDraught];
+    pub const USABLE: [Supply; 4] = [Supply::Whetstone, Supply::IronbarkTonic, Supply::StaminaDraught, Supply::Antidote];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -33,6 +38,7 @@ impl Supply {
             Supply::Whetstone => "Whetstone",
             Supply::IronbarkTonic => "Ironbark Tonic",
             Supply::StaminaDraught => "Stamina Draught",
+            Supply::Antidote => "Antidote",
         }
     }
 
@@ -42,6 +48,7 @@ impl Supply {
             Supply::Whetstone => format!("+{:.0}% damage for the rest of a fight", (WHETSTONE_BONUS - 1.0) * 100.0),
             Supply::IronbarkTonic => format!("-{:.0}% damage taken for the rest of a fight", (1.0 - TONIC_DAMAGE_TAKEN) * 100.0),
             Supply::StaminaDraught => "Refill your stamina mid-fight".to_string(),
+            Supply::Antidote => "Cure poison mid-fight".to_string(),
         }
     }
 
@@ -51,6 +58,7 @@ impl Supply {
             Supply::Whetstone => 30,
             Supply::IronbarkTonic => 30,
             Supply::StaminaDraught => 20,
+            Supply::Antidote => 25,
         }
     }
 }
@@ -62,6 +70,7 @@ pub struct Pack {
     pub whetstones: u32,
     pub tonics: u32,
     pub draughts: u32,
+    pub antidotes: u32,
 }
 
 impl Pack {
@@ -71,6 +80,7 @@ impl Pack {
             Supply::Whetstone => self.whetstones,
             Supply::IronbarkTonic => self.tonics,
             Supply::StaminaDraught => self.draughts,
+            Supply::Antidote => self.antidotes,
         }
     }
 
@@ -80,6 +90,7 @@ impl Pack {
             Supply::Whetstone => &mut self.whetstones,
             Supply::IronbarkTonic => &mut self.tonics,
             Supply::StaminaDraught => &mut self.draughts,
+            Supply::Antidote => &mut self.antidotes,
         }
     }
 

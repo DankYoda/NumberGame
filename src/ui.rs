@@ -11,10 +11,10 @@ use crate::battle::{
     POWER_ATTACK_COST, POWER_ATTACK_MULTIPLIER, RETREAT_COST,
 };
 use crate::gear::{Item, Rarity, Slot};
-use crate::hero::{GearSpot, Hero, Stats, HP_PER_LEVEL, STRENGTH_PER_LEVEL};
+use crate::hero::{GearSpot, Hero, Stats, HP_PER_LEVEL, POISON_STEP, STRENGTH_PER_LEVEL};
 use crate::monster::Intent;
 use crate::popups::Popups;
-use crate::shop::{sell_price, temper_price, Supply, MAX_CARRY, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
+use crate::shop::{sell_price, temper_price, Supply, MAX_CARRY, SALVE_PRICE, SALVE_STEPS, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
 use crate::sprites;
 use crate::stage::BattleStage;
 use crate::tiles::{tiles_in_view, visible_tiles, MapView, Minimap, WorldMap};
@@ -59,6 +59,8 @@ pub enum Message {
     Buy(Supply),
     /// Pay the forge to temper a piece of gear one rarity higher.
     Temper(GearSpot),
+    /// Buy and rub on a cooling salve in Emberhold.
+    BuySalve,
     NewGame,
     /// The map on screen appeared or changed size.
     MapResized(iced::Size),
@@ -247,6 +249,7 @@ impl Game {
             Message::Temper(spot) => {
                 self.hero.temper(spot);
             }
+            Message::BuySalve => self.hero.buy_salve(),
             Message::NewGame => {
                 let view = self.world.view();
                 *self = Game::default();
@@ -275,8 +278,15 @@ impl Game {
         let before = Walk::snapshot(&self.world);
         let (zone, hero) = (self.world.zone, self.world.hero);
         let event = self.world.step(dir, &mut rand::rng());
-        if (self.world.zone, self.world.hero) != (zone, hero) && self.world.scorching() {
-            self.hero.scorch();
+        if (self.world.zone, self.world.hero) != (zone, hero) {
+            if self.world.scorching() {
+                self.hero.scorch();
+            }
+            let was_poisoned = self.hero.poison > 0;
+            self.hero.poison_tick(POISON_STEP);
+            if was_poisoned && self.hero.poison == 0 {
+                self.notices.push("The poison has worn off.", Instant::now());
+            }
         }
         self.walk.start(before, self.world.zone != zone, &self.world, self.now);
         self.handle_world_event(event);
@@ -286,6 +296,7 @@ impl Game {
     fn handle_world_event(&mut self, event: Event) {
         match event {
             Event::Blocked | Event::Moved => {}
+            Event::Mirage => self.notices.push("The waystone ahead wavers and melts into the heat haze. It was a mirage!", Instant::now()),
             Event::Talk { speaker, line } => {
                 self.now = Instant::now();
                 self.screen = Screen::Talking(Dialogue::new(speaker, line, self.now));
@@ -296,6 +307,7 @@ impl Game {
                     Zone::Croakwater => "You reach Croakwater, a town of stilt-houses above the bog. Frogs peer at you from every porch.".to_string(),
                     Zone::Quillhaven => "You pass through the gate of Quillhaven. Chimney smoke curls over the palisade, and a porcupine salutes you.".to_string(),
                     Zone::Saltmarrow => "You walk into Saltmarrow. Gulls wheel over the harbor, and the air smells of salt and tar.".to_string(),
+                    Zone::Emberhold => "You cross into Emberhold. Lava glows between the basalt walls, and the lizardfolk barely look up from their work.".to_string(),
                     _ => format!("You enter {}. {}.", zone.name(), zone.danger_label()),
                 };
                 self.notices.push(line, Instant::now());
@@ -309,7 +321,7 @@ impl Game {
             }
             Event::Enter(building) => {
                 if building == Building::Inn {
-                    self.hero.hp = self.hero.max_hp;
+                    self.hero.rest();
                 }
                 self.screen = Screen::Inside(building);
             }
@@ -526,6 +538,15 @@ fn world_view<'a>(
     }
     if world.scorching() {
         place = place.push(text("Scorching ash: every step burns you. The cinder road is cool.").size(12).color(Color::from_rgb8(0xf9, 0x73, 0x16)));
+    }
+    if world.in_quicksand() {
+        place = place.push(text("Quicksand: it drags you toward the middle. Keep walking to get out.").size(12).color(Color::from_rgb8(0xd9, 0xa5, 0x5c)));
+    }
+    if hero.poison > 0 {
+        place = place.push(text(format!("Poisoned: {} more steps. Rest at an inn to cure it.", hero.poison)).size(12).color(Color::from_rgb8(0x84, 0xcc, 0x16)));
+    }
+    if hero.cooled > 0 && world.scorching() {
+        place = place.push(text(format!("Cooling salve: the ash can't burn you ({} steps left).", hero.cooled)).size(12).color(Color::from_rgb8(0x7d, 0xd3, 0xfc)));
     }
     if world.tidal() {
         let turns = world.tide_turns_in();
@@ -753,13 +774,15 @@ fn inn_view<'a>(zone: Zone, hero: &'a Hero, wins: u32) -> Element<'a, Message> {
 }
 
 fn shop_view<'a>(zone: Zone, hero: &'a Hero) -> Element<'a, Message> {
-    let page = column![
+    let mut page = column![
         building_header(Building::Shop, zone, hero),
         text(Building::Shop.welcome(zone)).size(14),
         supplies_panel(hero),
-        bag_panel(hero, BagMode::Sell),
-    ]
-    .spacing(18);
+    ];
+    if zone == Zone::Emberhold {
+        page = page.push(salve_panel(hero));
+    }
+    let page = page.push(bag_panel(hero, BagMode::Sell)).spacing(18);
     scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
 }
 
@@ -920,6 +943,25 @@ fn bag_panel<'a>(hero: &'a Hero, mode: BagMode) -> Element<'a, Message> {
     panel(bag.spacing(8))
 }
 
+/// Emberhold's cooling salve, rubbed on in the shop.
+fn salve_panel<'a>(hero: &Hero) -> Element<'a, Message> {
+    let status = if hero.cooled > 0 { format!("Protected for {} more steps", hero.cooled) } else { "Not protected".to_string() };
+    panel(
+        row![
+            column![
+                text("Cooling Salve").size(15),
+                text(format!("Rub it on here: the ash can't burn you for {SALVE_STEPS} steps across it")).size(12),
+            ]
+            .spacing(2)
+            .width(Fill),
+            text(status).size(12),
+            button(text(format!("Apply {SALVE_PRICE}g")).size(12)).on_press_maybe(hero.can_buy_salve().then_some(Message::BuySalve)),
+        ]
+        .spacing(10)
+        .align_y(Center),
+    )
+}
+
 /// Supplies to use mid-fight, bought with gold.
 fn supplies_panel<'a>(hero: &Hero) -> Element<'a, Message> {
     let rows = Supply::ALL.map(|supply| {
@@ -981,6 +1023,9 @@ fn battle_view<'a>(zone: Zone, hero: &'a Hero, battle: &'a Battle, wins: u32, po
     if battle.braced {
         hero_info += &format!("\nBraced: next strike +{:.0}%", (BRACE_BONUS - 1.0) * 100.0);
     }
+    if hero.poison > 0 {
+        hero_info += &format!("\nPOISONED: {} turns left", hero.poison);
+    }
     if battle.entranced {
         hero_info += "\nENTRANCED: you'll lose your next turn";
     }
@@ -1007,7 +1052,8 @@ fn battle_view<'a>(zone: Zone, hero: &'a Hero, battle: &'a Battle, wins: u32, po
             _ if monster.statuses.stunned => Color::from_rgb8(0x3f, 0xb9, 0x50),
             Intent::Light | Intent::Advance => Color::from_rgb8(0x9a, 0x9a, 0x9a),
             Intent::Steal | Intent::Song => Color::from_rgb8(0xf5, 0x9e, 0x0b),
-            Intent::Shell => Color::from_rgb8(0x60, 0xa5, 0xfa),
+            Intent::Shell | Intent::Burrow => Color::from_rgb8(0x60, 0xa5, 0xfa),
+            Intent::Erupt => Color::from_rgb8(0xef, 0x44, 0x44),
             Intent::Heavy | Intent::Pounce => Color::from_rgb8(0xef, 0x44, 0x44),
         };
         Some(text(format!("Next: {}", monster.telegraph(battle.intent))).size(13).color(color).into())
@@ -1035,6 +1081,8 @@ fn battle_view<'a>(zone: Zone, hero: &'a Hero, battle: &'a Battle, wins: u32, po
             let in_reach = battle.can_attack(hero);
             let attack_hint = if !in_reach {
                 "Out of reach. Advance or wait".to_string()
+            } else if battle.shelled() && battle.intent == Intent::Burrow {
+                format!("It's underground: blows hit sand · +{ATTACK_STAMINA_GAIN} stamina")
             } else if battle.shelled() {
                 format!("It's in its shell: blows glance off · +{ATTACK_STAMINA_GAIN} stamina")
             } else if battle.point_blank(hero) {
@@ -1049,6 +1097,8 @@ fn battle_view<'a>(zone: Zone, hero: &'a Hero, battle: &'a Battle, wins: u32, po
                 Intent::Steal => "Guard your potions, then riposte",
                 Intent::Shell => "Nothing to block: get your breath back",
                 Intent::Song => "Resist the song",
+                Intent::Burrow => "Nothing to hit: brace for the eruption",
+                Intent::Erupt => "Quarter damage, next strike x2",
             };
             let defend_hint = format!("{defend_hint} · +{DEFEND_STAMINA_GAIN} stamina");
             column![
@@ -1086,6 +1136,8 @@ fn battle_view<'a>(zone: Zone, hero: &'a Hero, battle: &'a Battle, wins: u32, po
                         Supply::Whetstone if battle.sharpened => "Already sharpened".to_string(),
                         Supply::IronbarkTonic if battle.fortified => "Already active".to_string(),
                         Supply::StaminaDraught if battle.stamina == MAX_STAMINA => "Stamina is full".to_string(),
+                        Supply::Antidote if hero.poison == 0 => "Not poisoned".to_string(),
+                        Supply::Antidote => "Cure poison".to_string(),
                         Supply::Whetstone => format!("+{:.0}% dmg rest of fight", (WHETSTONE_BONUS - 1.0) * 100.0),
                         Supply::IronbarkTonic => format!("-{:.0}% dmg taken rest of fight", (1.0 - TONIC_DAMAGE_TAKEN) * 100.0),
                         _ => "Refill stamina".to_string(),

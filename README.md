@@ -33,6 +33,8 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 | Frostspine Peaks (north of Fenmire, up the boardwalk) | Yeti, Ice Wyrm | +110% |
 | Quillhaven (east of the Frostspine waystone, along the road) | none | safe |
 | Ashen Wastes (south of Fenmire, down the boardwalk) | Fire Imp, Salamander | +130% |
+| Emberhold (east of the Ashen Wastes waystone, along the cinder road) | none | safe |
+| Sunscorch Dunes (south of Emberhold) | Dune Scorpion, Sandworm | +150% |
 
 - **Croakwater** is a town of frogs on stilts at the east end of Fenmire's boardwalk. Like Bramblewick, it has
   an inn (**The Drowsy Lily**) and a shop (**The Reed Basket**), a waystone, and villagers to talk to
@@ -55,6 +57,15 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
   sandbars; at high tide the flats are sea and nobody can step onto them, so watch the tide note on the map or
   you may be stranded until it goes out. Reefclaws sometimes pull into their shells, and while they're in,
   nothing gets through. Sirens sing: Defend to resist the song, or lose your next turn.
+- **Emberhold** is a lizardfolk town ringed by basalt and lava, east of the Ashen Wastes, with an inn (**The
+  Cinder Hearth**), a shop (**Scale & Salve**), a waystone, and villagers (Mira Shiftscale the chameleon, Tikka
+  the gecko, and Sable the fennec fox). Its shop also sells **Cooling Salve** (20 gold): rub it on, and the
+  ash can't burn you for your next 60 steps across it.
+- In the Sunscorch Dunes, every other step across quicksand drags you a tile toward the middle of the pit:
+  keep walking and you'll get out. Waystones shining out in the open sand may be mirages that melt away when
+  you get close. Dune Scorpions poison you unless you Defend, and the poison keeps hurting after the fight
+  until it wears off or you rest at an inn; **Antidotes** (25 gold, at every shop) cure it mid-fight.
+  Sandworms dive out of reach, then erupt beneath you the next turn: Defend to brace, or Retreat.
 - **Saltmarrow** is a harbor town of otters and seabirds east along the coast, with an inn (**The Gull's
   Rest**), a shop (**The Salted Net**), a waystone, and villagers (Nell Saltwhisker the otter, Captain Squall
   the gull, and Pelly the pelican).
@@ -95,6 +106,7 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 | Whetstone | 30 | +25% damage for the rest of the fight |
 | Ironbark Tonic | 30 | -25% damage taken for the rest of the fight |
 | Stamina Draught | 20 | Refill stamina |
+| Antidote | 25 | Cure poison |
 
 ## XP and levels
 

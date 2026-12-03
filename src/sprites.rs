@@ -681,6 +681,8 @@ pub fn monster(name: &str) -> Option<Sprite> {
         "Salamander" => (&SALAMANDER, SALAMANDER_LEGEND),
         "Reefclaw" => (&REEFCLAW, REEFCLAW_LEGEND),
         "Siren" => (&SIREN, SIREN_LEGEND),
+        "Dune Scorpion" => (&DUNE_SCORPION, SCORPION_LEGEND),
+        "Sandworm" => (&SANDWORM, SANDWORM_LEGEND),
         _ => return None,
     };
     Some(Sprite::blank().paint(grid, legend, Color::BLACK))
@@ -1020,6 +1022,9 @@ pub fn villager(villager: Villager) -> Sprite {
         Villager::Otter => (&OTTER, OTTER_LEGEND),
         Villager::Gull => (&GULL, GULL_LEGEND),
         Villager::Pelican => (&PELICAN, PELICAN_LEGEND),
+        Villager::Chameleon => (&CHAMELEON, CHAMELEON_LEGEND),
+        Villager::Gecko => (&GECKO, GECKO_LEGEND),
+        Villager::Fox => (&FENNEC, FENNEC_LEGEND),
     };
     Sprite::blank().paint(grid, legend, Color::BLACK)
 }
@@ -1445,6 +1450,152 @@ const PELICAN: Grid = [
     "................",
 ];
 
+const SCORPION_LEGEND: Legend = &[
+    ('b', rgb(0xc28a3e)), // carapace
+    ('B', rgb(0xe0a95a)), // lit carapace
+    ('d', rgb(0x7a4f1e)), // joints and legs
+    ('s', rgb(0x84cc16)), // venomous stinger
+    ('k', rgb(0x111111)), // eyes
+];
+
+#[rustfmt::skip]
+const DUNE_SCORPION: Grid = [
+    ".........sBd....",
+    "........dB..d...",
+    "........dB......",
+    ".......dBd......",
+    "......dBd.......",
+    ".BB..dBBd....BB.",
+    "BbbB.dbbd...BbbB",
+    "B.bdbbbbbbbbdb.B",
+    ".Bbbkbbbbbbkbbb.",
+    "...dbBBBBBBbd...",
+    "..d.bbbbbbbb.d..",
+    ".d..d.d..d.d..d.",
+    "................",
+    "................",
+    "................",
+    "................",
+];
+
+const SANDWORM_LEGEND: Legend = &[
+    ('w', rgb(0xc9a66b)), // hide
+    ('W', rgb(0xe3c48d)), // lit hide
+    ('d', rgb(0x8a6a3a)), // segment rings
+    ('m', rgb(0x3b1d14)), // maw
+    ('t', rgb(0xf5f5f4)), // teeth
+    ('s', rgb(0xe0b872)), // churned sand
+];
+
+#[rustfmt::skip]
+const SANDWORM: Grid = [
+    "....dWWWWd......",
+    "...dWttttWd.....",
+    "..dWtmmmmtWd....",
+    "..dWmmmmmmWd....",
+    "..dWtmmmmtWd....",
+    "...dWttttWd.....",
+    "...dwwwwwwd.....",
+    "....dddddd......",
+    "...dwwWwwwd.....",
+    "...dwwWwwwd.....",
+    "....dddddd......",
+    "...dwwWwwwd.....",
+    "..dwwwWwwwwd....",
+    ".sssdddddddss...",
+    "ssssssssssssss..",
+    "................",
+];
+
+const CHAMELEON_LEGEND: Legend = &[
+    ('g', rgb(0x65a30d)), // scales
+    ('G', rgb(0x84cc16)), // lit scales
+    ('d', rgb(0x3f6212)), // mouth and feet
+    ('e', rgb(0xfacc15)), // eye turret
+    ('k', rgb(0x111111)), // pupil
+    ('c', rgb(0xea580c)), // crest
+    ('a', rgb(0xb45309)), // apron
+];
+
+#[rustfmt::skip]
+const CHAMELEON: Grid = [
+    "................",
+    "......cccc......",
+    ".....cggggc.....",
+    "....gggggggg....",
+    "...geekggkeeg...",
+    "...geeeggeeeg...",
+    "....gGddddGg....",
+    ".....gggggg.....",
+    "....gaaaaaag....",
+    "...ggaaaaaagg...",
+    "...d.aaaaaa.d...",
+    ".....aaaaaa.....",
+    ".....gg..gg..gg.",
+    ".....gg..gg.g..g",
+    "....ddd..ddd.gg.",
+    "................",
+];
+
+const GECKO_LEGEND: Legend = &[
+    ('o', rgb(0xf59e0b)), // skin
+    ('O', rgb(0xfbbf24)), // toe pads
+    ('d', rgb(0xb45309)), // spots and mouth
+    ('e', rgb(0xfef3c7)), // eye
+    ('k', rgb(0x111111)), // pupil
+    ('s', rgb(0x78350f)), // satchel
+];
+
+#[rustfmt::skip]
+const GECKO: Grid = [
+    "................",
+    "................",
+    ".....oooooo.....",
+    "....oekooeko....",
+    "....oooooooo....",
+    ".....oddddo.....",
+    "......oooo......",
+    "....OoodooOs....",
+    "...O.ooooo.ss...",
+    "...O.odooo.ss...",
+    ".....ooooo......",
+    ".....oo.oo.oo...",
+    "....OO...OO.....",
+    "................",
+    "................",
+    "................",
+];
+
+const FENNEC_LEGEND: Legend = &[
+    ('f', rgb(0xe8c48a)), // fur
+    ('F', rgb(0xf5deb3)), // pale fur
+    ('p', rgb(0xf4a6b6)), // inner ear
+    ('k', rgb(0x111111)), // eye
+    ('n', rgb(0x2b1d14)), // nose
+    ('s', rgb(0xdc2626)), // scarf
+    ('g', rgb(0x60a5fa)), // goggles
+];
+
+#[rustfmt::skip]
+const FENNEC: Grid = [
+    ".ff..........ff.",
+    ".fpf........fpf.",
+    ".fppf......fppf.",
+    "..fppf....fppf..",
+    "...ffffffffff...",
+    "...fggffffggf...",
+    "...fkFffffFkf...",
+    "....fFFnnFFf....",
+    ".....fFFFFf.....",
+    "....ssssssss....",
+    "....fFFFFFFf....",
+    "...ff.FFFF.ff...",
+    "......FFFF......",
+    ".....ff..ff.....",
+    "....fff..fff.ff.",
+    "...........fff..",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1496,6 +1647,11 @@ mod tests {
             ("otter", &OTTER, OTTER_LEGEND),
             ("gull", &GULL, GULL_LEGEND),
             ("pelican", &PELICAN, PELICAN_LEGEND),
+            ("dune scorpion", &DUNE_SCORPION, SCORPION_LEGEND),
+            ("sandworm", &SANDWORM, SANDWORM_LEGEND),
+            ("chameleon", &CHAMELEON, CHAMELEON_LEGEND),
+            ("gecko", &GECKO, GECKO_LEGEND),
+            ("fennec", &FENNEC, FENNEC_LEGEND),
         ]
     }
 

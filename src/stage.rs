@@ -272,7 +272,9 @@ fn draw_backdrop(frame: &mut Frame, zone: Zone, w: f32, h: f32, ground_y: f32, t
         // No monsters roam Croakwater, but if a fight ever happens there, it looks like the marsh around it.
         Zone::FenmireMarsh | Zone::Croakwater => backdrop_fenmire_marsh(frame, w, h, ground_y, t),
         Zone::FrostspinePeaks | Zone::Quillhaven => backdrop_frostspine_peaks(frame, w, h, ground_y, t),
-        Zone::AshenWastes => backdrop_ashen_wastes(frame, w, h, ground_y, t),
+        // No monsters roam Emberhold, but if a fight ever happens there, it looks like the wastes beside it.
+        Zone::AshenWastes | Zone::Emberhold => backdrop_ashen_wastes(frame, w, h, ground_y, t),
+        Zone::SunscorchDunes => backdrop_sunscorch_dunes(frame, w, h, ground_y, t),
     }
 }
 
@@ -593,6 +595,48 @@ fn backdrop_saltglass_coast(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t:
     }
 }
 
+fn backdrop_sunscorch_dunes(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32) {
+    sky_bands(frame, w, ground_y, &[rgb(0xf3b562), rgb(0xf6c77d), rgb(0xf8d99a), rgb(0xfbe9bd)]);
+    // A blazing sun.
+    let sun = Point::new(w * 0.78, ground_y * 0.28);
+    frame.fill_rectangle(Point::new(sun.x - 22.0, sun.y - 22.0), Size::new(44.0, 44.0), rgba(0xfff3c4, 0.5));
+    frame.fill_rectangle(Point::new(sun.x - 14.0, sun.y - 14.0), Size::new(28.0, 28.0), rgb(0xfffbeb));
+
+    // Rolling dunes, far and near.
+    pixel_hills(frame, w, ground_y, 30.0, 14.0, 0.018, 0.4, rgb(0xd9a55c));
+    pixel_hills(frame, w, ground_y, 16.0, 10.0, 0.03, 2.1, rgb(0xe3b46a));
+
+    // A distant mirage waystone, wavering in the haze.
+    let haze = (t * 2.0).sin() * 2.0;
+    let mx = w * 0.32 + haze;
+    frame.fill_rectangle(Point::new(mx, ground_y - 46.0), Size::new(10.0, 22.0), rgba(0x9ca3af, 0.45));
+    frame.fill_rectangle(Point::new(mx + 3.0, ground_y - 42.0), Size::new(4.0, 4.0), rgba(0x67e8f9, 0.55));
+
+    // A tall cactus at each side.
+    for &(frac, scale) in &[(0.08, 1.2), (0.9, 1.0)] {
+        let x = w * frac;
+        let green = rgb(0x4d8b3a);
+        frame.fill_rectangle(Point::new(x, ground_y - 64.0 * scale), Size::new(12.0, 64.0 * scale), green);
+        frame.fill_rectangle(Point::new(x - 12.0, ground_y - 40.0 * scale), Size::new(12.0, 6.0), green);
+        frame.fill_rectangle(Point::new(x - 12.0, ground_y - 56.0 * scale), Size::new(6.0, 16.0 * scale), green);
+        frame.fill_rectangle(Point::new(x + 12.0, ground_y - 32.0 * scale), Size::new(10.0, 6.0), green);
+        frame.fill_rectangle(Point::new(x + 16.0, ground_y - 46.0 * scale), Size::new(6.0, 14.0 * scale), green);
+        frame.fill_rectangle(Point::new(x + 2.0, ground_y - 64.0 * scale), Size::new(4.0, 64.0 * scale), rgb(0x76b852));
+    }
+
+    // Hot sand, with heat shimmer rising off it.
+    frame.fill_rectangle(Point::new(0.0, ground_y), Size::new(w, h - ground_y), rgb(0xe0b872));
+    for i in 0..6 {
+        let y = ground_y + 8.0 + i as f32 * 9.0;
+        let x = ((i * 97) as f32 + t * 12.0) % w;
+        frame.fill_rectangle(Point::new(x, y), Size::new(60.0, 2.0), rgb(0xc99d58));
+    }
+    for i in 0..5 {
+        let x = w * (0.15 + 0.17 * i as f32) + (t * 3.0 + i as f32).sin() * 6.0;
+        frame.fill_rectangle(Point::new(x, ground_y - 14.0), Size::new(30.0, 2.0), rgba(0xfff7e0, 0.3));
+    }
+}
+
 fn backdrop_frostspine_peaks(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32) {
     sky_bands(frame, w, ground_y, &[rgb(0x5288ba), rgb(0x78aad4), rgb(0xa3cbe8), rgb(0xd0e7f7)]);
 
@@ -793,7 +837,8 @@ fn draw_intent_cue(frame: &mut Frame, intent: Intent, cx: f32, y: f32, t: f32) {
     let color = match intent {
         Intent::Heavy | Intent::Pounce => rgb(0xef4444),
         Intent::Steal | Intent::Song => rgb(0xf59e0b),
-        Intent::Shell => rgb(0x60a5fa),
+        Intent::Shell | Intent::Burrow => rgb(0x60a5fa),
+        Intent::Erupt => rgb(0xef4444),
         Intent::Light | Intent::Advance => return,
     };
     let bob = (t * 6.5).sin().abs() * 4.0;

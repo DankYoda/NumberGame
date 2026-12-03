@@ -1,7 +1,7 @@
 use rand::Rng;
 
 use crate::gear::{Item, CATALOG};
-use crate::hero::Hero;
+use crate::hero::{Hero, POISON_BATTLE, POISON_LENGTH};
 use crate::monster::{Intent, Monster, Quirk, DRAIN_FRACTION, ETHEREAL_DODGE, VOLATILE_BURST};
 use crate::shop::{Pack, Supply, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
 use crate::status::Effect;
@@ -40,6 +40,9 @@ pub const RETREAT_COST: u32 = 2;
 pub const POINT_BLANK_MULTIPLIER: f32 = 0.6;
 /// Each bite of a pounce.
 const POUNCE_POWER: f32 = 0.6;
+/// A sandworm bursting up from underground.
+const ERUPT_POWER: f32 = 2.2;
+const ERUPT_ACCURACY: u32 = 90;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -201,6 +204,7 @@ impl Battle {
             Supply::Whetstone => !self.sharpened,
             Supply::IronbarkTonic => !self.fortified,
             Supply::StaminaDraught => self.stamina < MAX_STAMINA,
+            Supply::Antidote => hero.poison > 0,
         };
         useful && self.pack.count(supply) > 0
     }
@@ -356,6 +360,10 @@ impl Battle {
                         self.stamina = MAX_STAMINA;
                         "You gulp a stamina draught and feel your strength return!".to_string()
                     }
+                    Supply::Antidote => {
+                        hero.poison = 0;
+                        "You drink an antidote. The venom burns away.".to_string()
+                    }
                 };
                 self.log.push(message);
             }
@@ -370,7 +378,8 @@ impl Battle {
             return false;
         }
         if self.shelled() {
-            self.log.push(format!("Your blow glances off the {}'s shell!", self.monster.name));
+            let miss = if self.intent == Intent::Burrow { "hits only sand. It's underground!" } else { "glances off its shell!" };
+            self.log.push(format!("Your blow {miss}"));
             return false;
         }
         if self.monster.quirk == Quirk::Ethereal && rng.random_bool(ETHEREAL_DODGE) {
@@ -422,9 +431,15 @@ impl Battle {
         self.log.push(message);
     }
 
-    /// Whether the monster is tucked up in its shell this turn, so nothing gets through.
+    /// Whether the monster is tucked up in its shell or burrowed underground this turn, so
+    /// nothing gets through.
     pub fn shelled(&self) -> bool {
-        self.intent == Intent::Shell && self.distance == 0 && !self.monster.statuses.stunned
+        matches!(self.intent, Intent::Shell | Intent::Burrow) && self.distance == 0 && !self.monster.statuses.stunned
+    }
+
+    /// Whether the monster's move this turn is a big telegraphed one, which guarding blunts most.
+    fn heavy_intent(&self) -> bool {
+        matches!(self.intent, Intent::Heavy | Intent::Erupt)
     }
 
     /// A free counterattack after guarding. Never misses.
@@ -492,6 +507,14 @@ impl Battle {
                 }
             }
             Intent::Shell => self.log.push(format!("The {name} stays tucked up in its shell.")),
+            Intent::Burrow => self.log.push(format!("The {name} vanishes under the sand. The ground trembles...")),
+            Intent::Erupt => {
+                self.monster_hits(hero, "Eruption", power * ERUPT_POWER, ERUPT_ACCURACY, rng);
+                if self.defending && !hero.is_defeated() {
+                    self.braced = true;
+                    self.log.push(format!("You brace against the eruption. Your next strike gets +{}%!", pct(BRACE_BONUS)));
+                }
+            }
             Intent::Song => {
                 if self.defending {
                     self.log.push(format!("The {name} sings, but you steel yourself against the song."));
@@ -529,16 +552,26 @@ impl Battle {
 
         let mut damage = power * rng.random_range(0.85..=1.0) * stats.damage_taken_multiplier() * if self.fortified { TONIC_DAMAGE_TAKEN } else { 1.0 };
         if self.defending {
-            damage *= if self.intent == Intent::Heavy { HEAVY_GUARD } else { GUARD };
+            damage *= if self.heavy_intent() { HEAVY_GUARD } else { GUARD };
         }
         let damage = damage.round().max(1.0) as u32;
-        let kind = if self.intent == Intent::Heavy { HitKind::Power } else { HitKind::Melee };
+        let kind = if self.heavy_intent() { HitKind::Power } else { HitKind::Melee };
         self.hit_hero(hero, damage, kind);
         self.log.push(if self.defending {
             format!("Your guard holds. You take {damage} damage.")
         } else {
             format!("You take {damage} damage.")
         });
+        if self.monster.quirk == Quirk::Venom {
+            if self.defending {
+                self.log.push("The sting skids off your guard.".to_string());
+            } else {
+                if hero.poison == 0 {
+                    self.log.push("Venom burns in the wound. You're poisoned!".to_string());
+                }
+                hero.poison = POISON_LENGTH;
+            }
+        }
         if self.monster.quirk == Quirk::Drains {
             let drained = self.monster.heal((damage as f32 * DRAIN_FRACTION).round() as u32);
             if drained > 0 {
@@ -564,6 +597,12 @@ impl Battle {
             return;
         }
 
+        let venom = hero.poison_tick(POISON_BATTLE);
+        if venom > 0 {
+            self.hits.push(Hit { target: Target::Hero, damage: venom, critical: false, kind: HitKind::Bleed });
+            self.log.push(format!("The poison burns. You take {venom} damage."));
+        }
+
         let bleed = self.monster.statuses.bleed_tick();
         if bleed > 0 {
             self.hit_monster(bleed, false, HitKind::Bleed);
@@ -584,7 +623,12 @@ impl Battle {
             self.log.push(format!("The {} flies into a rage!", monster.name));
         }
 
+        let burrowed = self.intent == Intent::Burrow;
         self.intent = self.monster.choose_intent(self.potions_left(), self.distance, rng);
+        // Whatever goes down must come up: a burrowed monster always erupts next.
+        if burrowed {
+            self.intent = Intent::Erupt;
+        }
         // An entranced hero can't guard, so a second song in a row would always land. The siren
         // presses her advantage with a plain attack instead.
         if self.entranced && self.intent == Intent::Song {
@@ -811,6 +855,66 @@ mod tests {
     }
 
     #[test]
+    fn scorpion_stings_poison_you_unless_you_guard() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.monster = Monster::spawn(&["Dune Scorpion"], 0, &mut rng);
+        battle.intent = Intent::Light;
+        // Guarded hits never break the skin.
+        for _ in 0..30 {
+            battle.defending = true;
+            battle.monster_acts(&mut hero, &mut rng);
+        }
+        assert_eq!(hero.poison, 0);
+        // An unguarded hit that lands poisons (try a few in case of misses and dodges).
+        battle.defending = false;
+        for _ in 0..30 {
+            battle.monster_acts(&mut hero, &mut rng);
+        }
+        assert_eq!(hero.poison, POISON_LENGTH);
+        // Poison burns at the end of each turn, and an antidote cures it.
+        let hp = hero.hp;
+        battle.end_turn(&mut hero, &mut rng);
+        assert!(hero.hp < hp && hero.poison == POISON_LENGTH - 1);
+        battle.pack.add(Supply::Antidote);
+        assert!(battle.can_use(&hero, Supply::Antidote));
+        battle.hero_acts(&mut hero, Action::Use(Supply::Antidote), &mut rng);
+        assert_eq!(hero.poison, 0);
+        assert!(!battle.can_use(&hero, Supply::Antidote), "nothing to cure");
+    }
+
+    #[test]
+    fn a_burrowed_sandworm_is_out_of_reach_then_erupts() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.monster = Monster::spawn(&["Sandworm"], 0, &mut rng);
+        battle.monster.max_hp = 10_000;
+        battle.monster.hp = 10_000;
+        battle.intent = Intent::Burrow;
+        for _ in 0..10 {
+            battle.hero_acts(&mut hero, Action::Attack, &mut rng);
+        }
+        assert_eq!(battle.monster.hp, 10_000, "nothing reaches it underground");
+        battle.end_turn(&mut hero, &mut rng);
+        assert_eq!(battle.intent, Intent::Erupt, "it always comes back up");
+
+        // Guarding blunts the eruption and braces the next strike, like a heavy attack.
+        battle.defending = true;
+        battle.monster_acts(&mut hero, &mut rng);
+        assert!(battle.braced || hero.hp == hero.max_hp, "braced unless the eruption missed or was dodged");
+
+        // Stepping back out of reach means it erupts where you were standing.
+        battle.braced = false;
+        battle.defending = false;
+        battle.distance = 1;
+        let hp = hero.hp;
+        battle.monster_acts(&mut hero, &mut rng);
+        assert_eq!(hero.hp, hp);
+    }
+
+    #[test]
     fn nothing_gets_through_a_shell() {
         let mut rng = rand::rng();
         let mut hero = Hero::new(&mut rng);
@@ -1016,7 +1120,7 @@ mod tests {
         let mut rng = rand::rng();
         let mut hero = Hero::new(&mut rng);
         let mut battle = sturdy_battle(&mut hero);
-        battle.pack = Pack { potions: 0, whetstones: 1, tonics: 1, draughts: 1 };
+        battle.pack = Pack { potions: 0, whetstones: 1, tonics: 1, draughts: 1, antidotes: 0 };
         let normal = battle.strike_power(&hero);
 
         battle.take_turn(&mut hero, Action::Use(Supply::Whetstone));

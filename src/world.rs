@@ -34,6 +34,8 @@ const RESPAWN_STEPS: u32 = 10;
 const TIDE_CYCLE: u32 = 24;
 /// ...and is in, flooding the tide flats, for the last this-many steps of it.
 const HIGH_TIDE_STEPS: u32 = 8;
+/// A mirage vanishes once the hero gets this close.
+const MIRAGE_RANGE: u32 = 2;
 /// New monsters appear at least this far from the hero.
 const SPAWN_DISTANCE: u32 = 7;
 
@@ -94,7 +96,7 @@ pub enum Tile {
     Cave,
     /// Soggy marsh grass.
     Marsh,
-    /// Deep, sucking mud. Wading through it, the hero is so slow that monsters move twice.
+    /// Deep, sucking mud. Wading through it slows the hero down.
     Bog,
     Snow,
     /// Slippery: step onto it and the hero slides until something stops them.
@@ -105,6 +107,12 @@ pub enum Tile {
     Sand,
     /// Tide flats: wet sand at low tide, sea at high tide.
     Shallows,
+    /// Desert sand.
+    Dune,
+    /// Every other step across it drags the hero one tile toward the middle of the pit.
+    Quicksand,
+    /// Looks like a waystone from afar, but it's only sand: it vanishes when the hero gets close.
+    Mirage,
     Road,
     Bridge,
     Boardwalk,
@@ -132,7 +140,7 @@ impl Tile {
     /// The zone map legend.
     ///
     /// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns, `m` marsh, `b` bog, `s` snow,
-    /// `i` ice, `a` ash, `n` sand, `t` tide flats: wild ground, where monsters roam.
+    /// `i` ice, `a` ash, `n` sand, `t` tide flats, `u` dunes, `q` quicksand, `M` a mirage: wild ground, where monsters roam.
     /// `=` road, `H` bridge, `B` boardwalk, `o` cobbles, `g` lawn, `p` flower bed: safe ground.
     /// `I` inn door, `S` shop door, `K` forge door: walk in (or press the action button) to go inside.
     /// `h` cottage door, `A` the Waking Door, `O` well, `W` waystone: face them and press the action button.
@@ -151,6 +159,9 @@ impl Tile {
             'a' => Tile::Ash,
             'n' => Tile::Sand,
             't' => Tile::Shallows,
+            'u' => Tile::Dune,
+            'q' => Tile::Quicksand,
+            'M' => Tile::Mirage,
             '=' => Tile::Road,
             'H' => Tile::Bridge,
             'B' => Tile::Boardwalk,
@@ -191,6 +202,9 @@ impl Tile {
                 | Tile::Ash
                 | Tile::Sand
                 | Tile::Shallows
+                | Tile::Dune
+                | Tile::Quicksand
+                | Tile::Mirage
                 | Tile::Road
                 | Tile::Bridge
                 | Tile::Boardwalk
@@ -216,6 +230,9 @@ impl Tile {
                 | Tile::Ash
                 | Tile::Sand
                 | Tile::Shallows
+                | Tile::Dune
+                | Tile::Quicksand
+                | Tile::Mirage
         )
     }
 
@@ -322,11 +339,15 @@ pub enum Zone {
     /// A walled town of hedgehogs and porcupines, east of the peaks.
     Quillhaven,
     AshenWastes,
+    /// A lizardfolk town ringed by basalt and lava, east of the wastes.
+    Emberhold,
+    /// Open desert south of Emberhold, with quicksand and mirages.
+    SunscorchDunes,
 }
 
 impl Zone {
     /// Roughly in the order the hero should take them on.
-    pub const ALL: [Zone; 12] = [
+    pub const ALL: [Zone; 14] = [
         Zone::Bramblewick,
         Zone::Greenhollow,
         Zone::Darkwood,
@@ -339,6 +360,8 @@ impl Zone {
         Zone::FrostspinePeaks,
         Zone::Quillhaven,
         Zone::AshenWastes,
+        Zone::Emberhold,
+        Zone::SunscorchDunes,
     ];
 
     pub fn index(self) -> usize {
@@ -359,6 +382,8 @@ impl Zone {
             Zone::FrostspinePeaks => "Frostspine Peaks",
             Zone::Quillhaven => "Quillhaven",
             Zone::AshenWastes => "Ashen Wastes",
+            Zone::Emberhold => "Emberhold",
+            Zone::SunscorchDunes => "Sunscorch Dunes",
         }
     }
 
@@ -393,6 +418,8 @@ impl Zone {
             Zone::FrostspinePeaks => zone_file!("frostspine-peaks.txt"),
             Zone::Quillhaven => zone_file!("quillhaven.txt"),
             Zone::AshenWastes => zone_file!("ashen-wastes.txt"),
+            Zone::Emberhold => zone_file!("emberhold.txt"),
+            Zone::SunscorchDunes => zone_file!("sunscorch-dunes.txt"),
         }
     }
 
@@ -412,6 +439,8 @@ impl Zone {
             Zone::FrostspinePeaks => (75, 1),
             Zone::Quillhaven => (109, 1),
             Zone::AshenWastes => (75, 43),
+            Zone::Emberhold => (109, 40),
+            Zone::SunscorchDunes => (109, 58),
         };
         Pos { x, y }
     }
@@ -450,7 +479,9 @@ impl Zone {
         const CROAKWATER: &[Exit] = &[exit(0, 12, Zone::FenmireMarsh, 33, 12)];
         const FROSTSPINE_PEAKS: &[Exit] = &[exit(17, 17, Zone::FenmireMarsh, 22, 0), exit(33, 12, Zone::Quillhaven, 0, 12)];
         const QUILLHAVEN: &[Exit] = &[exit(0, 12, Zone::FrostspinePeaks, 33, 12)];
-        const ASHEN_WASTES: &[Exit] = &[exit(26, 0, Zone::FenmireMarsh, 31, 21)];
+        const ASHEN_WASTES: &[Exit] = &[exit(26, 0, Zone::FenmireMarsh, 31, 21), exit(33, 4, Zone::Emberhold, 0, 7)];
+        const EMBERHOLD: &[Exit] = &[exit(0, 7, Zone::AshenWastes, 33, 4), exit(12, 17, Zone::SunscorchDunes, 12, 0)];
+        const SUNSCORCH_DUNES: &[Exit] = &[exit(12, 0, Zone::Emberhold, 12, 17)];
         match self {
             Zone::Bramblewick => BRAMBLEWICK,
             Zone::Greenhollow => GREENHOLLOW,
@@ -464,6 +495,8 @@ impl Zone {
             Zone::FrostspinePeaks => FROSTSPINE_PEAKS,
             Zone::Quillhaven => QUILLHAVEN,
             Zone::AshenWastes => ASHEN_WASTES,
+            Zone::Emberhold => EMBERHOLD,
+            Zone::SunscorchDunes => SUNSCORCH_DUNES,
         }
     }
 
@@ -488,7 +521,7 @@ impl Zone {
     /// Monsters here are 10% tougher per point.
     pub fn danger(self) -> u32 {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Greenhollow => 0,
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Greenhollow => 0,
             Zone::Darkwood => 2,
             Zone::SunkenRuins => 4,
             Zone::SaltglassCoast => 5,
@@ -496,12 +529,13 @@ impl Zone {
             Zone::FenmireMarsh => 9,
             Zone::FrostspinePeaks => 11,
             Zone::AshenWastes => 13,
+            Zone::SunscorchDunes => 15,
         }
     }
 
     pub fn danger_label(self) -> &'static str {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow => "Safe",
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold => "Safe",
             Zone::Greenhollow => "Danger: low",
             Zone::Darkwood => "Danger: moderate",
             Zone::SunkenRuins => "Danger: high",
@@ -510,13 +544,14 @@ impl Zone {
             Zone::FenmireMarsh => "Danger: dire",
             Zone::FrostspinePeaks => "Danger: extreme",
             Zone::AshenWastes => "Danger: infernal",
+            Zone::SunscorchDunes => "Danger: lethal",
         }
     }
 
     /// Bestiary names of the monsters that live here.
     pub fn monsters(self) -> &'static [&'static str] {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow => &[],
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold => &[],
             Zone::Greenhollow => &["Goblin", "Skeleton"],
             Zone::Darkwood => &["Dire Wolf", "Goblin"],
             Zone::SunkenRuins => &["Skeleton", "Orc Brute"],
@@ -525,6 +560,7 @@ impl Zone {
             Zone::FenmireMarsh => &["Marsh Leech", "Bog Wraith"],
             Zone::FrostspinePeaks => &["Yeti", "Ice Wyrm"],
             Zone::AshenWastes => &["Fire Imp", "Salamander"],
+            Zone::SunscorchDunes => &["Dune Scorpion", "Sandworm"],
         }
     }
 
@@ -538,9 +574,9 @@ impl Zone {
     }
 
     /// How many monsters roam here at once.
-    fn population(self) -> usize {
+    pub fn population(self) -> usize {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow => 0,
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold => 0,
             Zone::Greenhollow => 6,
             Zone::Darkwood => 6,
             Zone::SunkenRuins => 6,
@@ -549,6 +585,7 @@ impl Zone {
             Zone::FenmireMarsh => 6,
             Zone::FrostspinePeaks => 5,
             Zone::AshenWastes => 6,
+            Zone::SunscorchDunes => 6,
         }
     }
 }
@@ -572,6 +609,8 @@ impl Building {
             (Building::Shop, Zone::Croakwater) => "The Reed Basket",
             (Building::Inn, Zone::Saltmarrow) => "The Gull's Rest",
             (Building::Shop, Zone::Saltmarrow) => "The Salted Net",
+            (Building::Inn, Zone::Emberhold) => "The Cinder Hearth",
+            (Building::Shop, Zone::Emberhold) => "Scale & Salve",
             (Building::Forge, _) => "The Quillforge",
             (Building::Inn, Zone::Quillhaven) => "The Hearthstone",
             (Building::Shop, Zone::Quillhaven) => "Prickle's Provisions",
@@ -606,6 +645,14 @@ impl Building {
             (Building::Shop, Zone::Saltmarrow) => {
                 "Nets, floats and coils of rope hang everywhere. A grey seal in an oilskin coat leans on the counter. \
                  \"Fresh in off the boats. Buying or selling?\""
+            }
+            (Building::Inn, Zone::Emberhold) => {
+                "Mira Shiftscale turns from green to a welcoming orange and shows you to a cool stone room, dug deep into \
+                 the basalt where the heat can't reach. You sleep like a stone and wake fully healed."
+            }
+            (Building::Shop, Zone::Emberhold) => {
+                "Jars of pale blue salve line the shelves, beside strings of dried peppers. A gecko in a leather satchel \
+                 hops onto the counter. \"Heading for the ash? You'll want salve. Buying or selling?\""
             }
             (Building::Forge, _) => {
                 "Heat rolls out of the doorway. A broad-shouldered hedgehog in a scorched leather apron sets down her hammer. \
@@ -649,6 +696,12 @@ pub enum Villager {
     Gull,
     /// Pelly, a pelican who fishes off the end of the pier.
     Pelican,
+    /// Mira Shiftscale, the chameleon who keeps the inn in Emberhold.
+    Chameleon,
+    /// Tikka, a gecko who mixes cooling salve.
+    Gecko,
+    /// Sable, a fennec fox who guides travellers across the dunes.
+    Fox,
 }
 
 impl Villager {
@@ -666,6 +719,9 @@ impl Villager {
             Villager::Otter => "Nell Saltwhisker",
             Villager::Gull => "Captain Squall",
             Villager::Pelican => "Pelly",
+            Villager::Chameleon => "Mira Shiftscale",
+            Villager::Gecko => "Tikka",
+            Villager::Fox => "Sable",
         }
     }
 
@@ -743,8 +799,39 @@ impl Villager {
                 "Mmf. Sorry. Mouth full. Fishing's good today.",
                 "When the tide goes out, the flats are full of crabs. Big ones. I don't eat those.",
             ],
+            Villager::Chameleon => &[
+                "Oh! You startled me into turning purple. Welcome to Emberhold, traveller. The Cinder Hearth is just there.",
+                "Our rooms are dug right down into the basalt. Cool as a cave, even with the lava next door.",
+                "Rest with me if anything's got its venom in you. A night's sleep and a cup of cactus tea will draw it right out.",
+            ],
+            Villager::Gecko => &[
+                "Cooling salve! Rub it on and the ash can't burn you, not for sixty steps across it. I mix every jar myself.",
+                "Scorpions out in the dunes? Pack an antidote. Their sting keeps working on you long after the fight's done.",
+                "I can stick to walls, you know. Not useful in a shop. Very useful for getting the jars off the top shelf.",
+            ],
+            Villager::Fox => &[
+                "Going south into the dunes? Watch your feet. Quicksand drags you toward the middle, a little at a time. Keep walking and you'll get out.",
+                "See a waystone shining out in the open sand? Don't trust it. Get close and it'll melt away into the heat. A mirage.",
+                "When a sandworm dives under, it's coming back up right where you're standing. Step back, or brace for it.",
+                "Scorpions only poison you if the sting goes in. Raise your guard and it'll skid off your armor.",
+            ],
         }
     }
+}
+
+/// Every tile of `tile` you can walk to from `from` without leaving it.
+fn connected(map: &ZoneMap, from: Pos, tile: Tile) -> Vec<Pos> {
+    let mut seen = vec![from];
+    let mut i = 0;
+    while i < seen.len() {
+        for next in Dir::ALL.map(|dir| seen[i].step(dir)) {
+            if map.tile(next) == tile && !seen.contains(&next) {
+                seen.push(next);
+            }
+        }
+        i += 1;
+    }
+    seen
 }
 
 /// A villager standing somewhere.
@@ -774,6 +861,8 @@ pub enum Event {
     Talk { speaker: Option<&'static str>, line: &'static str },
     /// The hero is at a waystone and can travel. `newly_lit` is true the first time.
     Waystone { newly_lit: bool },
+    /// The hero moved, and a waystone they were nearing turned out to be a mirage.
+    Mirage,
     /// A battle starts. `ambush` is true when the monster caught the hero, not the other way around.
     Encounter { monster: Monster, ambush: bool },
 }
@@ -793,6 +882,11 @@ pub struct World {
     /// How many tiles fit on screen, across and down. Exploring reveals everything in view.
     view: (f32, f32),
     steps: u32,
+    /// The hero is sinking: their next step across quicksand gets dragged toward the middle.
+    sinking: bool,
+    /// Mirages in the hero's zone that the hero has got close to, and so have vanished. They
+    /// shimmer back into view whenever the hero comes back to the zone.
+    vanished: Vec<Pos>,
 }
 
 impl World {
@@ -810,6 +904,9 @@ impl World {
             (Zone::Saltmarrow, Villager::Otter, Pos { x: 6, y: 5 }),
             (Zone::Saltmarrow, Villager::Gull, Pos { x: 26, y: 5 }),
             (Zone::Saltmarrow, Villager::Pelican, Pos { x: 11, y: 16 }),
+            (Zone::Emberhold, Villager::Chameleon, Pos { x: 6, y: 5 }),
+            (Zone::Emberhold, Villager::Gecko, Pos { x: 13, y: 5 }),
+            (Zone::Emberhold, Villager::Fox, Pos { x: 14, y: 14 }),
         ]
         .map(|(zone, villager, pos)| Npc { zone, pos, villager, said: 0 })
         .into();
@@ -824,6 +921,8 @@ impl World {
             explored,
             view: (VIEW_COLS as f32, VIEW_ROWS as f32),
             steps: 0,
+            sinking: false,
+            vanished: Vec::new(),
         };
         world.populate(rng);
         world.look_around();
@@ -977,6 +1076,19 @@ impl World {
             self.hero = next;
             self.look_around();
         }
+        // Quicksand: every other step across it, the hero gets dragged a tile toward the middle.
+        if self.tile(self.hero) == Tile::Quicksand {
+            if self.sinking {
+                if let Some(to) = self.quicksand_pull() {
+                    self.hero = to;
+                    self.look_around();
+                }
+            }
+            self.sinking = !self.sinking;
+        } else {
+            self.sinking = false;
+        }
+        let mirage = self.dispel_mirages();
         self.steps += 1;
 
         if self.steps.is_multiple_of(RESPAWN_STEPS) && self.roamers.len() < self.zone.population() {
@@ -985,8 +1097,54 @@ impl World {
         let caught = self.move_roamers(rng).or_else(|| if self.mired() { self.move_roamers(rng) } else { None });
         match caught {
             Some(i) => Event::Encounter { monster: self.roamers.remove(i).monster, ambush: true },
+            None if mirage => Event::Mirage,
             None => Event::Moved,
         }
+    }
+
+    /// Where the quicksand drags the hero: one tile toward the middle of the pit they're in, if
+    /// they aren't there already and nobody's in the way.
+    fn quicksand_pull(&self) -> Option<Pos> {
+        let map = self.map();
+        let pit = connected(map, self.hero, Tile::Quicksand);
+        let (sx, sy) = pit.iter().fold((0, 0), |(x, y), p| (x + p.x, y + p.y));
+        let n = pit.len() as f32;
+        let middle = (sx as f32 / n, sy as f32 / n);
+        let (dx, dy) = (middle.0 - self.hero.x as f32, middle.1 - self.hero.y as f32);
+        if dx.abs() < 0.5 && dy.abs() < 0.5 {
+            return None;
+        }
+        let dir = if dx.abs() >= dy.abs() {
+            if dx > 0.0 { Dir::Right } else { Dir::Left }
+        } else if dy > 0.0 {
+            Dir::Down
+        } else {
+            Dir::Up
+        };
+        let to = self.hero.step(dir);
+        (map.tile(to) == Tile::Quicksand && self.roamer_at(to).is_none() && !self.npc_at(to)).then_some(to)
+    }
+
+    /// Mirages near the hero vanish. Returns whether any did just now.
+    fn dispel_mirages(&mut self) -> bool {
+        let map = self.map();
+        let near: Vec<Pos> = map
+            .positions()
+            .filter(|&pos| map.tile(pos) == Tile::Mirage && pos.distance(self.hero) <= MIRAGE_RANGE && !self.vanished.contains(&pos))
+            .collect();
+        let any = !near.is_empty();
+        self.vanished.extend(near);
+        any
+    }
+
+    /// Mirages in the hero's zone that have vanished.
+    pub fn vanished(&self) -> &[Pos] {
+        &self.vanished
+    }
+
+    /// Whether the hero is standing in quicksand.
+    pub fn in_quicksand(&self) -> bool {
+        self.tile(self.hero) == Tile::Quicksand
     }
 
     /// Travels by waystone to another zone whose waystone is lit. Only works while the hero is
@@ -1006,6 +1164,8 @@ impl World {
         self.zone = zone;
         self.hero = pos;
         self.roamers.clear();
+        self.sinking = false;
+        self.vanished.clear();
         self.populate(rng);
         self.look_around();
     }
@@ -1593,6 +1753,103 @@ mod tests {
         world.hero = inn.step(Dir::Down);
         assert!(matches!(world.step(Dir::Up, &mut rng), Event::Enter(Building::Inn)));
         assert_ne!(Building::Inn.name(Zone::Saltmarrow), Building::Inn.name(Zone::Bramblewick));
+    }
+
+    /// The hero alone in the dunes, standing at `at`.
+    fn alone_in_the_dunes(at: Pos) -> World {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::SunscorchDunes, Pos { x: 12, y: 0 }, &mut rng);
+        world.roamers.clear();
+        world.hero = at;
+        world
+    }
+
+    #[test]
+    fn quicksand_drags_you_toward_the_middle_every_other_step() {
+        // The pit centered on (8, 10) is a diamond: (6, 10) is its western tip.
+        let mut world = alone_in_the_dunes(Pos { x: 5, y: 10 });
+        let mut rng = rand::rng();
+        world.step(Dir::Right, &mut rng);
+        assert_eq!(world.hero, Pos { x: 6, y: 10 }, "the first step in isn't dragged");
+        world.step(Dir::Up, &mut rng);
+        // Stepped to (6, 9)... which isn't quicksand, so no drag.
+        assert_eq!(world.hero, Pos { x: 6, y: 9 });
+        assert!(!world.in_quicksand());
+
+        // Walking in along the middle row: step, then step-and-drag.
+        let mut world = alone_in_the_dunes(Pos { x: 5, y: 10 });
+        world.step(Dir::Right, &mut rng);
+        world.step(Dir::Right, &mut rng);
+        assert_eq!(world.hero, Pos { x: 8, y: 10 }, "the second step is dragged a tile further in");
+    }
+
+    #[test]
+    fn you_can_always_struggle_out_of_quicksand() {
+        let map = Zone::SunscorchDunes.map();
+        let mut rng = rand::rng();
+        for start in map.positions().filter(|&p| map.tile(p) == Tile::Quicksand) {
+            for dir in Dir::ALL {
+                for sinking in [false, true] {
+                    let mut world = alone_in_the_dunes(start);
+                    world.sinking = sinking;
+                    // Keep walking the same way; the drag can slow you down but never stop you.
+                    for _ in 0..20 {
+                        if !world.in_quicksand() {
+                            break;
+                        }
+                        world.step(dir, &mut rng);
+                        world.roamers.clear();
+                    }
+                    let blocked = !map.tile(world.hero.step(dir)).walkable();
+                    assert!(!world.in_quicksand() || blocked, "stuck in quicksand from {start:?} walking {dir:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mirages_vanish_up_close_and_come_back_later() {
+        let mirage = Pos { x: 35, y: 4 };
+        let mut rng = rand::rng();
+        let mut world = alone_in_the_dunes(Pos { x: 35, y: 8 });
+        assert_eq!(world.map().tile(mirage), Tile::Mirage);
+        assert!(matches!(world.step(Dir::Up, &mut rng), Event::Moved));
+        assert!(world.vanished().is_empty(), "still three steps away");
+        world.roamers.clear();
+        assert!(matches!(world.step(Dir::Up, &mut rng), Event::Mirage));
+        assert_eq!(world.vanished(), &[mirage]);
+        world.roamers.clear();
+        // It's only sand: walk right through where it stood.
+        world.step(Dir::Up, &mut rng);
+        world.roamers.clear();
+        world.step(Dir::Up, &mut rng);
+        assert_eq!(world.hero, mirage);
+        // Leave and come back, and it's shimmering there again.
+        world.enter(Zone::Emberhold, Pos { x: 12, y: 17 }, &mut rng);
+        world.enter(Zone::SunscorchDunes, Pos { x: 12, y: 0 }, &mut rng);
+        assert!(world.vanished().is_empty());
+    }
+
+    #[test]
+    fn emberhold_is_a_safe_town_between_the_wastes_and_the_dunes() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::AshenWastes, Pos { x: 33, y: 4 }, &mut rng);
+        world.roamers.clear();
+        assert!(matches!(world.step(Dir::Right, &mut rng), Event::Arrived(Zone::Emberhold)));
+        assert!(world.roamers.is_empty());
+        assert_eq!(world.wilds(), None);
+        assert!(!world.scorching(), "no ash underfoot in town");
+
+        let town = Zone::Emberhold.map();
+        let shop = town.find(Tile::ShopDoor).expect("Emberhold has a shop");
+        assert!(town.find(Tile::InnDoor).is_some(), "Emberhold has an inn");
+        world.hero = shop.step(Dir::Down);
+        assert!(matches!(world.step(Dir::Up, &mut rng), Event::Enter(Building::Shop)));
+
+        world.hero = Pos { x: 12, y: 17 };
+        assert!(matches!(world.step(Dir::Down, &mut rng), Event::Arrived(Zone::SunscorchDunes)));
     }
 
     #[test]
