@@ -155,6 +155,16 @@ pub enum Tile {
     Mirror,
     /// A pool so still it reflects another sky. Once the hero knows the secret, it's a door.
     StillPool,
+    /// The rusted iron plating of the Rustworks.
+    Metal,
+    /// A brass pressure plate: stepping onto it swaps every gate in the works, open for shut.
+    Plate,
+    /// A gate that starts open, and shuts when a plate is pressed.
+    GateOpen,
+    /// A gate that starts shut, and opens when a plate is pressed.
+    GateShut,
+    /// What either kind of gate is while it's shut: solid iron bars. Never in a map file.
+    ShutBars,
     Road,
     Bridge,
     Boardwalk,
@@ -185,7 +195,7 @@ impl Tile {
     /// The zone map legend.
     ///
     /// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns, `m` marsh, `b` bog, `s` snow,
-    /// `i` ice, `a` ash, `n` sand, `t` tide flats, `u` dunes, `q` quicksand, `M` a mirage, `z` starstone, `k` mycelium, `r` red rock, `v` feygrass, `Z` mirror glass: wild ground, where monsters roam.
+    /// `i` ice, `a` ash, `n` sand, `t` tide flats, `u` dunes, `q` quicksand, `M` a mirage, `z` starstone, `k` mycelium, `r` red rock, `v` feygrass, `Z` mirror glass, `e` iron plating, `P` a pressure plate, `J` / `D` a gate that starts open / shut: wild ground, where monsters roam.
     /// `=` road, `H` bridge, `B` boardwalk, `o` cobbles, `g` lawn, `p` flower bed: safe ground.
     /// `I` inn door, `S` shop door, `K` forge door, `X` arena door, `V` bank door, `Y` library door: walk in (or press the action button) to go inside.
     /// `h` cottage door, `A` the Waking Door, `O` well, `W` waystone: face them and press the action button.
@@ -213,6 +223,10 @@ impl Tile {
             'v' => Tile::Feygrass,
             'Z' => Tile::Mirror,
             'Q' => Tile::StillPool,
+            'e' => Tile::Metal,
+            'P' => Tile::Plate,
+            'J' => Tile::GateOpen,
+            'D' => Tile::GateShut,
             'G' => Tile::Glowcap,
             'U' => Tile::Hollow,
             '=' => Tile::Road,
@@ -266,6 +280,10 @@ impl Tile {
                 | Tile::Redrock
                 | Tile::Feygrass
                 | Tile::Mirror
+                | Tile::Metal
+                | Tile::Plate
+                | Tile::GateOpen
+                | Tile::GateShut
                 | Tile::Road
                 | Tile::Bridge
                 | Tile::Boardwalk
@@ -299,6 +317,10 @@ impl Tile {
                 | Tile::Redrock
                 | Tile::Feygrass
                 | Tile::Mirror
+                | Tile::Metal
+                | Tile::Plate
+                | Tile::GateOpen
+                | Tile::GateShut
         )
     }
 
@@ -448,6 +470,8 @@ pub enum Zone {
     Emberhold,
     /// Open desert south of Emberhold, with quicksand and mirages.
     SunscorchDunes,
+    /// The half-buried ruins of an ancient machine works, south of the dunes.
+    Rustworks,
     /// Where the final boss waits. No roads lead here: its waystone wakes once every zone's
     /// mini boss has fallen.
     StarfallCrater,
@@ -455,7 +479,7 @@ pub enum Zone {
 
 impl Zone {
     /// Roughly in the order the hero should take them on.
-    pub const ALL: [Zone; 20] = [
+    pub const ALL: [Zone; 21] = [
         Zone::Bramblewick,
         Zone::Greenhollow,
         Zone::Darkwood,
@@ -475,6 +499,7 @@ impl Zone {
         Zone::AshenWastes,
         Zone::Emberhold,
         Zone::SunscorchDunes,
+        Zone::Rustworks,
         Zone::StarfallCrater,
     ];
 
@@ -503,6 +528,7 @@ impl Zone {
             Zone::AshenWastes => "Ashen Wastes",
             Zone::Emberhold => "Emberhold",
             Zone::SunscorchDunes => "Sunscorch Dunes",
+            Zone::Rustworks => "Rustworks",
             Zone::StarfallCrater => "Starfall Crater",
         }
     }
@@ -545,6 +571,7 @@ impl Zone {
             Zone::AshenWastes => zone_file!("ashen-wastes.txt"),
             Zone::Emberhold => zone_file!("emberhold.txt"),
             Zone::SunscorchDunes => zone_file!("sunscorch-dunes.txt"),
+            Zone::Rustworks => zone_file!("rustworks.txt"),
             Zone::StarfallCrater => zone_file!("starfall-crater.txt"),
         }
     }
@@ -574,6 +601,7 @@ impl Zone {
             Zone::AshenWastes => (75, 43),
             Zone::Emberhold => (109, 40),
             Zone::SunscorchDunes => (109, 58),
+            Zone::Rustworks => (109, 80),
             Zone::StarfallCrater => (68, 64),
         };
         Pos { x, y }
@@ -618,7 +646,8 @@ impl Zone {
         const WINDSCOUR_MESA: &[Exit] = &[exit(12, 0, Zone::Highroost, 12, 17)];
         const ASHEN_WASTES: &[Exit] = &[exit(26, 0, Zone::FenmireMarsh, 31, 21), exit(33, 4, Zone::Emberhold, 0, 7)];
         const EMBERHOLD: &[Exit] = &[exit(0, 7, Zone::AshenWastes, 33, 4), exit(12, 17, Zone::SunscorchDunes, 12, 0)];
-        const SUNSCORCH_DUNES: &[Exit] = &[exit(12, 0, Zone::Emberhold, 12, 17)];
+        const SUNSCORCH_DUNES: &[Exit] = &[exit(12, 0, Zone::Emberhold, 12, 17), exit(8, 21, Zone::Rustworks, 8, 0)];
+        const RUSTWORKS: &[Exit] = &[exit(8, 0, Zone::SunscorchDunes, 8, 21)];
         match self {
             Zone::Bramblewick => BRAMBLEWICK,
             Zone::Greenhollow => GREENHOLLOW,
@@ -639,6 +668,7 @@ impl Zone {
             Zone::AshenWastes => ASHEN_WASTES,
             Zone::Emberhold => EMBERHOLD,
             Zone::SunscorchDunes => SUNSCORCH_DUNES,
+            Zone::Rustworks => RUSTWORKS,
             Zone::StarfallCrater => &[],
         }
     }
@@ -676,6 +706,7 @@ impl Zone {
             Zone::WindscourMesa => 12,
             Zone::AshenWastes => 13,
             Zone::SunscorchDunes => 15,
+            Zone::Rustworks => 16,
             Zone::StarfallCrater => 17,
         }
     }
@@ -695,6 +726,7 @@ impl Zone {
             Zone::WindscourMesa => "Danger: extreme",
             Zone::AshenWastes => "Danger: infernal",
             Zone::SunscorchDunes => "Danger: lethal",
+            Zone::Rustworks => "Danger: lethal",
             Zone::StarfallCrater => "Danger: cataclysmic",
         }
     }
@@ -715,6 +747,7 @@ impl Zone {
             Zone::WindscourMesa => &["Harpy", "Thunderbird"],
             Zone::AshenWastes => &["Fire Imp", "Salamander"],
             Zone::SunscorchDunes => &["Dune Scorpion", "Sandworm"],
+            Zone::Rustworks => &["Brass Sentinel", "Gearwasp"],
             Zone::StarfallCrater => &["Starspawn", "Crater Golem"],
         }
     }
@@ -739,6 +772,7 @@ impl Zone {
             Zone::GlowcapHollow => boss(23, 15, "Mycelid Shaman", "Elder Mycelid", 1.7, 0.9),
             Zone::WindscourMesa => boss(22, 17, "Thunderbird", "Great Thunderbird", 2.0, 1.25),
             Zone::Mirrormere => boss(23, 9, "Doppelganger", "Grand Doppelganger", 1.3, 1.0),
+            Zone::Rustworks => boss(27, 7, "Brass Sentinel", "Clockwork Colossus", 1.35, 0.9),
             Zone::StarfallCrater => boss(24, 8, HEART, HEART, 0.8, 0.9),
             _ => None,
         }
@@ -776,6 +810,7 @@ impl Zone {
             Zone::WindscourMesa => 6,
             Zone::AshenWastes => 6,
             Zone::SunscorchDunes => 6,
+            Zone::Rustworks => 6,
             Zone::StarfallCrater => 5,
         }
     }
@@ -798,6 +833,7 @@ impl Zone {
         const GLOWCAP_HOLLOW: &[Pos] = &[at(3, 13), at(26, 6)];
         const WINDSCOUR_MESA: &[Pos] = &[at(28, 1), at(1, 18)];
         const MIRRORMERE: &[Pos] = &[at(5, 2), at(25, 15)];
+        const RUSTWORKS: &[Pos] = &[at(13, 17), at(29, 2)];
         match self {
             Zone::Greenhollow => GREENHOLLOW,
             Zone::Darkwood => DARKWOOD,
@@ -812,6 +848,7 @@ impl Zone {
             Zone::GlowcapHollow => GLOWCAP_HOLLOW,
             Zone::WindscourMesa => WINDSCOUR_MESA,
             Zone::Mirrormere => MIRRORMERE,
+            Zone::Rustworks => RUSTWORKS,
             _ => &[],
         }
     }
@@ -834,6 +871,7 @@ impl Zone {
         const GLOWCAP_HOLLOW: &[Shrine] = &[shrine(15, 6, Blessing::Ward)];
         const WINDSCOUR_MESA: &[Shrine] = &[shrine(7, 8, Blessing::Wind)];
         const MIRRORMERE: &[Shrine] = &[shrine(24, 5, Blessing::Keenness)];
+        const RUSTWORKS: &[Shrine] = &[shrine(2, 8, Blessing::Mending)];
         match self {
             Zone::Greenhollow => GREENHOLLOW,
             Zone::Darkwood => DARKWOOD,
@@ -848,6 +886,7 @@ impl Zone {
             Zone::GlowcapHollow => GLOWCAP_HOLLOW,
             Zone::WindscourMesa => WINDSCOUR_MESA,
             Zone::Mirrormere => MIRRORMERE,
+            Zone::Rustworks => RUSTWORKS,
             _ => &[],
         }
     }
@@ -1334,6 +1373,8 @@ pub enum Event {
     Mirage,
     /// A gust of wind shoved the hero a tile the way it blows.
     Gust(Dir),
+    /// The hero stepped onto a pressure plate, and every gate swapped.
+    Plate,
     /// A battle starts. `ambush` is true when the monster caught the hero; `surprised` is true
     /// when the hero walked into an unalerted monster; `boss` is true when it's the zone's boss.
     Encounter { monster: Monster, ambush: bool, surprised: bool, boss: bool },
@@ -1375,6 +1416,9 @@ pub struct World {
     vanished: Vec<Pos>,
     /// The hero has learned the secret of Greenhollow's still pool, so it leads to Mirrormere.
     mirrormere_found: bool,
+    /// A pressure plate has swapped the gates in this zone: the ones that start open are shut,
+    /// and the ones that start shut are open. Every visit starts with the gates as they're built.
+    gates_swapped: bool,
 }
 
 /// The persistent state of the world, stored in a save file.
@@ -1467,6 +1511,7 @@ impl World {
             steps: 0,
             sinking: false,
             mirrormere_found: false,
+            gates_swapped: false,
             vanished: Vec::new(),
         }
     }
@@ -1558,6 +1603,8 @@ impl World {
     pub fn tile(&self, pos: Pos) -> Tile {
         match self.map().tile(pos) {
             Tile::Shallows if self.high_tide() => Tile::Water,
+            Tile::GateOpen if self.gates_swapped => Tile::ShutBars,
+            Tile::GateShut if !self.gates_swapped => Tile::ShutBars,
             tile => tile,
         }
     }
@@ -1804,13 +1851,29 @@ impl World {
             self.sinking = false;
         }
         let mirage = self.dispel_mirages();
+        // Stepping onto a pressure plate swaps every gate, open for shut.
+        let plate = self.map().tile(self.hero) == Tile::Plate;
+        if plate {
+            self.gates_swapped = !self.gates_swapped;
+        }
         self.steps += 1;
         if self.zone.windy() && self.steps.is_multiple_of(GUST_STEPS) {
             if let Some(event) = self.gust(rng) {
                 return event;
             }
         }
-        if mirage { Event::Mirage } else { Event::Moved }
+        if plate {
+            Event::Plate
+        } else if mirage {
+            Event::Mirage
+        } else {
+            Event::Moved
+        }
+    }
+
+    /// Whether a pressure plate has swapped the gates in the hero's zone from how they're built.
+    pub fn gates_swapped(&self) -> bool {
+        self.gates_swapped
     }
 
     /// The way the wind blows on the gust after `steps` steps: mostly out of the west, but every
@@ -1971,6 +2034,7 @@ impl World {
         self.respawn_ms = 0;
         self.sinking = false;
         self.vanished.clear();
+        self.gates_swapped = false;
         self.used_shrines.clear();
         self.populate(rng);
         self.look_around();
@@ -3264,6 +3328,70 @@ mod tests {
         world.roamers.clear();
         world.step(Dir::Down, &mut rng);
         assert_eq!(world.hero, Pos { x: 13, y: 9 }, "up and down are unchanged");
+    }
+
+    #[test]
+    fn a_pressure_plate_swaps_every_gate() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::Rustworks, Pos { x: 8, y: 0 }, &mut rng);
+        world.roamers.clear();
+        let (west_gate, east_gate) = (Pos { x: 11, y: 9 }, Pos { x: 21, y: 9 });
+        assert_eq!((world.tile(west_gate), world.tile(east_gate)), (Tile::GateOpen, Tile::ShutBars), "as built");
+        world.hero = Pos { x: 16, y: 3 };
+        assert!(matches!(world.step(Dir::Down, &mut rng), Event::Plate));
+        assert_eq!((world.tile(west_gate), world.tile(east_gate)), (Tile::ShutBars, Tile::GateShut), "swapped");
+        // Standing on the plate does nothing more; stepping off and back on swaps them back.
+        world.roamers.clear();
+        world.step(Dir::Up, &mut rng);
+        world.roamers.clear();
+        assert!(matches!(world.step(Dir::Down, &mut rng), Event::Plate));
+        assert!(!world.gates_swapped());
+    }
+
+    #[test]
+    fn the_gates_can_never_lock_you_in() {
+        // Every place the hero can get to, with the gates either way, has a way back to the waystone.
+        let map = Zone::Rustworks.map();
+        let open = |pos: Pos, swapped: bool| match map.tile(pos) {
+            Tile::GateOpen => !swapped,
+            Tile::GateShut => swapped,
+            tile => tile.walkable(),
+        };
+        let moves = |(pos, swapped): (Pos, bool)| -> Vec<(Pos, bool)> {
+            Dir::ALL
+                .iter()
+                .map(|&d| pos.step(d))
+                .filter(|&to| open(to, swapped))
+                .map(|to| (to, if map.tile(to) == Tile::Plate { !swapped } else { swapped }))
+                .collect()
+        };
+        let (home, _) = Zone::Rustworks.waystone_arrival();
+        let mut reached = HashSet::from([(home, false)]);
+        let mut came_from: HashMap<(Pos, bool), Vec<(Pos, bool)>> = HashMap::new();
+        let mut queue = VecDeque::from([(home, false)]);
+        while let Some(state) = queue.pop_front() {
+            for next in moves(state) {
+                came_from.entry(next).or_default().push(state);
+                if reached.insert(next) {
+                    queue.push_back(next);
+                }
+            }
+        }
+        let boss = Zone::Rustworks.boss().expect("a boss").pos;
+        assert!(reached.iter().any(|&(pos, _)| pos.distance(boss) == 1), "the boss's hall can be reached");
+        let mut can_return: HashSet<(Pos, bool)> = HashSet::from([(home, false), (home, true)]);
+        let mut queue: VecDeque<(Pos, bool)> = can_return.iter().copied().collect();
+        while let Some(state) = queue.pop_front() {
+            for &prev in came_from.get(&state).into_iter().flatten() {
+                if can_return.insert(prev) {
+                    queue.push_back(prev);
+                }
+            }
+        }
+        for state in &reached {
+            assert!(can_return.contains(state), "locked in at {state:?}");
+        }
     }
 
     #[test]

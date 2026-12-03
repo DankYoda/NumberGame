@@ -636,6 +636,14 @@ impl Game {
         match event {
             Event::Blocked | Event::Moved => {}
             Event::Mirage => self.notices.push("The waystone ahead wavers and melts into the heat haze. It was a mirage!", Instant::now()),
+            Event::Plate => self.notices.push(
+                if self.world.gates_swapped() {
+                    "Clunk! The plate sinks underfoot, and all across the works, gates grind open and shut."
+                } else {
+                    "Clunk! The plate sinks underfoot, and every gate grinds back the way it was built."
+                },
+                Instant::now(),
+            ),
             Event::Gust(dir) => self.notices.push(format!("A gust {} shoves you a step {}!", wind_from(dir), compass(dir)), Instant::now()),
             Event::Talk { speaker, line } => {
                 self.now = Instant::now();

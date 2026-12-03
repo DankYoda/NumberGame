@@ -54,6 +54,7 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 | Ashen Wastes (south of Fenmire, down the boardwalk) | Fire Imp, Salamander | +130% | Elder Salamander |
 | Emberhold (east of the Ashen Wastes waystone, along the cinder road) | none | safe | |
 | Sunscorch Dunes (south of Emberhold) | Dune Scorpion, Sandworm | +150% | Great Sandworm |
+| Rustworks (south of the Sunscorch Dunes) | Brass Sentinel, Gearwasp | +160% | Clockwork Colossus |
 | Starfall Crater (no road leads here) | Starspawn, Crater Golem | +170% | The Crater's Heart |
 
 - **Roads, bridges and towns are safe**: monsters never set foot on them and break off any chase.
@@ -124,6 +125,11 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
   close. Dune Scorpions poison you unless you Defend, and the poison keeps hurting after the fight until it
   wears off or you rest at an inn. Sandworms dive out of reach, then erupt beneath you the next turn: Defend to
   brace, or Retreat.
+- **Rustworks**: ancient machine halls, split by iron gates. Some gates start open and some shut, and stepping
+  onto any brass pressure plate swaps every one of them. The way to the deepest hall opens only when the way
+  back shuts, but there's a plate in every hall, so you're never locked in. Brass Sentinels are heavily armored
+  but brittle: hammers and fists hit them hard, while blades and arrows glance off. Gearwasps sting three
+  times at once, so armor and Defend count for more against them.
 - **Starfall Crater**: gravity is weak, so every step carries you two tiles unless something's in the way.
   Starspawn bend the starlight around you, draining your stamina unless you Defend.
 
@@ -132,7 +138,7 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 - Each wild area has a **mini boss** standing guard somewhere far from its waystone. Mini bosses wear a crown,
   never wander or chase, and wait for you to walk up when you're ready. They're much tougher than the usual
   kind, pay far more, and stay beaten once you beat them.
-- **Starfall Crater** has no roads in or out. Beat all 12 mini bosses and its waystone wakes up, and you can
+- **Starfall Crater** has no roads in or out. Beat all 13 mini bosses and its waystone wakes up, and you can
   travel there from any lit waystone.
 - At the crater's center waits **The Crater's Heart**, the final boss. It fights in three phases, each borrowing
   tricks from monsters you've met: shells first, then songs and venom, then a burrowing, regenerating rage.

@@ -40,6 +40,7 @@ enum Biome {
     Fungal,
     Mesa,
     Fey,
+    Machine,
 }
 
 impl Biome {
@@ -58,6 +59,7 @@ impl Biome {
                 Tile::Mycelium | Tile::Glowcap => return Biome::Fungal,
                 Tile::Redrock => return Biome::Mesa,
                 Tile::Feygrass | Tile::Mirror => return Biome::Fey,
+                Tile::Metal | Tile::Plate => return Biome::Machine,
                 Tile::Forest => forest = true,
                 Tile::Ruins => ruins = true,
                 _ => {}
@@ -90,6 +92,8 @@ pub struct MapView {
     biome: Biome,
     /// The tide is in, so tide flats are drawn as sea.
     high_tide: bool,
+    /// A pressure plate has swapped the gates, open for shut.
+    gates_swapped: bool,
     /// Whether this zone's waystone is lit (for animated runes and light halo).
     waystone_lit: bool,
     /// Mirages the hero has seen through, drawn as plain sand.
@@ -173,6 +177,7 @@ impl MapView {
             map,
             biome: Biome::of(map),
             high_tide: world.high_tide(),
+            gates_swapped: world.gates_swapped(),
             waystone_lit: world.is_lit(world.zone),
             vanished: world.vanished().to_vec(),
             hero: (hero, hero_sprite),
@@ -246,7 +251,7 @@ impl<Message> canvas::Program<Message> for MapView {
                 if self.map.contains(pos) {
                     let vanished = self.vanished.contains(&pos);
                     let origin = screen(camera, scale, x as f32, y as f32);
-                    draw_tile(&mut frame, self.map, self.biome, (self.high_tide, vanished), pos, origin, scale);
+                    draw_tile(&mut frame, self.map, self.biome, (self.high_tide, vanished, self.gates_swapped), pos, origin, scale);
                     draw_terrain_blending(&mut frame, self.map, self.high_tide, pos, origin, scale);
                     draw_tile_animation(&mut frame, self.map.tile(pos), pos, origin, scale, self.high_tide, vanished, self.waystone_lit, self.elapsed);
                 }
@@ -809,6 +814,22 @@ fn draw_biome_weather(frame: &mut Frame, biome: Biome, camera: (f32, f32), bound
                 frame.fill_rectangle(Point::new(x, y), Size::new(1.5 * scale, 1.5 * scale), Color { a: alpha, ..color });
             }
         }
+        Biome::Machine => {
+            // Sparks spitting from old machinery, and drifting wisps of steam.
+            for i in 0..12 {
+                let seed = i as f32;
+                let life = (t * 1.3 + seed * 0.37).fract();
+                let x = wrap(seed * 157.0 + life * 30.0 * (seed % 3.0 - 1.0) - cam_x * 0.9, w);
+                let y = wrap(seed * 89.0 + life * 40.0 - cam_y * 0.9, h);
+                frame.fill_rectangle(Point::new(x, y), Size::new(1.4 * scale, 1.4 * scale), Color { a: 1.0 - life, ..rgb(0xfbbf24) });
+            }
+            for i in 0..8 {
+                let seed = i as f32;
+                let x = wrap(seed * 211.0 + (t * 0.5 + seed).sin() * 20.0 - cam_x * 0.6, w);
+                let y = wrap(seed * 131.0 - t * 12.0 - cam_y * 0.6, h);
+                frame.fill_rectangle(Point::new(x, y), Size::new(10.0 * scale, 3.0 * scale), Color { a: 0.07, ..rgb(0xe7e5e4) });
+            }
+        }
     }
 }
 
@@ -827,6 +848,7 @@ fn draw_biome_vignette(frame: &mut Frame, biome: Biome, bounds: Size) {
         Biome::Fungal => (rgb(0x05040a), 0.30),
         Biome::Mesa => (rgb(0x2a1008), 0.14),
         Biome::Fey => (rgb(0x0b0b24), 0.26),
+        Biome::Machine => (rgb(0x120c08), 0.24),
     };
     let edge = bounds.width.min(bounds.height) * 0.08;
     for step in 0..3 {
@@ -1166,6 +1188,9 @@ fn map_color(tile: Tile) -> Color {
         Tile::Feygrass => 0x2f5a5a,
         Tile::Mirror => 0xc7d2fe,
         Tile::StillPool => 0x2d6cc0,
+        Tile::Metal => 0x5b5049,
+        Tile::Plate => 0xd4a017,
+        Tile::GateOpen | Tile::GateShut | Tile::ShutBars => 0x3a3532,
         // From afar, a mirage looks just like a waystone, on the maps too.
         Tile::Mirage => 0x67e8f9,
         Tile::Lava => 0xea580c,
@@ -1237,7 +1262,7 @@ pub fn export_png(world: &World, hero: Sprite, path: &std::path::Path, scale: us
         let biome = Biome::of(map);
         for pos in map.positions() {
             // The whole-world picture shows every beach at low tide.
-            draw_tile(&mut image, map, biome, (false, false), pos, at(zone, pos), px);
+            draw_tile(&mut image, map, biome, (false, false, false), pos, at(zone, pos), px);
         }
     }
     let view = MapView::new(world, hero);
@@ -1281,6 +1306,8 @@ struct Painter<'a> {
     high_tide: bool,
     /// This tile is a mirage the hero has seen through.
     vanished: bool,
+    /// The gates are swapped from how they're built.
+    gates_swapped: bool,
     origin: Point,
     px: f32,
     pos: Pos,
@@ -1347,8 +1374,16 @@ fn hash(pos: Pos, salt: u32) -> u32 {
 
 /// Draws one tile. `(high_tide, vanished)`: whether the tide is in, and whether this tile is a
 /// mirage the hero has seen through.
-fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, (high_tide, vanished): (bool, bool), pos: Pos, origin: Point, px: f32) {
-    let mut p = Painter { surface, map, biome, high_tide, vanished, origin, px, pos };
+fn draw_tile(
+    surface: &mut dyn Surface,
+    map: &'static ZoneMap,
+    biome: Biome,
+    (high_tide, vanished, gates_swapped): (bool, bool, bool),
+    pos: Pos,
+    origin: Point,
+    px: f32,
+) {
+    let mut p = Painter { surface, map, biome, high_tide, vanished, gates_swapped, origin, px, pos };
     let tile = map.tile(pos);
     match tile {
         Tile::Grass | Tile::Lawn => grass(&mut p),
@@ -1472,6 +1507,17 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, (hi
         Tile::Redrock => redrock(&mut p),
         Tile::Feygrass => feygrass(&mut p),
         Tile::Mirror => draw_mirror(&mut p),
+        Tile::Metal => metal(&mut p),
+        Tile::Plate => {
+            metal(&mut p);
+            p.rect(3, 3, 10, 10, rgb(0x8a6a1c));
+            p.rect(4, 4, 8, 8, rgb(0xd4a017));
+            p.rect(4, 4, 8, 1, rgb(0xfde68a));
+            p.rect(7, 7, 2, 2, rgb(0x8a6a1c));
+        }
+        Tile::GateOpen if !p.gates_swapped => draw_open_gate(&mut p),
+        Tile::GateShut if p.gates_swapped => draw_open_gate(&mut p),
+        Tile::GateOpen | Tile::GateShut | Tile::ShutBars => draw_shut_gate(&mut p),
         Tile::StillPool => {
             draw_water(&mut p);
             // A few points of starlight in the reflection, though it's day overhead.
@@ -1686,6 +1732,7 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
         Tile::Redrock => (rgb(0xb4532a), rgb(0x8f3f1f)),
         Tile::Feygrass => (rgb(0x2f5a5a), rgb(0x234646)),
         Tile::Mirror => (rgb(0xc7d2fe), rgb(0xa5b4fc)),
+        Tile::Metal | Tile::Plate => (rgb(0x5b5049), rgb(0x463d37)),
         Tile::Grass | Tile::Lawn | Tile::Flowers | Tile::FlowerBed | Tile::Fence => (rgb(0x5b9a35), rgb(0x4a8229)),
         Tile::Forest => (rgb(0x2f5d22), rgb(0x244a1a)),
         Tile::Ruins | Tile::Wall => (rgb(0x8a8580), rgb(0x6e6a65)),
@@ -1708,6 +1755,7 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
             Biome::Fungal => (rgb(0x3a3448), rgb(0x2c2738)),
             Biome::Mesa => (rgb(0xb4532a), rgb(0x8f3f1f)),
             Biome::Fey => (rgb(0x2f5a5a), rgb(0x234646)),
+            Biome::Machine => (rgb(0x5b5049), rgb(0x463d37)),
             _ => (rgb(0x5b9a35), rgb(0x4a8229)),
         },
         Tile::Mountain => match biome {
@@ -1720,6 +1768,7 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
             Biome::Fungal => (rgb(0x3a3448), rgb(0x2c2738)),
             Biome::Mesa => (rgb(0xb4532a), rgb(0x8f3f1f)),
             Biome::Fey => (rgb(0x2f5a5a), rgb(0x234646)),
+            Biome::Machine => (rgb(0x5b5049), rgb(0x463d37)),
             _ => (rgb(0x6c6660), rgb(0x4e4944)),
         },
         _ => (rgb(0x93734a), rgb(0x7d613c)),
@@ -1916,6 +1965,7 @@ fn draw_water(p: &mut Painter) {
             Biome::Fungal => rgb(0x3a3448),
             Biome::Mesa => rgb(0xb4532a),
             Biome::Fey => rgb(0x2f5a5a),
+            Biome::Machine => rgb(0x5b5049),
             _ => rgb(0x5b9a35),
         };
         (land, rgb(0xa68b5b), rgb(0x755e3b))
@@ -2066,6 +2116,18 @@ fn draw_ruins(p: &mut Painter) {
 }
 
 fn draw_wall(p: &mut Painter) {
+    // In the Rustworks, walls are riveted iron.
+    if p.biome == Biome::Machine {
+        p.fill(rgb(0x3a3532));
+        p.rect(0, 0, 16, 2, rgb(0x57504a));
+        p.rect(0, 14, 16, 2, rgb(0x2a2624));
+        for x in [2u32, 7, 12] {
+            p.rect(x, 4, 2, 2, rgb(0x8a8079));
+            p.rect(x, 10, 2, 2, rgb(0x8a8079));
+        }
+        p.scatter(106, 2, 3, 2, rgb(0x9a4a22));
+        return;
+    }
     let (n, s, w, e) = (
         p.neighbor(0, -1) == Tile::Wall,
         p.neighbor(0, 1) == Tile::Wall,
@@ -2218,6 +2280,7 @@ fn draw_mountain(p: &mut Painter) {
             Biome::Desert => dune(p),
             Biome::Crater => starstone(p),
             Biome::Mesa => redrock(p),
+            Biome::Machine => metal(p),
             _ => grass(p),
         }
     }
@@ -2227,6 +2290,7 @@ fn draw_mountain(p: &mut Painter) {
         Biome::Ash => BASALT_LEGEND,
         Biome::Coast | Biome::Desert => SANDSTONE_LEGEND,
         Biome::Mesa => MESA_LEGEND,
+        Biome::Machine => SCRAP_LEGEND,
         Biome::Crater => OBSIDIAN_LEGEND,
         _ => MOUNTAIN_LEGEND,
     };
@@ -2325,6 +2389,7 @@ fn draw_waystone(p: &mut Painter) {
             Biome::Fungal => mycelium(p),
             Biome::Mesa => redrock(p),
             Biome::Fey => feygrass(p),
+            Biome::Machine => metal(p),
         }
     }
     // Small oval stone dais beneath the waystone.
@@ -2370,6 +2435,36 @@ fn starstone(p: &mut Painter) {
     if hash(p.pos, 93).is_multiple_of(4) {
         p.scatter(94, 1, 1, 1, rgb(0xfef3c7));
     }
+}
+
+/// The Rustworks' iron floor: riveted plates, streaked with rust.
+fn metal(p: &mut Painter) {
+    p.fill(rgb(0x5b5049));
+    p.rect(0, 0, 16, 1, rgb(0x463d37));
+    p.rect(0, 0, 1, 16, rgb(0x463d37));
+    for (x, y) in [(2u32, 2u32), (13, 2), (2, 13), (13, 13)] {
+        p.rect(x, y, 1, 1, rgb(0x8a8079));
+    }
+    p.scatter(107, 3, 3, 2, rgb(0x9a4a22));
+    p.scatter(108, 3, 1, 1, rgb(0xb8622f));
+}
+
+/// An open gate: its bars drawn up into the frame, leaving a slot in the floor.
+fn draw_open_gate(p: &mut Painter) {
+    metal(p);
+    p.rect(0, 0, 16, 3, rgb(0x2a2624));
+    p.rect(1, 13, 14, 1, rgb(0x2a2624));
+}
+
+/// A shut gate: thick iron bars from floor to ceiling.
+fn draw_shut_gate(p: &mut Painter) {
+    metal(p);
+    p.rect(0, 0, 16, 2, rgb(0x2a2624));
+    for x in [1u32, 5, 9, 13] {
+        p.rect(x, 1, 2, 15, rgb(0x2a2624));
+        p.rect(x, 1, 1, 15, rgb(0x6b625b));
+    }
+    p.rect(0, 7, 16, 2, rgb(0x3a3532));
 }
 
 /// Moonlit grass by the fey lake, blue-green and faintly glimmering.
@@ -2661,6 +2756,14 @@ const SNOWY_TREE_LEGEND: Legend = &[
 /// The snag, burnt black with embers in its cracks.
 /// Dead scrub on the mesa, bleached by sun and wind.
 /// Silver birches: pale silver-green leaves on white bark.
+/// Heaps of rusted scrap, where other zones have rock.
+const SCRAP_LEGEND: Legend = &[
+    ('r', rgb(0x5e4a3c)), // rusted iron
+    ('R', rgb(0x8a5a3c)), // lit rust
+    ('w', rgb(0xa8a29e)), // bare steel
+    ('k', rgb(0x2a2624)), // shadow
+];
+
 const BIRCH_LEGEND: Legend = &[
     ('G', rgb(0xc7e3d4)), // lit leaves
     ('g', rgb(0x8fbfab)), // leaves
@@ -3139,6 +3242,7 @@ mod tests {
         assert_eq!(Biome::of(Zone::GlowcapHollow.map()), Biome::Fungal);
         assert_eq!(Biome::of(Zone::WindscourMesa.map()), Biome::Mesa);
         assert_eq!(Biome::of(Zone::Mirrormere.map()), Biome::Fey);
+        assert_eq!(Biome::of(Zone::Rustworks.map()), Biome::Machine);
         assert_eq!(Biome::of(Zone::Greenhollow.map()), Biome::Meadow, "one still pool doesn't make the meadow fey");
     }
 

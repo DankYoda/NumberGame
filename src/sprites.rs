@@ -1160,6 +1160,8 @@ pub fn monster(name: &str) -> Option<Sprite> {
         "Starspawn" => (&STARSPAWN, STARSPAWN_LEGEND),
         "Sporeling" => (&SPORELING, SPORELING_LEGEND),
         "Harpy" => (&HARPY, HARPY_LEGEND),
+        "Brass Sentinel" => (&SENTINEL, SENTINEL_LEGEND),
+        "Gearwasp" => (&GEARWASP, GEARWASP_LEGEND),
         "Will-o'-Wisp" => (&WISP, WISP_LEGEND),
         "Doppelganger" => (&DOPPELGANGER, DOPPELGANGER_LEGEND),
         "Thunderbird" => (&THUNDERBIRD, THUNDERBIRD_LEGEND),
@@ -1589,6 +1591,63 @@ const DOPPELGANGER: Grid = [
     "....sDD..DDs....",
     "....sDD..DDs....",
     "...ssDs..sDss...",
+    "................",
+];
+
+const SENTINEL_LEGEND: Legend = &[
+    ('b', rgb(0xb08d57)), // brass plating
+    ('B', rgb(0xd4b06a)), // polished brass
+    ('d', rgb(0x6b5530)), // dark joints
+    ('e', rgb(0x38bdf8)), // glowing eye slit
+    ('r', rgb(0x9a4a22)), // rust
+];
+
+#[rustfmt::skip]
+const SENTINEL: Grid = [
+    "................",
+    ".....bbbbbb.....",
+    ".....BeeeeB.....",
+    ".....bbbbbb.....",
+    "......dbbd......",
+    "...dbbBBBBbbd...",
+    "..dbBBbbbbBBbd..",
+    "..db.bbrbbb.bd..",
+    "..dd.bbbbbb.dd..",
+    "..BB.bbbrbb.BB..",
+    "......bbbb......",
+    ".....dd..dd.....",
+    ".....bb..bb.....",
+    "....bbb..bbb....",
+    "....ddd..ddd....",
+    "................",
+];
+
+const GEARWASP_LEGEND: Legend = &[
+    ('y', rgb(0xd4a017)), // brass stripes
+    ('k', rgb(0x2a2624)), // iron stripes
+    ('w', rgb(0xa8a29e)), // steel wings
+    ('W', rgb(0xe7e5e4)), // bright wing edges
+    ('e', rgb(0xef4444)), // red eyes
+    ('s', rgb(0x6b625b)), // stinger
+];
+
+#[rustfmt::skip]
+const GEARWASP: Grid = [
+    "................",
+    "...ww......ww...",
+    "..wWWw....wWWw..",
+    "..wWWWw..wWWWw..",
+    "...wwwwkkwwww...",
+    "......keek......",
+    "......kkkk......",
+    ".....yyyyyy.....",
+    ".....kkkkkk.....",
+    ".....yyyyyy.....",
+    "......kkkk......",
+    "......yyyy......",
+    ".......kk.......",
+    ".......ss.......",
+    "........s.......",
     "................",
 ];
 
@@ -2630,6 +2689,8 @@ mod tests {
             ("starspawn", &STARSPAWN, STARSPAWN_LEGEND),
             ("sporeling", &SPORELING, SPORELING_LEGEND),
             ("harpy", &HARPY, HARPY_LEGEND),
+            ("brass sentinel", &SENTINEL, SENTINEL_LEGEND),
+            ("gearwasp", &GEARWASP, GEARWASP_LEGEND),
             ("wisp", &WISP, WISP_LEGEND),
             ("doppelganger", &DOPPELGANGER, DOPPELGANGER_LEGEND),
             ("thunderbird", &THUNDERBIRD, THUNDERBIRD_LEGEND),

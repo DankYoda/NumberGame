@@ -304,6 +304,7 @@ fn draw_backdrop(frame: &mut Frame, zone: Zone, w: f32, h: f32, ground_y: f32, t
         Zone::GlowcapHollow => backdrop_glowcap_hollow(frame, w, h, ground_y, t),
         Zone::WindscourMesa => backdrop_windscour_mesa(frame, w, h, ground_y, t),
         Zone::Mirrormere => backdrop_mirrormere(frame, w, h, ground_y, t),
+        Zone::Rustworks => backdrop_rustworks(frame, w, h, ground_y, t),
         // No monsters roam Saltmarrow, but if a fight ever happens there, it looks like the beach around it.
         Zone::SaltglassCoast | Zone::Saltmarrow => backdrop_saltglass_coast(frame, w, h, ground_y, t),
         // Bouts in the Pit are fought underground too.
@@ -797,6 +798,34 @@ fn backdrop_starfall_crater(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t:
         let x = ((i * 211 + 40) % 991) as f32 / 991.0 * w;
         let y = ground_y + 6.0 + ((i * 37) % 40) as f32;
         frame.fill_rectangle(Point::new(x, y), Size::new(2.0, 2.0), rgb(0xc4b5fd));
+    }
+}
+
+fn backdrop_rustworks(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32) {
+    // A dim iron hall, lit red-orange from somewhere deep in the works.
+    sky_bands(frame, w, ground_y, &[rgb(0x120c08), rgb(0x1f1510), rgb(0x2e1e14), rgb(0x3d2817)]);
+    // Great gears turning slowly in the gloom.
+    for &(frac, height, size, speed) in &[(0.16, 0.42, 34.0, 0.4), (0.5, 0.25, 52.0, -0.25), (0.82, 0.48, 40.0, 0.35)] {
+        let center = Point::new(w * frac, ground_y * height);
+        frame.fill(&Path::circle(center, size), rgb(0x4a3a2e));
+        frame.fill(&Path::circle(center, size * 0.45), rgb(0x2e2420));
+        for k in 0..8 {
+            let angle = t * speed + k as f32 * std::f32::consts::TAU / 8.0;
+            let tooth = Point::new(center.x + angle.cos() * size, center.y + angle.sin() * size);
+            frame.fill_rectangle(Point::new(tooth.x - 6.0, tooth.y - 6.0), Size::new(12.0, 12.0), rgb(0x4a3a2e));
+        }
+    }
+    // Pipes along the wall, one leaking steam.
+    frame.fill_rectangle(Point::new(0.0, ground_y - 40.0), Size::new(w, 8.0), rgb(0x5e4a3c));
+    frame.fill_rectangle(Point::new(0.0, ground_y - 24.0), Size::new(w, 6.0), rgb(0x4a3a2e));
+    let puff = (t * 0.8).fract();
+    frame.fill_rectangle(Point::new(w * 0.64, ground_y - 48.0 - puff * 30.0), Size::new(14.0 + puff * 20.0, 8.0), rgba(0xe7e5e4, 0.25 * (1.0 - puff)));
+    // Riveted iron floor.
+    frame.fill_rectangle(Point::new(0.0, ground_y), Size::new(w, h - ground_y), rgb(0x5b5049));
+    for i in 0..10 {
+        let x = w * i as f32 / 10.0;
+        frame.fill_rectangle(Point::new(x, ground_y), Size::new(2.0, h - ground_y), rgb(0x463d37));
+        frame.fill_rectangle(Point::new(x + 6.0, ground_y + 6.0), Size::new(3.0, 3.0), rgb(0x8a8079));
     }
 }
 

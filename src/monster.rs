@@ -81,6 +81,8 @@ pub enum Quirk {
     Blink,
     /// Takes on the hero's own strength and armor when the fight begins.
     Mimic,
+    /// Its ordinary attack is a swarm of weak stings rather than one blow.
+    Swarm,
 }
 
 impl Quirk {
@@ -106,6 +108,7 @@ impl Quirk {
             Quirk::Charging => "Stormcaller: gathers lightning, then strikes. Defend to ground it",
             Quirk::Blink => "Flickering: often blinks out of reach when struck",
             Quirk::Mimic => "Mirror-born: fights with a copy of your own strength and armor",
+            Quirk::Swarm => "Swarming: stings three times at once, so armor counts",
         }
     }
 }
@@ -156,7 +159,7 @@ pub fn bestiary() -> &'static [Template] {
     &BESTIARY
 }
 
-const BESTIARY: [Template; 24] = [
+const BESTIARY: [Template; 26] = [
     Template { name: "Goblin", hp: 30, attack: 7, armor: 0.0, speed: 12, xp: 10, gold: 12, attack_name: "Stab", heavy_name: "Frenzied Stab", quirk: Quirk::Thief },
     Template { name: "Skeleton", hp: 36, attack: 8, armor: 2.0, speed: 9, xp: 12, gold: 8, attack_name: "Rusty Slash", heavy_name: "Bone Crush", quirk: Quirk::Brittle },
     Template { name: "Dire Wolf", hp: 32, attack: 9, armor: 0.0, speed: 18, xp: 15, gold: 10, attack_name: "Bite", heavy_name: "Savage Maul", quirk: Quirk::Pouncer },
@@ -180,6 +183,8 @@ const BESTIARY: [Template; 24] = [
     Template { name: "Starspawn", hp: 70, attack: 18, armor: 1.0, speed: 15, xp: 80, gold: 60, attack_name: "Starbite", heavy_name: "Nova", quirk: Quirk::Warp },
     Template { name: "Crater Golem", hp: 100, attack: 18, armor: 4.0, speed: 5, xp: 90, gold: 66, attack_name: "Slam", heavy_name: "Meteor Fist", quirk: Quirk::Berserker },
     Template { name: HEART, hp: 160, attack: 18, armor: 4.0, speed: 10, xp: 400, gold: 400, attack_name: "Starlash", heavy_name: "Collapse", quirk: Quirk::Shellbound },
+    Template { name: "Brass Sentinel", hp: 80, attack: 15, armor: 7.0, speed: 6, xp: 60, gold: 46, attack_name: "Piston Punch", heavy_name: "Overload Slam", quirk: Quirk::Brittle },
+    Template { name: "Gearwasp", hp: 46, attack: 13, armor: 2.0, speed: 19, xp: 54, gold: 40, attack_name: "Sting", heavy_name: "Stinging Swarm", quirk: Quirk::Swarm },
     Template { name: "Salamander", hp: 80, attack: 15, armor: 4.0, speed: 8, xp: 55, gold: 42, attack_name: "Searing Bite", heavy_name: "Tail Lash", quirk: Quirk::Regenerates },
 ];
 

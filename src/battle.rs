@@ -55,6 +55,9 @@ const SPLIT_HP: f32 = 0.5;
 const SPLIT_ATTACK: f32 = 0.75;
 /// The smaller one is worth this much more XP, since the hero had to beat it twice.
 const SPLIT_XP: f32 = 1.5;
+/// A swarm's ordinary attack: this many stings, each this strong.
+const SWARM_STINGS: u32 = 3;
+const SWARM_POWER: f32 = 0.45;
 /// A doppelganger copies this much of the hero's attack (and all of their armor).
 const MIMIC_ATTACK: f32 = 0.85;
 /// Chance a struck wisp blinks back out of reach.
@@ -607,6 +610,18 @@ impl Battle {
 
         match self.intent {
             // A monster that planned to advance but finds you already in reach just attacks.
+            // A swarm stings several times at once, each sting weak; armor and guarding count for more.
+            Intent::Light | Intent::Advance if self.monster.has(Quirk::Swarm) => {
+                for _ in 0..SWARM_STINGS {
+                    if hero.is_defeated() {
+                        break;
+                    }
+                    self.monster_hits(hero, self.monster.attack_name, power * SWARM_POWER, 95, rng);
+                }
+                if self.defending {
+                    self.riposte(hero, rng);
+                }
+            }
             Intent::Light | Intent::Advance => {
                 self.monster_hits(hero, self.monster.attack_name, power, 95, rng);
                 if self.defending {
@@ -1262,6 +1277,24 @@ mod tests {
             })
             .count();
         assert!((50..200).contains(&blinked), "blinked away {blinked} times in 300");
+    }
+
+    #[test]
+    fn a_gearwasp_stings_three_times() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.monster = Monster::spawn(&["Gearwasp"], 0, &mut rng);
+        battle.intent = Intent::Light;
+        let stings = (0..50)
+            .map(|_| {
+                battle.hits.clear();
+                battle.monster_acts(&mut hero, &mut rng);
+                battle.hits.iter().filter(|hit| hit.target == Target::Hero).count()
+            })
+            .max()
+            .unwrap_or(0);
+        assert_eq!(stings, SWARM_STINGS as usize, "up to three stings a turn");
     }
 
     #[test]
