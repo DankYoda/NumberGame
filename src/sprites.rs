@@ -1012,6 +1012,9 @@ pub fn villager(villager: Villager) -> Sprite {
         Villager::Toad => (&TOAD, TOAD_LEGEND),
         Villager::Frog => (&FROG, FROG_LEGEND),
         Villager::Turtle => (&TURTLE, TURTLE_LEGEND),
+        Villager::Hedgehog => (&HEDGEHOG, HEDGEHOG_LEGEND),
+        Villager::Porcupine => (&PORCUPINE, PORCUPINE_LEGEND),
+        Villager::Ermine => (&ERMINE, ERMINE_LEGEND),
     };
     Sprite::blank().paint(grid, legend, Color::BLACK)
 }
@@ -1195,6 +1198,96 @@ const TURTLE: Grid = [
     "...............t",
 ];
 
+const HEDGEHOG_LEGEND: Legend = &[
+    ('s', rgb(0x6b4a2e)), // spines
+    ('t', rgb(0xd6c2a0)), // spine tips
+    ('f', rgb(0xe3c9a0)), // face and belly
+    ('k', rgb(0x111111)), // eye
+    ('n', rgb(0x2b1d14)), // nose
+    ('a', rgb(0xc2410c)), // apron
+    ('p', rgb(0x8a6a4a)), // paws
+];
+
+#[rustfmt::skip]
+const HEDGEHOG: Grid = [
+    "................",
+    "....t.t.t.t.....",
+    "...ssssssssss...",
+    "..tssssssssssst.",
+    "..sssffffffsss..",
+    ".tssfkffffkfsst.",
+    "..ssffffffffss..",
+    "..ssfffnnfffss..",
+    "...sssffffsss...",
+    "..tsaaaaaaaast..",
+    "..ssaaaaaaaass..",
+    "..p.aaaaaaaa.p..",
+    "....aaaaaaaa....",
+    "....ssssssss....",
+    ".....pp..pp.....",
+    "................",
+];
+
+const PORCUPINE_LEGEND: Legend = &[
+    ('q', rgb(0x3f3a36)), // quills
+    ('w', rgb(0xf5f0e6)), // quill tips
+    ('b', rgb(0x5c4a3a)), // body
+    ('f', rgb(0x8a7560)), // face, paws and feet
+    ('k', rgb(0x111111)), // eye
+    ('n', rgb(0x2b1d14)), // nose
+    ('h', rgb(0x9ca3af)), // helmet
+    ('p', rgb(0x8b6b3f)), // spear shaft
+    ('e', rgb(0xd1d5db)), // spearhead
+];
+
+#[rustfmt::skip]
+const PORCUPINE: Grid = [
+    "..............e.",
+    ".....hhhhh....e.",
+    "..w.hhhhhhh.w.p.",
+    ".wqqqffffffqqwp.",
+    "wqqfkffffkfqqqp.",
+    "wqqqffnnffqqqqp.",
+    ".wqqqffffqqqqwp.",
+    "wqqqbbbbbbqqqfp.",
+    ".wqqbbbbbbbqqwp.",
+    "wqqqbbbbbbbqqqp.",
+    ".wqqbbbbbbbqqwp.",
+    "..wqbbbbbbbqw.p.",
+    "....bbbbbbb...p.",
+    "....bb...bb...p.",
+    "...fff..fff...p.",
+    "................",
+];
+
+const ERMINE_LEGEND: Legend = &[
+    ('w', rgb(0xf5f7fa)), // white winter coat
+    ('g', rgb(0xcbd5e1)), // shading and feet
+    ('k', rgb(0x111111)), // eyes and tail tip
+    ('n', rgb(0xf4a6b6)), // nose
+    ('s', rgb(0x2563eb)), // scarf
+];
+
+#[rustfmt::skip]
+const ERMINE: Grid = [
+    "................",
+    "................",
+    "....ww....ww....",
+    "....wwwwwwww....",
+    "...wwkwwwwkww...",
+    "...wwwwnnwwww...",
+    "....wwwwwwww....",
+    "....ssssssss....",
+    ".....wwwwwws....",
+    ".....wwggwww....",
+    ".....wwggwww....",
+    "....wwwwwwww....",
+    "....wwwwwwww.ww.",
+    "....ww....ww.wk.",
+    "...ggg....ggg.kk",
+    "................",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1238,6 +1331,9 @@ mod tests {
             ("toad", &TOAD, TOAD_LEGEND),
             ("frog", &FROG, FROG_LEGEND),
             ("turtle", &TURTLE, TURTLE_LEGEND),
+            ("hedgehog", &HEDGEHOG, HEDGEHOG_LEGEND),
+            ("porcupine", &PORCUPINE, PORCUPINE_LEGEND),
+            ("ermine", &ERMINE, ERMINE_LEGEND),
         ]
     }
 

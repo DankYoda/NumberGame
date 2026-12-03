@@ -641,7 +641,12 @@ fn draw_cast_shadows(p: &mut Painter) {
 }
 
 fn draw_fence(p: &mut Painter) {
-    grass(p);
+    // A palisade in the snow stands in snow; everywhere else, in grass.
+    if p.biome == Biome::Snow {
+        snow(p);
+    } else {
+        grass(p);
+    }
     let (rail, rail_hi, post, post_hi) = (rgb(0x8b5a2b), rgb(0xa36e3b), rgb(0x6b4423), rgb(0x85552d));
     let shadow = rgba(0x0d0a14, 0.22);
     let fence = |dx, dy| p.neighbor(dx, dy) == Tile::Fence;
@@ -734,15 +739,19 @@ fn draw_cobbles(p: &mut Painter) {
         }
     }
 
-    // Soft grassy curb fringe where cobbles meet lawn/grass.
-    let is_grassy = |t: Tile| matches!(t, Tile::Grass | Tile::Lawn | Tile::Flowers | Tile::FlowerBed | Tile::Fence);
+    // Soft curb fringe where cobbles meet lawn/grass, or snow up in the peaks.
+    let snowy = p.biome == Biome::Snow;
+    let is_grassy = |t: Tile| match t {
+        Tile::Snow | Tile::Fence if snowy => true,
+        _ => matches!(t, Tile::Grass | Tile::Lawn | Tile::Flowers | Tile::FlowerBed | Tile::Fence),
+    };
     let (gn, gs, gw, ge) = (
         is_grassy(p.neighbor(0, -1)),
         is_grassy(p.neighbor(0, 1)),
         is_grassy(p.neighbor(-1, 0)),
         is_grassy(p.neighbor(1, 0)),
     );
-    let (g_main, g_dark) = (rgb(0x5b9a35), rgb(0x4a8229));
+    let (g_main, g_dark) = if snowy { (rgb(0xe8eef5), rgb(0xc9d6e4)) } else { (rgb(0x5b9a35), rgb(0x4a8229)) };
     for i in 0..16u32 {
         let r = hash(p.pos, 360 + i);
         let depth = if r % 3 == 0 { 2 } else { 1 };
@@ -777,6 +786,7 @@ fn draw_cobbles(p: &mut Painter) {
 /// Ground colors used to softly blend a road's edges into whatever terrain borders it.
 fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
     match neighbor {
+        Tile::Fence if biome == Biome::Snow => (rgb(0xe8eef5), rgb(0xc9d6e4)),
         Tile::Grass | Tile::Lawn | Tile::Flowers | Tile::FlowerBed | Tile::Fence => (rgb(0x5b9a35), rgb(0x4a8229)),
         Tile::Forest => (rgb(0x2f5d22), rgb(0x244a1a)),
         Tile::Ruins | Tile::Wall => (rgb(0x8a8580), rgb(0x6e6a65)),
@@ -1786,6 +1796,7 @@ mod tests {
         assert_eq!(Biome::of(Zone::FenmireMarsh.map()), Biome::Marsh);
         assert_eq!(Biome::of(Zone::Croakwater.map()), Biome::Marsh);
         assert_eq!(Biome::of(Zone::FrostspinePeaks.map()), Biome::Snow);
+        assert_eq!(Biome::of(Zone::Quillhaven.map()), Biome::Snow);
         assert_eq!(Biome::of(Zone::AshenWastes.map()), Biome::Ash);
     }
 

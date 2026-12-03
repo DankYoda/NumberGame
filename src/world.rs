@@ -279,12 +279,14 @@ pub enum Zone {
     /// A town of frogs on stilts, east of the marsh.
     Croakwater,
     FrostspinePeaks,
+    /// A walled town of hedgehogs and porcupines, east of the peaks.
+    Quillhaven,
     AshenWastes,
 }
 
 impl Zone {
     /// Roughly in the order the hero should take them on.
-    pub const ALL: [Zone; 9] = [
+    pub const ALL: [Zone; 10] = [
         Zone::Bramblewick,
         Zone::Greenhollow,
         Zone::Darkwood,
@@ -293,6 +295,7 @@ impl Zone {
         Zone::FenmireMarsh,
         Zone::Croakwater,
         Zone::FrostspinePeaks,
+        Zone::Quillhaven,
         Zone::AshenWastes,
     ];
 
@@ -310,6 +313,7 @@ impl Zone {
             Zone::FenmireMarsh => "Fenmire Marsh",
             Zone::Croakwater => "Croakwater",
             Zone::FrostspinePeaks => "Frostspine Peaks",
+            Zone::Quillhaven => "Quillhaven",
             Zone::AshenWastes => "Ashen Wastes",
         }
     }
@@ -341,6 +345,7 @@ impl Zone {
             Zone::FenmireMarsh => zone_file!("fenmire-marsh.txt"),
             Zone::Croakwater => zone_file!("croakwater.txt"),
             Zone::FrostspinePeaks => zone_file!("frostspine-peaks.txt"),
+            Zone::Quillhaven => zone_file!("quillhaven.txt"),
             Zone::AshenWastes => zone_file!("ashen-wastes.txt"),
         }
     }
@@ -357,6 +362,7 @@ impl Zone {
             Zone::FenmireMarsh => (70, 20),
             Zone::Croakwater => (104, 20),
             Zone::FrostspinePeaks => (75, 1),
+            Zone::Quillhaven => (109, 1),
             Zone::AshenWastes => (75, 43),
         };
         Pos { x, y }
@@ -391,7 +397,8 @@ impl Zone {
             exit(33, 12, Zone::Croakwater, 0, 12),
         ];
         const CROAKWATER: &[Exit] = &[exit(0, 12, Zone::FenmireMarsh, 33, 12)];
-        const FROSTSPINE_PEAKS: &[Exit] = &[exit(17, 17, Zone::FenmireMarsh, 22, 0)];
+        const FROSTSPINE_PEAKS: &[Exit] = &[exit(17, 17, Zone::FenmireMarsh, 22, 0), exit(33, 12, Zone::Quillhaven, 0, 12)];
+        const QUILLHAVEN: &[Exit] = &[exit(0, 12, Zone::FrostspinePeaks, 33, 12)];
         const ASHEN_WASTES: &[Exit] = &[exit(26, 0, Zone::FenmireMarsh, 31, 21)];
         match self {
             Zone::Bramblewick => BRAMBLEWICK,
@@ -402,6 +409,7 @@ impl Zone {
             Zone::FenmireMarsh => FENMIRE_MARSH,
             Zone::Croakwater => CROAKWATER,
             Zone::FrostspinePeaks => FROSTSPINE_PEAKS,
+            Zone::Quillhaven => QUILLHAVEN,
             Zone::AshenWastes => ASHEN_WASTES,
         }
     }
@@ -427,7 +435,7 @@ impl Zone {
     /// Monsters here are 10% tougher per point.
     pub fn danger(self) -> u32 {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Greenhollow => 0,
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Greenhollow => 0,
             Zone::Darkwood => 2,
             Zone::SunkenRuins => 4,
             Zone::TrollCaverns => 7,
@@ -439,7 +447,7 @@ impl Zone {
 
     pub fn danger_label(self) -> &'static str {
         match self {
-            Zone::Bramblewick | Zone::Croakwater => "Safe",
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven => "Safe",
             Zone::Greenhollow => "Danger: low",
             Zone::Darkwood => "Danger: moderate",
             Zone::SunkenRuins => "Danger: high",
@@ -453,7 +461,7 @@ impl Zone {
     /// Bestiary names of the monsters that live here.
     pub fn monsters(self) -> &'static [&'static str] {
         match self {
-            Zone::Bramblewick | Zone::Croakwater => &[],
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven => &[],
             Zone::Greenhollow => &["Goblin", "Skeleton"],
             Zone::Darkwood => &["Dire Wolf", "Goblin"],
             Zone::SunkenRuins => &["Skeleton", "Orc Brute"],
@@ -476,7 +484,7 @@ impl Zone {
     /// How many monsters roam here at once.
     fn population(self) -> usize {
         match self {
-            Zone::Bramblewick | Zone::Croakwater => 0,
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven => 0,
             Zone::Greenhollow => 6,
             Zone::Darkwood => 6,
             Zone::SunkenRuins => 6,
@@ -503,6 +511,8 @@ impl Building {
         match (self, zone) {
             (Building::Inn, Zone::Croakwater) => "The Drowsy Lily",
             (Building::Shop, Zone::Croakwater) => "The Reed Basket",
+            (Building::Inn, Zone::Quillhaven) => "The Hearthstone",
+            (Building::Shop, Zone::Quillhaven) => "Prickle's Provisions",
             (Building::Inn, _) => "The Sleeping Stag",
             (Building::Shop, _) => "The Copper Kettle",
         }
@@ -518,6 +528,14 @@ impl Building {
             (Building::Shop, Zone::Croakwater) => {
                 "Baskets of every size hang from the rafters. A bullfrog with a pencil behind one ear looks up from his ledger. \
                  \"Mind the floor, it's damp. Buying or selling?\""
+            }
+            (Building::Inn, Zone::Quillhaven) => {
+                "Old Nettle sits you down by a roaring fire, wraps you in three blankets and won't hear a word until you've \
+                 finished your porridge. You sleep like a stone and wake fully healed."
+            }
+            (Building::Shop, Zone::Quillhaven) => {
+                "Shelves of jars and bundles climb to the rafters. A porcupine in fingerless gloves looks up from the counter. \
+                 \"Careful where you lean. Buying or selling?\""
             }
             (Building::Inn, _) => {
                 "Mother Brisk sets down a bowl of stew and shoos you up to a feather bed. \
@@ -545,6 +563,12 @@ pub enum Villager {
     Frog,
     /// Old Mossback, a turtle who has poled a punt around the marsh for longer than anyone remembers.
     Turtle,
+    /// Old Nettle, the hedgehog who keeps the inn in Quillhaven.
+    Hedgehog,
+    /// Sergeant Spindle, a porcupine who guards Quillhaven's gate.
+    Porcupine,
+    /// Wisp, an ermine who scouts the snowfields.
+    Ermine,
 }
 
 impl Villager {
@@ -556,6 +580,9 @@ impl Villager {
             Villager::Toad => "Granny Murk",
             Villager::Frog => "Tad Reedwhistle",
             Villager::Turtle => "Old Mossback",
+            Villager::Hedgehog => "Old Nettle",
+            Villager::Porcupine => "Sergeant Spindle",
+            Villager::Ermine => "Wisp",
         }
     }
 
@@ -598,6 +625,23 @@ impl Villager {
                 "North of the marsh, the boardwalk climbs into the peaks. Wrap up warm, and keep off the frozen lakes unless you like sliding.",
                 "South, the boardwalk runs down into the ash. My shell's thick, but even I won't go there. The ground's hot enough to cook an egg.",
                 "Light our waystone, young one. Then you can hop back here any time without wading through the bog.",
+            ],
+            Villager::Hedgehog => &[
+                "Look at you, frozen half solid! Into the Hearthstone with you, and don't argue.",
+                "Folk come down off the peaks blue in the face and leave pink as a radish. Soup and a fire, that's all it takes.",
+                "No sense hiking back down to the marsh for a bed. You rest here whenever the cold gets into your bones.",
+            ],
+            Villager::Porcupine => &[
+                "Halt! ...Ah, you're not a Yeti. Carry on, then. Wipe your boots.",
+                "The Yetis are worst when they're bleeding. Wound one and it'll fly into a rage. Finish it fast, or brace yourself.",
+                "Ice Wyrms have hides like armor. A plain swing just skids off. Put your back into a Power Attack and you'll crack them.",
+                "These quills? Standard issue. Well, not issue. I grew them. But they're very regulation.",
+            ],
+            Villager::Ermine => &[
+                "I've run every slope of the Frostspine. The secret to the frozen lakes is knowing where you'll stop before you start.",
+                "Out on the ice, a boulder's your best friend. Aim for one and you'll stop right where you meant to.",
+                "Snow shows tracks. If you see big ones, go the other way. I always do.",
+                "In winter my coat turns white so I can't be seen. In summer I just have to hide behind things like everyone else.",
             ],
         }
     }
@@ -660,6 +704,9 @@ impl World {
             (Zone::Croakwater, Villager::Toad, Pos { x: 6, y: 7 }),
             (Zone::Croakwater, Villager::Frog, Pos { x: 21, y: 18 }),
             (Zone::Croakwater, Villager::Turtle, Pos { x: 11, y: 8 }),
+            (Zone::Quillhaven, Villager::Hedgehog, Pos { x: 10, y: 6 }),
+            (Zone::Quillhaven, Villager::Porcupine, Pos { x: 7, y: 11 }),
+            (Zone::Quillhaven, Villager::Ermine, Pos { x: 18, y: 8 }),
         ]
         .map(|(zone, villager, pos)| Npc { zone, pos, villager, said: 0 })
         .into();
@@ -1305,7 +1352,7 @@ mod tests {
     fn villagers_never_block_the_way() {
         // With every villager standing where they stand, you can still get everywhere in their town.
         let world = World::new(&mut rand::rng());
-        for zone in [Zone::Bramblewick, Zone::Croakwater] {
+        for zone in Zone::ALL.into_iter().filter(|zone| zone.population() == 0) {
             let map = zone.map();
             let blocked: HashSet<Pos> = world.npcs.iter().filter(|npc| npc.zone == zone).map(|npc| npc.pos).collect();
             let (start, _) = zone.waystone_arrival();
@@ -1322,6 +1369,24 @@ mod tests {
                 assert!(seen.contains(&pos), "villagers cut off {pos:?} in {}", zone.name());
             }
         }
+    }
+
+    #[test]
+    fn quillhaven_is_a_safe_town_east_of_the_frostspine() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::FrostspinePeaks, Pos { x: 33, y: 12 }, &mut rng);
+        world.roamers.clear();
+        assert!(matches!(world.step(Dir::Right, &mut rng), Event::Arrived(Zone::Quillhaven)));
+        assert!(world.roamers.is_empty());
+        assert_eq!(world.wilds(), None);
+
+        let town = Zone::Quillhaven.map();
+        let shop = town.find(Tile::ShopDoor).expect("Quillhaven has a shop");
+        assert!(town.find(Tile::InnDoor).is_some(), "Quillhaven has an inn");
+        world.hero = shop.step(Dir::Down);
+        assert!(matches!(world.step(Dir::Up, &mut rng), Event::Enter(Building::Shop)));
+        assert_ne!(Building::Shop.name(Zone::Quillhaven), Building::Shop.name(Zone::Bramblewick));
     }
 
     #[test]

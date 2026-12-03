@@ -269,7 +269,7 @@ fn draw_backdrop(frame: &mut Frame, zone: Zone, w: f32, h: f32, ground_y: f32, t
         Zone::TrollCaverns => backdrop_troll_caverns(frame, w, h, ground_y, t),
         // No monsters roam Croakwater, but if a fight ever happens there, it looks like the marsh around it.
         Zone::FenmireMarsh | Zone::Croakwater => backdrop_fenmire_marsh(frame, w, h, ground_y, t),
-        Zone::FrostspinePeaks => backdrop_frostspine_peaks(frame, w, h, ground_y, t),
+        Zone::FrostspinePeaks | Zone::Quillhaven => backdrop_frostspine_peaks(frame, w, h, ground_y, t),
         Zone::AshenWastes => backdrop_ashen_wastes(frame, w, h, ground_y, t),
     }
 }

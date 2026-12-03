@@ -28,12 +28,16 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 | Fenmire Marsh (east of the Darkwood) | Marsh Leech, Bog Wraith | +90% |
 | Croakwater (east of Fenmire, along the boardwalk) | none | safe |
 | Frostspine Peaks (north of Fenmire, up the boardwalk) | Yeti, Ice Wyrm | +110% |
+| Quillhaven (east of the Frostspine waystone, along the road) | none | safe |
 | Ashen Wastes (south of Fenmire, down the boardwalk) | Fire Imp, Salamander | +130% |
 
 - **Croakwater** is a town of frogs on stilts at the east end of Fenmire's boardwalk. Like Bramblewick, it has
   an inn (**The Drowsy Lily**) and a shop (**The Reed Basket**), a waystone, and villagers to talk to
   (Granny Murk the toad, Tad Reedwhistle the frog, and Old Mossback the turtle), so you can rest without
   going all the way back west.
+- **Quillhaven** is a walled town of hedgehogs and porcupines in the snow east of the Frostspine Peaks. It has
+  an inn (**The Hearthstone**), a shop (**Prickle's Provisions**), a waystone, and villagers (Old Nettle the
+  hedgehog, Sergeant Spindle the porcupine, and Wisp the ermine).
 - In Fenmire Marsh, keep to the boardwalks if you can. Wading through bog is so slow that monsters
   get two moves for every step you take. Marsh Leeches heal by draining you, and a quarter of your
   blows pass straight through a Bog Wraith.

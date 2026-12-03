@@ -258,6 +258,7 @@ impl Game {
                 let line = match zone {
                     Zone::Bramblewick => "You're back in Bramblewick.".to_string(),
                     Zone::Croakwater => "You reach Croakwater, a town of stilt-houses above the bog. Frogs peer at you from every porch.".to_string(),
+                    Zone::Quillhaven => "You pass through the gate of Quillhaven. Chimney smoke curls over the palisade, and a porcupine salutes you.".to_string(),
                     _ => format!("You enter {}. {}.", zone.name(), zone.danger_label()),
                 };
                 self.world_log.push(line);
