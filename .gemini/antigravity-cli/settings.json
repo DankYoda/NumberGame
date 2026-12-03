@@ -1,0 +1,12 @@
+{
+  "agentMode": "auto",
+  "enableTerminalSandbox": true,
+  "permissions": {
+	"allow": [
+	  "command(cargo)",
+	  "command(test)",
+	  "command(grep)",
+	  "command(git)"
+	]
+  }
+}
