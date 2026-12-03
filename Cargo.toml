@@ -8,3 +8,4 @@ rand = "0.9.2"
 iced = { version = "0.14.0", features = ["canvas", "smol"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+miniz_oxide = "0.8"

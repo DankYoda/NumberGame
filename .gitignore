@@ -1,5 +1,11 @@
 /target
 .idea/
 
-# Exported with `cargo run -- --export-map`
-world-map.png
+# macOS folder settings
+.DS_Store
+
+# Skills installed by AI coding tools, not part of the game
+/skills/
+
+# `cargo run -- --export-map` with no path writes here. The map kept in the repo is docs/world-map.png.
+/world-map.png
