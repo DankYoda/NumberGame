@@ -17,8 +17,10 @@ use crate::world::{Dir, Pos, RoamerMood, Tile, World, Zone, ZoneMap};
 /// stays cozy and never reveals an entire zone at once.
 pub const TILE_SCALE: f32 = 3.0;
 /// Maximum tiles the camera will show across and down before stepping up the integer tile scale.
-const MAX_VIEW_COLS: f32 = 20.0;
-const MAX_VIEW_ROWS: f32 = 14.0;
+/// Chosen so the default 960×860 window stays at [`TILE_SCALE`] (3×) while larger/maximized
+/// windows step up gently instead of zooming out over an entire zone.
+const MAX_VIEW_COLS: f32 = 24.0;
+const MAX_VIEW_ROWS: f32 = 18.0;
 
 /// The prevailing look of a zone, used so borders, trees, mountains and waystones blend in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2230,7 +2232,16 @@ mod tests {
             for hero in [Glide::at(Pos { x: 0, y: 0 }), Glide::at(Pos { x: map.width - 1, y: map.height - 1 })] {
                 for size in screens {
                     let v = visible_tiles(map, hero, size);
-                    assert!(v.x >= 0.0 && v.x + v.width <= w && v.y >= 0.0 && v.y + v.height <= h, "{} at {size:?}: {v:?}", zone.name());
+                    if v.width <= w {
+                        assert!(v.x >= 0.0 && v.x + v.width <= w, "{} at {size:?}: {v:?}", zone.name());
+                    } else {
+                        assert_eq!(v.x, (w - v.width) / 2.0, "{} at {size:?}: {v:?}", zone.name());
+                    }
+                    if v.height <= h {
+                        assert!(v.y >= 0.0 && v.y + v.height <= h, "{} at {size:?}: {v:?}", zone.name());
+                    } else {
+                        assert_eq!(v.y, (h - v.height) / 2.0, "{} at {size:?}: {v:?}", zone.name());
+                    }
                 }
                 // A view larger than the zone centers it.
                 assert_eq!(map.view_corner((hero.x, hero.y), (w + 4.0, h + 6.0)), (-2.0, -3.0), "{}", zone.name());
@@ -2242,11 +2253,11 @@ mod tests {
     fn tile_scale_steps_up_in_whole_pixels_to_cap_visible_tiles() {
         assert_eq!(tile_scale(Size::ZERO), TILE_SCALE);
         assert_eq!(tile_scale(Size::new(640.0, 480.0)), 3.0);
-        assert_eq!(tile_scale(Size::new(960.0, 860.0)), 4.0);
-        assert_eq!(tile_scale(Size::new(1440.0, 900.0)), 5.0);
-        assert_eq!(tile_scale(Size::new(1920.0, 1080.0)), 6.0);
-        assert_eq!(tile_scale(Size::new(2560.0, 1440.0)), 8.0);
-        assert_eq!(tile_scale(Size::new(3840.0, 2160.0)), 12.0);
+        assert_eq!(tile_scale(Size::new(960.0, 860.0)), 3.0);
+        assert_eq!(tile_scale(Size::new(1440.0, 900.0)), 4.0);
+        assert_eq!(tile_scale(Size::new(1920.0, 1080.0)), 5.0);
+        assert_eq!(tile_scale(Size::new(2560.0, 1440.0)), 7.0);
+        assert_eq!(tile_scale(Size::new(3840.0, 2160.0)), 10.0);
         for size in [Size::new(640.0, 480.0), Size::new(960.0, 860.0), Size::new(1440.0, 900.0), Size::new(1920.0, 1080.0), Size::new(3840.0, 2160.0)] {
             let scale = tile_scale(size);
             assert_eq!(scale, scale.floor(), "scale should stay whole pixels at {size:?}");
