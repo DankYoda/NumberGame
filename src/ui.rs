@@ -38,6 +38,9 @@ pub enum Message {
     /// Look in the bag and change gear while out in the world.
     OpenBag,
     CloseBag,
+    /// Show or hide the controls.
+    OpenHelp,
+    CloseHelp,
     /// Look at the world map.
     OpenMap,
     CloseMap,
@@ -73,6 +76,8 @@ pub enum Screen {
     /// Looking at the world map. `travel` is true when the hero is at a waystone and can travel;
     /// `cursor` is which lit waystone is chosen.
     Map { travel: bool, cursor: usize },
+    /// Reading the controls.
+    Help,
     /// A villager is talking, or the hero is looking at something. The map stays on screen.
     Talking(Dialogue),
     Battle(Battle),
@@ -101,6 +106,7 @@ impl Default for Game {
             world_log: vec![
                 "You stumble through an old stone arch and land on cobbles. The air smells of woodsmoke and pine.".to_string(),
                 "This is Bramblewick, in the land of Eldmere, and the beasts here can talk. Someone should explain.".to_string(),
+                "Press H at any time out in the world to see the controls.".to_string(),
             ],
             screen: Screen::World,
             popups: Popups::default(),
@@ -147,6 +153,16 @@ impl Game {
             }
             Message::CloseBag => {
                 if matches!(self.screen, Screen::Bag) {
+                    self.screen = Screen::World;
+                }
+            }
+            Message::OpenHelp => {
+                if matches!(self.screen, Screen::World) {
+                    self.screen = Screen::Help;
+                }
+            }
+            Message::CloseHelp => {
+                if matches!(self.screen, Screen::Help) {
                     self.screen = Screen::World;
                 }
             }
@@ -332,6 +348,7 @@ impl Game {
             Screen::World => keyboard::listen().filter_map(movement_key),
             Screen::Map { .. } => keyboard::listen().filter_map(map_key),
             Screen::Bag => keyboard::listen().filter_map(bag_key),
+            Screen::Help => keyboard::listen().filter_map(help_key),
             Screen::Inside(_) => keyboard::listen().filter_map(building_key),
             Screen::Talking(_) => keyboard::listen().filter_map(talk_key),
             _ => Subscription::none(),
@@ -343,6 +360,7 @@ impl Game {
         // Menus opened from the world (the bag, the inn, the shop, the world map) float over it rather than replacing it.
         let menu = match &self.screen {
             Screen::Bag => Some((bag_view(&self.hero, self.wins), MENU_WIDTH)),
+            Screen::Help => Some((help_view(), MENU_WIDTH)),
             Screen::Inside(Building::Inn) => Some((inn_view(self.world.zone, &self.hero, self.wins), MENU_WIDTH)),
             Screen::Inside(Building::Shop) => Some((shop_view(self.world.zone, &self.hero), MENU_WIDTH)),
             Screen::Inside(Building::Forge) => Some((forge_view(self.world.zone, &self.hero), MENU_WIDTH)),
@@ -379,6 +397,7 @@ fn movement_key(event: keyboard::Event) -> Option<Message> {
             Key::Named(Named::Space) => Some(Message::Interact),
             Key::Character("m" | "M") => Some(Message::OpenMap),
             Key::Character("i" | "I") => Some(Message::OpenBag),
+            Key::Character("h" | "H" | "?") => Some(Message::OpenHelp),
             _ => direction(&key).map(Message::Walk),
         },
         _ => None,
@@ -406,6 +425,17 @@ fn map_key(event: keyboard::Event) -> Option<Message> {
         Key::Named(Named::ArrowUp) | Key::Character("w" | "W") => Some(Message::MapCursor(Dir::Up)),
         Key::Named(Named::ArrowDown) | Key::Character("s" | "S") => Some(Message::MapCursor(Dir::Down)),
         Key::Named(Named::Space | Named::Enter) => Some(Message::TravelSelected),
+        _ => None,
+    }
+}
+
+/// On the help screen: H or Escape closes it.
+fn help_key(event: keyboard::Event) -> Option<Message> {
+    let keyboard::Event::KeyPressed { key, .. } = event else {
+        return None;
+    };
+    match key.as_ref() {
+        Key::Character("h" | "H" | "?") | Key::Named(Named::Escape) => Some(Message::CloseHelp),
         _ => None,
     }
 }
@@ -599,6 +629,64 @@ fn map_view<'a>(world: &World, travel: bool, cursor: usize) -> Element<'a, Messa
     let side = column![text("Waystones").size(18), Column::with_children(stones).spacing(6), text(how).size(12)].spacing(10).width(260);
 
     column![header, row![WorldMap::new(world).view(), side].spacing(18)].spacing(14).into()
+}
+
+// ============================================================================
+// Help
+// ============================================================================
+
+/// The controls, and the rules of the world that aren't obvious from looking at it.
+fn help_view<'a>() -> Element<'a, Message> {
+    let header = row![
+        text("How to Play").size(26),
+        space::horizontal(),
+        button(text("Close (H)").size(16)).padding([8, 20]).on_press(Message::CloseHelp),
+    ]
+    .align_y(Center);
+
+    let controls = [
+        ("Arrow keys / WASD", "Walk. Hold a direction to keep going."),
+        ("Space", "Talk to whoever you're facing, look at things, or light a waystone. In a conversation, show the rest of the page or carry on."),
+        ("M", "World map. At a lit waystone, pick another with the arrow keys and press space to travel there."),
+        ("I", "Your bag: equip gear and check your supplies."),
+        ("H", "This help screen."),
+        ("Esc", "Close a menu, or step back out of a building."),
+    ]
+    .map(|(keys, what)| -> Element<'a, Message> {
+        row![container(keycap(keys)).width(170), text(what).size(14).width(Fill)].spacing(12).align_y(Center).into()
+    });
+
+    let tips = [
+        "Walk into doors to go inside. Rest at an inn to heal fully. HP carries over between fights.",
+        "Walk into a monster to fight it. Monsters that spot you give chase, and if one catches you, it ambushes you.",
+        "Roads, bridges and towns are safe: monsters never set foot on them.",
+        "Follow a road off the edge of the map to reach the next area. Each is tougher than the last.",
+        "Light the waystone in each area to travel between them.",
+        "Bog is slow going: monsters get two moves for each step you take through it.",
+        "Ice is slippery: step onto it and you slide until something stops you.",
+        "Ash is scorching: each step burns a little HP, though it never takes your last point. The cinder road is cool.",
+        "In battle, click an action each turn. Defending, potions and supplies always go first.",
+    ]
+    .map(|tip| -> Element<'a, Message> { row![text("•").size(14), text(tip).size(14).width(Fill)].spacing(8).into() });
+
+    let body = column![
+        panel(column![text("Controls").size(18), Column::with_children(controls).spacing(8)].spacing(10)),
+        panel(column![text("Out in the world").size(18), Column::with_children(tips).spacing(6)].spacing(10)),
+    ]
+    .spacing(12);
+    column![header, scrollable(body)].spacing(14).into()
+}
+
+/// A key name drawn like a key on a keyboard.
+fn keycap<'a>(keys: &'a str) -> Element<'a, Message> {
+    container(text(keys).size(13).color(Color::WHITE))
+        .padding([3, 8])
+        .style(|_| container::Style {
+            background: Some(Color::from_rgb8(0x2a, 0x26, 0x22).into()),
+            border: iced::Border { color: Color::from_rgb8(0x6b, 0x65, 0x5c), width: 1.0, radius: 4.0.into() },
+            ..container::Style::default()
+        })
+        .into()
 }
 
 // ============================================================================

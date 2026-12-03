@@ -11,6 +11,7 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
   know the lore), and walk into doors to go inside:
   - **The Sleeping Stag** (inn): rest to fully heal, and equip or unequip gear.
   - **The Copper Kettle** (shop): buy supplies and sell spare gear.
+- Press **H** out in the world for a help screen with all the controls.
 - Walk the world map with the **arrow keys or WASD**. Monsters roam the wilds: walk into one to
   fight it. Monsters that spot you (within 4 steps) give chase, and if one catches you, it ambushes you.
 - **Roads, the bridge and the village are safe**: monsters never set foot on them.
