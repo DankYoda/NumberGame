@@ -327,8 +327,17 @@ fn sky_bands(frame: &mut Frame, w: f32, ground_y: f32, colors: &[Color]) {
     }
 }
 
+/// The shape of a rolling ridge of hills: how high it sits above the ground, how much it rolls,
+/// how tightly, and where along the roll it starts.
+struct Hills {
+    height: f32,
+    roll: f32,
+    tightness: f32,
+    phase: f32,
+}
+
 /// Rolling pixel hill ridge across the width.
-fn pixel_hills(frame: &mut Frame, w: f32, ground_y: f32, base_height: f32, amp: f32, freq: f32, phase: f32, color: Color) {
+fn pixel_hills(frame: &mut Frame, w: f32, ground_y: f32, Hills { height: base_height, roll: amp, tightness: freq, phase }: Hills, color: Color) {
     let cols = (w / BG_PX).ceil() as i32;
     for col in 0..cols {
         let x = col as f32 * BG_PX;
@@ -338,8 +347,17 @@ fn pixel_hills(frame: &mut Frame, w: f32, ground_y: f32, base_height: f32, amp: 
     }
 }
 
+/// The shape of a range of jagged peaks: the height of their foothills, how much taller the peaks
+/// rise, how far apart they stand, and where along the range it starts.
+struct Peaks {
+    base: f32,
+    rise: f32,
+    spacing: f32,
+    phase: f32,
+}
+
 /// Jagged pixel mountain peaks across the width.
-fn pixel_peaks(frame: &mut Frame, w: f32, ground_y: f32, base_h: f32, peak_h: f32, period: f32, phase: f32, rock: Color, snow: Option<Color>) {
+fn pixel_peaks(frame: &mut Frame, w: f32, ground_y: f32, Peaks { base: base_h, rise: peak_h, spacing: period, phase }: Peaks, rock: Color, snow: Option<Color>) {
     let cols = (w / BG_PX).ceil() as i32;
     for col in 0..cols {
         let x = col as f32 * BG_PX;
@@ -390,8 +408,8 @@ fn backdrop_bramblewick(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32
     pixel_cloud(frame, (drift + 60.0) % (w + 80.0) - 40.0, 26.0, rgba(0xffffff, 0.72));
     pixel_cloud(frame, (drift * 0.6 + 380.0) % (w + 80.0) - 40.0, 46.0, rgba(0xffffff, 0.58));
 
-    pixel_hills(frame, w, ground_y, 38.0, 12.0, 0.05, 0.4, rgb(0x4f8e3b));
-    pixel_hills(frame, w, ground_y, 20.0, 6.0, 0.08, 1.8, rgb(0x3f7b2c));
+    pixel_hills(frame, w, ground_y, Hills { height: 38.0, roll: 12.0, tightness: 0.05, phase: 0.4 }, rgb(0x4f8e3b));
+    pixel_hills(frame, w, ground_y, Hills { height: 20.0, roll: 6.0, tightness: 0.08, phase: 1.8 }, rgb(0x3f7b2c));
 
     // Distant village cottage silhouette & wooden fence posts.
     let cx = w * 0.20;
@@ -419,8 +437,8 @@ fn backdrop_greenhollow(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32
     pixel_cloud(frame, (drift * 0.7 + 440.0) % (w + 100.0) - 50.0, 44.0, rgba(0xffffff, 0.62));
     pixel_cloud(frame, (drift * 0.5 + 700.0) % (w + 100.0) - 50.0, 28.0, rgba(0xffffff, 0.68));
 
-    pixel_hills(frame, w, ground_y, 44.0, 14.0, 0.045, 0.2, rgb(0x52923c));
-    pixel_hills(frame, w, ground_y, 24.0, 8.0, 0.07, 2.1, rgb(0x3f7b2c));
+    pixel_hills(frame, w, ground_y, Hills { height: 44.0, roll: 14.0, tightness: 0.045, phase: 0.2 }, rgb(0x52923c));
+    pixel_hills(frame, w, ground_y, Hills { height: 24.0, roll: 8.0, tightness: 0.07, phase: 2.1 }, rgb(0x3f7b2c));
 
     // Distant meadow oaks.
     for &(frac, scale) in &[(0.12, 1.0), (0.31, 0.75), (0.72, 0.85), (0.88, 1.1)] {
@@ -451,7 +469,7 @@ fn backdrop_darkwood(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32) {
     frame.fill_rectangle(Point::new(mx + 6.0, 20.0), Size::new(12.0, 14.0), rgb(0x131a29));
 
     // Layered pine silhouettes and low twilight mist.
-    pixel_hills(frame, w, ground_y, 32.0, 8.0, 0.06, 0.9, rgb(0x1a3420));
+    pixel_hills(frame, w, ground_y, Hills { height: 32.0, roll: 8.0, tightness: 0.06, phase: 0.9 }, rgb(0x1a3420));
     for i in 0..14 {
         let x = (i as f32 + 0.4) * (w / 14.0);
         let scale = 0.85 + ((i * 37) % 5) as f32 * 0.12;
@@ -481,7 +499,7 @@ fn backdrop_darkwood(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32) {
 
 fn backdrop_sunken_ruins(frame: &mut Frame, w: f32, h: f32, ground_y: f32, _t: f32) {
     sky_bands(frame, w, ground_y, &[rgb(0x3d4854), rgb(0x52606e), rgb(0x6d7b87), rgb(0x88959e)]);
-    pixel_hills(frame, w, ground_y, 26.0, 7.0, 0.05, 1.3, rgb(0x5c6361));
+    pixel_hills(frame, w, ground_y, Hills { height: 26.0, roll: 7.0, tightness: 0.05, phase: 1.3 }, rgb(0x5c6361));
 
     // Ruined stone arches and broken columns in the background.
     let (stone, dark, moss) = (rgb(0x75706b), rgb(0x54504c), rgb(0x5d733c));
@@ -605,7 +623,7 @@ fn backdrop_troll_caverns(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f
     sky_bands(frame, w, ground_y, &[rgb(0x181310), rgb(0x231c18), rgb(0x2e2520), rgb(0x382d27)]);
 
     // Background rock ridges and cavern pillars.
-    pixel_peaks(frame, w, ground_y, 26.0, 40.0, 26.0, 4.0, rgb(0x2a231f), None);
+    pixel_peaks(frame, w, ground_y, Peaks { base: 26.0, rise: 40.0, spacing: 26.0, phase: 4.0 }, rgb(0x2a231f), None);
     for &(frac, pw) in &[(0.14, 28.0), (0.58, 22.0), (0.86, 32.0)] {
         let x = w * frac;
         frame.fill_rectangle(Point::new(x, 0.0), Size::new(pw, ground_y), rgb(0x332b26));
@@ -645,7 +663,7 @@ fn backdrop_troll_caverns(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f
 
 fn backdrop_fenmire_marsh(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32) {
     sky_bands(frame, w, ground_y, &[rgb(0x273832), rgb(0x384f43), rgb(0x4c6654), rgb(0x627c66)]);
-    pixel_hills(frame, w, ground_y, 24.0, 6.0, 0.05, 0.7, rgb(0x344a2e));
+    pixel_hills(frame, w, ground_y, Hills { height: 24.0, roll: 6.0, tightness: 0.05, phase: 0.7 }, rgb(0x344a2e));
 
     // Gnarled dead marsh trees.
     for &(frac, tree_h) in &[(0.11, 68.0), (0.33, 52.0), (0.71, 58.0), (0.89, 72.0)] {
@@ -730,8 +748,8 @@ fn backdrop_sunscorch_dunes(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t:
     frame.fill_rectangle(Point::new(sun.x - 14.0, sun.y - 14.0), Size::new(28.0, 28.0), rgb(0xfffbeb));
 
     // Rolling dunes, far and near.
-    pixel_hills(frame, w, ground_y, 30.0, 14.0, 0.018, 0.4, rgb(0xd9a55c));
-    pixel_hills(frame, w, ground_y, 16.0, 10.0, 0.03, 2.1, rgb(0xe3b46a));
+    pixel_hills(frame, w, ground_y, Hills { height: 30.0, roll: 14.0, tightness: 0.018, phase: 0.4 }, rgb(0xd9a55c));
+    pixel_hills(frame, w, ground_y, Hills { height: 16.0, roll: 10.0, tightness: 0.03, phase: 2.1 }, rgb(0xe3b46a));
 
     // A distant mirage waystone, wavering in the haze.
     let haze = (t * 2.0).sin() * 2.0;
@@ -785,7 +803,7 @@ fn backdrop_starfall_crater(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t:
         }
     }
     // The crater's rim, and crystal spires along it.
-    pixel_hills(frame, w, ground_y, 34.0, 12.0, 0.025, 1.3, rgb(0x1f1a2b));
+    pixel_hills(frame, w, ground_y, Hills { height: 34.0, roll: 12.0, tightness: 0.025, phase: 1.3 }, rgb(0x1f1a2b));
     for &(frac, tall) in &[(0.1, 60.0), (0.16, 36.0), (0.84, 48.0), (0.9, 70.0)] {
         let x = w * frac;
         frame.fill_rectangle(Point::new(x, ground_y - tall), Size::new(10.0, tall), rgb(0x8b5cf6));
@@ -921,8 +939,8 @@ fn backdrop_frostspine_peaks(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t
     sky_bands(frame, w, ground_y, &[rgb(0x5288ba), rgb(0x78aad4), rgb(0xa3cbe8), rgb(0xd0e7f7)]);
 
     // Towering snow-capped peaks.
-    pixel_peaks(frame, w, ground_y, 28.0, 92.0, 36.0, 6.0, rgb(0x6b7c8f), Some(rgb(0xf1f5f9)));
-    pixel_peaks(frame, w, ground_y, 18.0, 56.0, 26.0, 19.0, rgb(0x536373), Some(rgb(0xe2e8f0)));
+    pixel_peaks(frame, w, ground_y, Peaks { base: 28.0, rise: 92.0, spacing: 36.0, phase: 6.0 }, rgb(0x6b7c8f), Some(rgb(0xf1f5f9)));
+    pixel_peaks(frame, w, ground_y, Peaks { base: 18.0, rise: 56.0, spacing: 26.0, phase: 19.0 }, rgb(0x536373), Some(rgb(0xe2e8f0)));
 
     // Snow-laden alpine pines.
     for &(frac, scale) in &[(0.09, 1.15), (0.24, 0.85), (0.76, 0.9), (0.91, 1.2)] {
@@ -951,8 +969,8 @@ fn backdrop_ashen_wastes(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f3
     sky_bands(frame, w, ground_y, &[rgb(0x1f0f10), rgb(0x3b1815), rgb(0x612418), rgb(0x8c3416)]);
 
     // Distant jagged basalt crags & horizon lava glow.
-    pixel_peaks(frame, w, ground_y, 26.0, 74.0, 30.0, 3.0, rgb(0x2c2726), None);
-    pixel_peaks(frame, w, ground_y, 16.0, 42.0, 22.0, 14.0, rgb(0x1f1c1b), None);
+    pixel_peaks(frame, w, ground_y, Peaks { base: 26.0, rise: 74.0, spacing: 30.0, phase: 3.0 }, rgb(0x2c2726), None);
+    pixel_peaks(frame, w, ground_y, Peaks { base: 16.0, rise: 42.0, spacing: 22.0, phase: 14.0 }, rgb(0x1f1c1b), None);
 
     let lava_pulse = 0.22 + (t * 3.0).sin() * 0.06;
     frame.fill_rectangle(Point::new(0.0, ground_y - 16.0), Size::new(w, 16.0), rgba(0xf97316, lava_pulse));

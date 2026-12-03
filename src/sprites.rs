@@ -113,10 +113,10 @@ impl Sprite {
     /// Dynamic forward-leaning attack pose for battle lunges (`facing_right = true` for the hero).
     pub fn attack_pose(&self, facing_right: bool) -> Self {
         let mut out = *self;
-        for y in 0..12 {
-            for x in 0..SIZE {
+        for (row, source) in out.pixels.iter_mut().zip(&self.pixels).take(12) {
+            for (x, pixel) in row.iter_mut().enumerate() {
                 let src = if facing_right { x.checked_sub(1) } else { (x + 1 < SIZE).then_some(x + 1) };
-                out.pixels[y][x] = src.and_then(|sx| self.pixels[y][sx]);
+                *pixel = src.and_then(|sx| source[sx]);
             }
         }
         out

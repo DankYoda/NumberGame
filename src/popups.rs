@@ -167,7 +167,7 @@ impl Popups {
     pub fn flashing(&self, target: Target, now: Instant) -> bool {
         self.list.iter().filter(|p| p.hit.target == target).any(|p| {
             now.checked_duration_since(p.start).is_some_and(|elapsed| {
-                elapsed < FLASH_DURATION && (elapsed.as_millis() / FLASH_BLINK.as_millis()) % 2 == 0
+                elapsed < FLASH_DURATION && (elapsed.as_millis() / FLASH_BLINK.as_millis()).is_multiple_of(2)
             })
         })
     }

@@ -115,6 +115,17 @@ pub enum HitKind {
     Burst,
 }
 
+/// One of the hero's blows, before it lands (or doesn't).
+struct Strike {
+    power: f32,
+    /// Chance to hit, in percent.
+    accuracy: u32,
+    /// How well the hero's weapon suits this monster, for the log.
+    effectiveness: f32,
+    crit_chance: f64,
+    kind: HitKind,
+}
+
 /// One landed hit, in the order it happened this turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hit {
@@ -412,14 +423,15 @@ impl Battle {
                     } else {
                         HitKind::Melee
                     };
-                    self.hero_strike(format!("You {verb} with your {weapon_name}."), power, 95, effectiveness, crit_chance, kind, rng)
+                    let strike = Strike { power, accuracy: 95, effectiveness, crit_chance, kind };
+                    self.hero_strike(format!("You {verb} with your {weapon_name}."), strike, rng)
                 } else {
                     self.stamina -= POWER_ATTACK_COST;
                     let message = format!("You wind up a power attack with your {weapon_name}!");
                     let power = power * POWER_ATTACK_MULTIPLIER;
                     let kind = if ranged { HitKind::Ranged } else { HitKind::Power };
                     let accuracy = if self.monster.has(Quirk::Evasive) { POWER_ATTACK_ACCURACY - EVASIVE_DODGE } else { POWER_ATTACK_ACCURACY };
-                    self.hero_strike(message, power, accuracy, effectiveness, crit_chance, kind, rng)
+                    self.hero_strike(message, Strike { power, accuracy, effectiveness, crit_chance, kind }, rng)
                 };
                 if landed && !self.monster.is_defeated() {
                     let chance_multiplier = if action == Action::PowerAttack { POWER_ATTACK_EFFECT_MULTIPLIER } else { 1.0 };
@@ -497,7 +509,8 @@ impl Battle {
     }
 
     /// Returns whether the strike landed.
-    fn hero_strike(&mut self, message: String, power: f32, accuracy: u32, effectiveness: f32, crit_chance: f64, kind: HitKind, rng: &mut impl Rng) -> bool {
+    fn hero_strike(&mut self, message: String, strike: Strike, rng: &mut impl Rng) -> bool {
+        let Strike { power, accuracy, effectiveness, crit_chance, kind } = strike;
         self.log.push(message);
         if rng.random_range(1..=100) > accuracy {
             self.log.push("You miss!".to_string());
@@ -1027,7 +1040,7 @@ mod tests {
         let mut battle = Battle::new(&hero, Monster::spawn(&["Bog Wraith"], 0, &mut rng), Pack::default());
         battle.monster.max_hp = 1_000_000;
         battle.monster.hp = 1_000_000;
-        let landed = (0..400).filter(|_| battle.hero_strike(String::new(), 10.0, 100, 1.0, CRIT_CHANCE, HitKind::Melee, &mut rng)).count();
+        let landed = (0..400).filter(|_| battle.hero_strike(String::new(), Strike { power: 10.0, accuracy: 100, effectiveness: 1.0, crit_chance: CRIT_CHANCE, kind: HitKind::Melee }, &mut rng)).count();
         assert!((200..380).contains(&landed), "{landed} of 400 landed");
     }
 

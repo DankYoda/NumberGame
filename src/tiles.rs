@@ -150,7 +150,7 @@ impl MapView {
                 ethereal: m.monster.has(Quirk::Ethereal),
                 footed: !matches!(m.monster.species, "Bog Wraith" | "Marsh Leech" | "Ice Wyrm" | "Siren" | "Sandworm" | "Starspawn")
                     && m.monster.species != crate::monster::HEART,
-                phase: (m.id as f32 * 1.37) % 6.28,
+                phase: (m.id as f32 * 1.37) % std::f32::consts::TAU,
             })
         });
         let boss = world.boss_here().and_then(|boss| {
@@ -171,7 +171,7 @@ impl MapView {
             elite: false,
             ethereal: false,
             footed: false,
-            phase: ((npc.pos.x * 3 + npc.pos.y * 5) as f32 * 0.7) % 6.28,
+            phase: ((npc.pos.x * 3 + npc.pos.y * 5) as f32 * 0.7) % std::f32::consts::TAU,
         });
         MapView {
             map,
@@ -1508,8 +1508,8 @@ fn draw_tile(
                 Tile::ArenaDoor => {
                     let (steel, hilt) = (rgb(0xd6d3d1), rgb(0x92400e));
                     for i in 0..5u32 {
-                        p.rect(4 + i, 0 + i.min(3), 1, 1, steel);
-                        p.rect(11 - i, 0 + i.min(3), 1, 1, steel);
+                        p.rect(4 + i, i.min(3), 1, 1, steel);
+                        p.rect(11 - i, i.min(3), 1, 1, steel);
                     }
                     p.rect(3, 4, 3, 1, hilt);
                     p.rect(10, 4, 3, 1, hilt);
@@ -1683,7 +1683,7 @@ fn draw_roof(p: &mut Painter) {
         let offset = if i % 2 == 0 { 2 } else { 6 };
         for x in (offset..16).step_by(8) {
             p.rect(x, y, 1, 2, shade);
-            if hash(p.pos, y * 19 + x + 5) % 3 == 0 {
+            if hash(p.pos, y * 19 + x + 5).is_multiple_of(3) {
                 p.rect(x + 1, y, 2, 1, rgb(0xb34b36));
             }
         }
@@ -1734,7 +1734,7 @@ fn draw_cobbles(p: &mut Painter) {
             let stone = shades[(r as usize) % shades.len()];
             let w = (16 - x).min(3);
             p.rect(x, y, w, 3, stone);
-            if r % 3 == 0 && w >= 2 {
+            if r.is_multiple_of(3) && w >= 2 {
                 p.rect(x, y, w - 1, 1, hi);
             }
             if x + 3 > 16 {
@@ -1760,18 +1760,18 @@ fn draw_cobbles(p: &mut Painter) {
     );
     for i in 0..16u32 {
         let r = hash(p.pos, 360 + i);
-        let depth = if r % 3 == 0 { 2 } else { 1 };
-        let c = if (r >> 4) % 3 == 0 { g_dark } else { g_main };
-        if gn && (r >> 2) % 4 != 0 {
+        let depth = if r.is_multiple_of(3) { 2 } else { 1 };
+        let c = if (r >> 4).is_multiple_of(3) { g_dark } else { g_main };
+        if gn && !(r >> 2).is_multiple_of(4) {
             p.rect(i, 0, 1, depth, c);
         }
-        if gs && (r >> 3) % 4 != 0 {
+        if gs && !(r >> 3).is_multiple_of(4) {
             p.rect(i, 16 - depth, 1, depth, c);
         }
-        if gw && (r >> 5) % 4 != 0 {
+        if gw && !(r >> 5).is_multiple_of(4) {
             p.rect(0, i, depth, 1, c);
         }
-        if ge && (r >> 6) % 4 != 0 {
+        if ge && !(r >> 6).is_multiple_of(4) {
             p.rect(16 - depth, i, depth, 1, c);
         }
     }
@@ -1872,7 +1872,7 @@ fn draw_road(p: &mut Painter) {
         for x in 0..16u32 {
             let r = hash(p.pos, 410 + x);
             let depth = 1 + (r % 2);
-            p.rect(x, 0, 1, depth, if (r >> 3) % 3 == 0 { accent } else { outer });
+            p.rect(x, 0, 1, depth, if (r >> 3).is_multiple_of(3) { accent } else { outer });
         }
     }
     if !s {
@@ -1881,7 +1881,7 @@ fn draw_road(p: &mut Painter) {
         for x in 0..16u32 {
             let r = hash(p.pos, 430 + x);
             let depth = 1 + (r % 2);
-            p.rect(x, 16 - depth, 1, depth, if (r >> 3) % 3 == 0 { accent } else { outer });
+            p.rect(x, 16 - depth, 1, depth, if (r >> 3).is_multiple_of(3) { accent } else { outer });
         }
     }
     if !w {
@@ -1890,7 +1890,7 @@ fn draw_road(p: &mut Painter) {
         for y in 0..16u32 {
             let r = hash(p.pos, 450 + y);
             let depth = 1 + (r % 2);
-            p.rect(0, y, depth, 1, if (r >> 3) % 3 == 0 { accent } else { outer });
+            p.rect(0, y, depth, 1, if (r >> 3).is_multiple_of(3) { accent } else { outer });
         }
     }
     if !e {
@@ -1899,7 +1899,7 @@ fn draw_road(p: &mut Painter) {
         for y in 0..16u32 {
             let r = hash(p.pos, 470 + y);
             let depth = 1 + (r % 2);
-            p.rect(16 - depth, y, depth, 1, if (r >> 3) % 3 == 0 { accent } else { outer });
+            p.rect(16 - depth, y, depth, 1, if (r >> 3).is_multiple_of(3) { accent } else { outer });
         }
     }
 
@@ -2051,7 +2051,7 @@ fn draw_water(p: &mut Painter) {
             p.rect(0, 3, 16, 1, rgba(0x0d0a14, 0.25));
         } else {
             for x in 0..16u32 {
-                if hash(p.pos, 510 + x) % 4 == 0 {
+                if hash(p.pos, 510 + x).is_multiple_of(4) {
                     p.rect(x, 3, 2.min(16 - x), 1, rgb(0x8abdf2));
                 }
             }
@@ -2172,14 +2172,14 @@ fn draw_ruins(p: &mut Painter) {
     let moss = rgb(0x5c723b);
     if damp(p.neighbor(0, -1)) {
         for x in 0..16u32 {
-            if hash(p.pos, 620 + x) % 5 == 0 {
+            if hash(p.pos, 620 + x).is_multiple_of(5) {
                 p.rect(x, 0, 1, 2, moss);
             }
         }
     }
     if damp(p.neighbor(0, 1)) {
         for x in 0..16u32 {
-            if hash(p.pos, 640 + x) % 5 == 0 {
+            if hash(p.pos, 640 + x).is_multiple_of(5) {
                 p.rect(x, 14, 1, 2, moss);
             }
         }
@@ -2212,7 +2212,7 @@ fn draw_wall(p: &mut Painter) {
         let offsets = if band % 2 == 0 { [4, 12] } else { [0, 8] };
         for x in offsets {
             p.rect(x, band * 4, 1, 3, mortar);
-            if hash(p.pos, 700 + band * 11 + x) % 3 == 0 {
+            if hash(p.pos, 700 + band * 11 + x).is_multiple_of(3) {
                 let bx = (x + 1).min(13);
                 p.rect(bx, band * 4, 3.min(16 - bx), 3, rgb(0x635d56));
             }
@@ -2255,7 +2255,7 @@ fn draw_cave(p: &mut Painter) {
     }
 
     // Occasional glowing cyan crystal with a soft light halo.
-    if hash(p.pos, 3) % 4 == 0 {
+    if hash(p.pos, 3).is_multiple_of(4) {
         let r = hash(p.pos, 4 * 64);
         let x = 2 + r % 12;
         let y = 2 + (r >> 8) % 11;
@@ -2267,7 +2267,7 @@ fn draw_cave(p: &mut Painter) {
 }
 
 fn draw_tree(p: &mut Painter) {
-    let flipped = hash(p.pos, 77) % 2 == 0;
+    let flipped = hash(p.pos, 77).is_multiple_of(2);
     match p.biome {
         Biome::Forest => {
             forest_floor(p);
@@ -2355,7 +2355,7 @@ fn draw_mountain(p: &mut Painter) {
             _ => grass(p),
         }
     }
-    let flipped = hash(p.pos, 83) % 2 == 0;
+    let flipped = hash(p.pos, 83).is_multiple_of(2);
     // Basalt with glowing embers in the wastes, sandstone by the sea, snow-capped rock everywhere else.
     let legend = match p.biome {
         Biome::Ash => BASALT_LEGEND,
@@ -2393,9 +2393,9 @@ fn draw_cavern_wall(p: &mut Painter) {
         p.rect(0, 7, 16, 7, rgb(0x3b332e));
         for x in 0..16u32 {
             let r = hash(p.pos, 840 + x);
-            if r % 3 == 0 {
+            if r.is_multiple_of(3) {
                 p.rect(x, 7, 1, 7, rgb(0x2d2622));
-            } else if r % 5 == 0 {
+            } else if r.is_multiple_of(5) {
                 p.rect(x, 8, 1, 4, rgb(0x4e443d));
             }
         }
@@ -3332,7 +3332,7 @@ mod tests {
 
     #[test]
     fn image_blends_translucent_fills() {
-        let mut image = Image { width: 2, height: 2, rgb: vec![200, 100, 50].repeat(4) };
+        let mut image = Image { width: 2, height: 2, rgb: [200, 100, 50].repeat(4) };
         image.fill(Point::ORIGIN, Size::new(1.0, 1.0), Color::from_rgba8(0, 0, 0, 0.5));
         // Semi-transparent black roughly halves the underlying color, while the neighboring pixel is untouched.
         assert!(image.rgb[0] < 110 && image.rgb[0] > 90);

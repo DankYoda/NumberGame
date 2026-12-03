@@ -135,7 +135,7 @@ pub enum Screen {
     Help { from_menu: bool },
     /// A villager is talking, or the hero is looking at something. The map stays on screen.
     Talking(Dialogue),
-    Battle(Battle),
+    Battle(Box<Battle>),
     /// The Crater's Heart has fallen.
     Ending,
 }
@@ -427,7 +427,7 @@ impl Game {
                     battle.log.insert(0, opener);
                     self.now = Instant::now();
                     self.popups.start_battle(battle.distance, self.now);
-                    self.screen = Screen::Battle(battle);
+                    self.screen = Screen::Battle(Box::new(battle));
                 }
             }
             Message::ArenaYield => {
@@ -709,7 +709,7 @@ impl Game {
                 battle.log.insert(0, opener);
                 self.now = Instant::now();
                 self.popups.start_battle(battle.distance, self.now);
-                self.screen = Screen::Battle(battle);
+                self.screen = Screen::Battle(Box::new(battle));
             }
             Event::OpenChest { item, gold, supply } => {
                 let now = Instant::now();
@@ -821,7 +821,7 @@ impl Game {
         let data = SaveData::capture(&self.hero, self.wins, self.bank, &self.world);
         self.saves.save(slot, &data)?;
         self.active_slot = slot;
-        self.slots[slot] = SlotState::Occupied(data);
+        self.slots[slot] = SlotState::Occupied(Box::new(data));
         Ok(())
     }
 
@@ -914,12 +914,10 @@ impl Game {
             _ => None,
         };
         let show_hud = !matches!(self.screen, Screen::Title { .. } | Screen::NewHero { .. });
-        let can_load_save = self.slots[self.active_slot].is_occupied();
-        let elapsed = self.now.saturating_duration_since(self.started_at).as_secs_f32();
         let content = match &self.screen {
-            Screen::Battle(battle) => battle_view(self.world.zone, &self.hero, battle, self.wins, &self.popups, self.now, self.active_slot, can_load_save),
-            Screen::Talking(talk) => world_view(&self.hero, &self.world, &self.notices, &self.walk, Some(talk), self.now, elapsed, true),
-            _ => world_view(&self.hero, &self.world, &self.notices, &self.walk, None, self.now, elapsed, show_hud),
+            Screen::Battle(battle) => battle_view(self, battle),
+            Screen::Talking(talk) => world_view(self, Some(talk), true),
+            _ => world_view(self, None, show_hud),
         };
         // The world map runs right to the edges of the window; other screens get a margin.
         let padding = if matches!(self.screen, Screen::Battle(_)) { 20 } else { 0 };
@@ -1089,16 +1087,11 @@ fn overlay<'a>(menu: Element<'a, Message>, max_width: f32) -> Element<'a, Messag
     opaque(scrim)
 }
 
-fn world_view<'a>(
-    hero: &'a Hero,
-    world: &'a World,
-    notices: &'a Notices,
-    walk: &'a Walk,
-    talk: Option<&'a Dialogue>,
-    now: Instant,
-    elapsed: f32,
-    show_hud: bool,
-) -> Element<'a, Message> {
+/// The map with the HUD over it (place, vitals, minimap, notices), or with a villager's speech box
+/// when `talk` is set. Without `show_hud`, just the map, as behind the title screen.
+fn world_view<'a>(game: &'a Game, talk: Option<&'a Dialogue>, show_hud: bool) -> Element<'a, Message> {
+    let (hero, world, notices, walk, now) = (&game.hero, &game.world, &game.notices, &game.walk, game.now);
+    let elapsed = now.saturating_duration_since(game.started_at).as_secs_f32();
     if !show_hud {
         let map = MapView::gliding(world, sprites::hero_facing(hero, world.facing), walk.hero(world, now), false, walk.roamers(world, now), elapsed).view();
         return sensor(map).on_show(Message::MapResized).on_resize(Message::MapResized).into();
@@ -2140,16 +2133,9 @@ fn stat_changes(current: &Stats, new: &Stats) -> String {
 // Battle
 // ============================================================================
 
-fn battle_view<'a>(
-    zone: Zone,
-    hero: &'a Hero,
-    battle: &'a Battle,
-    wins: u32,
-    popups: &Popups,
-    now: Instant,
-    active_slot: usize,
-    can_load_save: bool,
-) -> Element<'a, Message> {
+fn battle_view<'a>(game: &'a Game, battle: &'a Battle) -> Element<'a, Message> {
+    let (zone, hero, wins, popups, now, active_slot) = (game.world.zone, &game.hero, game.wins, &game.popups, game.now, game.active_slot);
+    let can_load_save = game.slots[active_slot].is_occupied();
     let stage = BattleStage::new(zone, hero, battle, popups, now).view();
 
     let weapon = hero.weapon.as_ref().map_or("Unarmed".to_string(), |w| w.name.clone());
@@ -2353,7 +2339,7 @@ fn battle_view<'a>(
             .into()
         }
         Some(Outcome::Won) => {
-            let loot = battle.loot.iter().map(|item| item_name(item, 15).into());
+            let loot = battle.loot.iter().map(|item| item_name(item, 15));
             column![
                 text("Victory!").size(28),
                 text(format!("+{} XP · +{} gold · You found:", battle.monster.xp, battle.gold)).size(14),

@@ -45,7 +45,7 @@ impl SaveData {
 #[derive(Debug, Clone)]
 pub enum SlotState {
     Empty,
-    Occupied(SaveData),
+    Occupied(Box<SaveData>),
     Corrupted(String),
 }
 
@@ -133,7 +133,7 @@ impl SaveStore {
         }
         data.hero.max_hp = data.hero.max_hp.max(1);
         data.hero.hp = data.hero.hp.clamp(1, data.hero.max_hp);
-        SlotState::Occupied(data)
+        SlotState::Occupied(Box::new(data))
     }
 
     /// Loads every save slot in order.
@@ -206,7 +206,7 @@ mod tests {
         let SlotState::Occupied(loaded) = store.load(1) else {
             panic!("expected occupied slot");
         };
-        assert_eq!(loaded, original);
+        assert_eq!(*loaded, original);
         assert_eq!(loaded.hero.gender, Gender::Female);
         assert_eq!(loaded.bank, 450);
         assert_eq!(loaded.wins, 9);
