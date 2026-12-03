@@ -13,8 +13,12 @@ use crate::png;
 use crate::sprites::{self, rgb, Grid, Legend, Sprite, Surface, SIZE, TRANSPARENT};
 use crate::walk::Glide;
 use crate::world::{Dir, Pos, RoamerMood, Tile, World, Zone, ZoneMap};
-/// Screen pixels per tile pixel.
+/// Minimum screen pixels per tile pixel. Larger windows step up in whole pixels so the camera
+/// stays cozy and never reveals an entire zone at once.
 pub const TILE_SCALE: f32 = 3.0;
+/// Maximum tiles the camera will show across and down before stepping up the integer tile scale.
+const MAX_VIEW_COLS: f32 = 20.0;
+const MAX_VIEW_ROWS: f32 = 14.0;
 
 /// The prevailing look of a zone, used so borders, trees, mountains and waystones blend in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,7 +116,7 @@ impl MapView {
         }
     }
 
-    /// Fills the space it's given, showing as many tiles as fit at [`TILE_SCALE`].
+    /// Fills the space it's given, scaling tiles in whole pixels so the camera stays cozy on big windows.
     pub fn view<'a, Message: 'a>(self) -> Element<'a, Message> {
         // While the camera glides, the tiles along the edges hang partly outside the view.
         container(Canvas::new(self).width(Length::Fill).height(Length::Fill)).clip(true).into()
@@ -120,9 +124,21 @@ impl MapView {
 
 }
 
+/// Whole-pixel tile scale for a map view `size` screen pixels across.
+///
+/// Always at least [`TILE_SCALE`], stepping up in whole pixels (`3, 4, 5, ...`) whenever the
+/// window would otherwise show more than [`MAX_VIEW_COLS`] × [`MAX_VIEW_ROWS`] tiles. Staying on
+/// whole pixels keeps the 16×16 pixel art razor-sharp with no subpixel seams.
+pub fn tile_scale(size: Size) -> f32 {
+    let tile = SIZE as f32;
+    let need_x = (size.width / (tile * MAX_VIEW_COLS)).ceil();
+    let need_y = (size.height / (tile * MAX_VIEW_ROWS)).ceil();
+    TILE_SCALE.max(need_x).max(need_y)
+}
+
 /// How many tiles fit across and down a map view `size` screen pixels across.
 pub fn tiles_in_view(size: Size) -> (f32, f32) {
-    let tile = SIZE as f32 * TILE_SCALE;
+    let tile = SIZE as f32 * tile_scale(size);
     (size.width / tile, size.height / tile)
 }
 
@@ -136,8 +152,8 @@ pub fn visible_tiles(map: &ZoneMap, hero: Glide, size: Size) -> Rectangle {
 
 /// Screen position of a (possibly fractional) map position's top-left corner, snapped to whole
 /// screen pixels so tiles never leave hairline gaps between them.
-fn screen(camera: (f32, f32), x: f32, y: f32) -> Point {
-    let tile = SIZE as f32 * TILE_SCALE;
+fn screen(camera: (f32, f32), scale: f32, x: f32, y: f32) -> Point {
+    let tile = SIZE as f32 * scale;
     Point::new(((x - camera.0) * tile).round(), ((y - camera.1) * tile).round())
 }
 
@@ -147,9 +163,10 @@ impl<Message> canvas::Program<Message> for MapView {
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
         frame.fill_rectangle(Point::ORIGIN, bounds.size(), UNEXPLORED);
+        let scale = tile_scale(bounds.size());
         let visible = visible_tiles(self.map, self.hero.0, bounds.size());
         let camera = (visible.x, visible.y);
-        let tile = SIZE as f32 * TILE_SCALE;
+        let tile = SIZE as f32 * scale;
         let (left, top) = (camera.0.floor() as i32, camera.1.floor() as i32);
         let (right, bottom) = ((camera.0 + bounds.width / tile).ceil() as i32, (camera.1 + bounds.height / tile).ceil() as i32);
         for y in top..=bottom {
@@ -157,54 +174,54 @@ impl<Message> canvas::Program<Message> for MapView {
                 let pos = Pos { x, y };
                 if self.map.contains(pos) {
                     let vanished = self.vanished.contains(&pos);
-                    draw_tile(&mut frame, self.map, self.biome, (self.high_tide, vanished), pos, screen(camera, x as f32, y as f32), TILE_SCALE);
+                    draw_tile(&mut frame, self.map, self.biome, (self.high_tide, vanished), pos, screen(camera, scale, x as f32, y as f32), scale);
                 }
             }
         }
         for &(pos, sprite, gleaming) in &self.props {
-            let origin = screen(camera, pos.x as f32, pos.y as f32);
-            draw_entity_shadow(&mut frame, origin, TILE_SCALE);
+            let origin = screen(camera, scale, pos.x as f32, pos.y as f32);
+            draw_entity_shadow(&mut frame, origin, scale);
             if gleaming {
-                sprite.draw_outlined(&mut frame, origin, TILE_SCALE, rgb(0x3b2f1e));
+                sprite.draw_outlined(&mut frame, origin, scale, rgb(0x3b2f1e));
                 // Subtle golden glint pixel at top-right corner of unopened chests / active shrines.
                 frame.fill_rectangle(
-                    Point::new(origin.x + 12.0 * TILE_SCALE, origin.y + 1.0 * TILE_SCALE),
-                    Size::new(2.0 * TILE_SCALE, 2.0 * TILE_SCALE),
+                    Point::new(origin.x + 12.0 * scale, origin.y + 1.0 * scale),
+                    Size::new(2.0 * scale, 2.0 * scale),
                     Color { a: 0.85, ..rgb(0xfef08a) },
                 );
             } else {
-                sprite.draw(&mut frame, origin, TILE_SCALE);
+                sprite.draw(&mut frame, origin, scale);
             }
         }
         for (at, sprite, _, elite) in self.others.iter() {
-            let origin = screen(camera, at.x, at.y);
-            draw_entity_shadow(&mut frame, origin, TILE_SCALE);
-            let draw_at = Point::new(origin.x, origin.y - hop(at.stride) * TILE_SCALE);
+            let origin = screen(camera, scale, at.x, at.y);
+            draw_entity_shadow(&mut frame, origin, scale);
+            let draw_at = Point::new(origin.x, origin.y - hop(at.stride) * scale);
             if *elite {
-                sprite.draw_outlined(&mut frame, draw_at, TILE_SCALE, rgb(0xe879f9));
+                sprite.draw_outlined(&mut frame, draw_at, scale, rgb(0xe879f9));
                 // Twin golden starlight sparkles beside Rare Elites.
                 let sparkle = rgb(0xfef08a);
-                frame.fill_rectangle(Point::new(draw_at.x + 1.0 * TILE_SCALE, draw_at.y + 1.0 * TILE_SCALE), Size::new(2.0 * TILE_SCALE, 2.0 * TILE_SCALE), sparkle);
-                frame.fill_rectangle(Point::new(draw_at.x + 14.0 * TILE_SCALE, draw_at.y + 4.0 * TILE_SCALE), Size::new(1.5 * TILE_SCALE, 1.5 * TILE_SCALE), sparkle);
+                frame.fill_rectangle(Point::new(draw_at.x + 1.0 * scale, draw_at.y + 1.0 * scale), Size::new(2.0 * scale, 2.0 * scale), sparkle);
+                frame.fill_rectangle(Point::new(draw_at.x + 14.0 * scale, draw_at.y + 4.0 * scale), Size::new(1.5 * scale, 1.5 * scale), sparkle);
             } else {
-                sprite.draw(&mut frame, draw_at, TILE_SCALE);
+                sprite.draw(&mut frame, draw_at, scale);
             }
         }
         {
             let (at, sprite) = &self.hero;
-            let origin = screen(camera, at.x, at.y);
+            let origin = screen(camera, scale, at.x, at.y);
             if self.hero_sprinting {
                 if let Some(t) = at.stride {
-                    draw_sprint_dust(&mut frame, origin, self.hero_facing, t, TILE_SCALE);
+                    draw_sprint_dust(&mut frame, origin, self.hero_facing, t, scale);
                 }
             }
-            draw_entity_shadow(&mut frame, origin, TILE_SCALE);
-            sprite.draw(&mut frame, Point::new(origin.x, origin.y - hop(at.stride) * TILE_SCALE), TILE_SCALE);
+            draw_entity_shadow(&mut frame, origin, scale);
+            sprite.draw(&mut frame, Point::new(origin.x, origin.y - hop(at.stride) * scale), scale);
         }
         // Overworld awareness badges (`!` spotted/chasing, `?` searching, cyan `!!` fleeing).
         for (at, _, mood, _) in self.others.iter().filter(|(_, _, mood, _)| *mood != RoamerMood::Idle) {
-            let origin = screen(camera, at.x, at.y);
-            draw_mood_badge(&mut frame, Point::new(origin.x, origin.y - hop(at.stride) * TILE_SCALE), *mood, TILE_SCALE);
+            let origin = screen(camera, scale, at.x, at.y);
+            draw_mood_badge(&mut frame, Point::new(origin.x, origin.y - hop(at.stride) * scale), *mood, scale);
         }
         vec![frame.into_geometry()]
     }
@@ -2201,17 +2218,40 @@ mod tests {
     #[test]
     fn the_drawn_view_stays_on_the_map_or_centers_a_small_zone() {
         let tile = SIZE as f32 * TILE_SCALE;
+        let screens = [
+            Size::new(10.0 * tile, 8.0 * tile),
+            Size::new(960.0, 860.0),
+            Size::new(1920.0, 1080.0),
+            Size::new(3840.0, 2160.0),
+        ];
         for zone in Zone::ALL {
             let map = zone.map();
             let (w, h) = (map.width as f32, map.height as f32);
             for hero in [Glide::at(Pos { x: 0, y: 0 }), Glide::at(Pos { x: map.width - 1, y: map.height - 1 })] {
-                // Smaller than the zone: the view never shows past its edges.
-                let v = visible_tiles(map, hero, Size::new(10.0 * tile, 8.0 * tile));
-                assert!(v.x >= 0.0 && v.x + v.width <= w && v.y >= 0.0 && v.y + v.height <= h, "{}", zone.name());
-                // Bigger than the zone: it sits in the middle.
-                let v = visible_tiles(map, hero, Size::new((w + 4.0) * tile, (h + 6.0) * tile));
-                assert_eq!((v.x, v.y), (-2.0, -3.0), "{}", zone.name());
+                for size in screens {
+                    let v = visible_tiles(map, hero, size);
+                    assert!(v.x >= 0.0 && v.x + v.width <= w && v.y >= 0.0 && v.y + v.height <= h, "{} at {size:?}: {v:?}", zone.name());
+                }
+                // A view larger than the zone centers it.
+                assert_eq!(map.view_corner((hero.x, hero.y), (w + 4.0, h + 6.0)), (-2.0, -3.0), "{}", zone.name());
             }
+        }
+    }
+
+    #[test]
+    fn tile_scale_steps_up_in_whole_pixels_to_cap_visible_tiles() {
+        assert_eq!(tile_scale(Size::ZERO), TILE_SCALE);
+        assert_eq!(tile_scale(Size::new(640.0, 480.0)), 3.0);
+        assert_eq!(tile_scale(Size::new(960.0, 860.0)), 4.0);
+        assert_eq!(tile_scale(Size::new(1440.0, 900.0)), 5.0);
+        assert_eq!(tile_scale(Size::new(1920.0, 1080.0)), 6.0);
+        assert_eq!(tile_scale(Size::new(2560.0, 1440.0)), 8.0);
+        assert_eq!(tile_scale(Size::new(3840.0, 2160.0)), 12.0);
+        for size in [Size::new(640.0, 480.0), Size::new(960.0, 860.0), Size::new(1440.0, 900.0), Size::new(1920.0, 1080.0), Size::new(3840.0, 2160.0)] {
+            let scale = tile_scale(size);
+            assert_eq!(scale, scale.floor(), "scale should stay whole pixels at {size:?}");
+            let (cols, rows) = tiles_in_view(size);
+            assert!(cols <= MAX_VIEW_COLS && rows <= MAX_VIEW_ROWS, "{size:?} -> ({cols}, {rows})");
         }
     }
 
