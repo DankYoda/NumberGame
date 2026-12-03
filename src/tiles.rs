@@ -1089,7 +1089,7 @@ fn map_color(tile: Tile) -> Color {
         Tile::Road => 0xb89462,
         Tile::Bridge => 0x9a6a3a,
         Tile::Cobbles | Tile::Well => 0x8f877b,
-        Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::CottageDoor | Tile::HouseWall => 0xe8dcc0,
+        Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::LibraryDoor | Tile::CottageDoor | Tile::HouseWall => 0xe8dcc0,
         Tile::Roof => 0xa0402e,
         Tile::Fence => 0x8b5a2b,
         Tile::WakingDoor => 0xa78bfa,
@@ -1294,7 +1294,7 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, (hi
             p.rect(7, 5, 1, 5, beam);
             p.rect(3, 11, 10, 1, rgb(0x7c502b));
         }
-        Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::CottageDoor => {
+        Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::LibraryDoor | Tile::CottageDoor => {
             house_wall(&mut p);
             p.rect(5, 3, 6, 1, rgb(0x5c3a1e));
             p.rect(4, 4, 8, 12, rgb(0x6b4423));
@@ -1324,6 +1324,13 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, (hi
                     }
                     p.rect(3, 4, 3, 1, hilt);
                     p.rect(10, 4, 3, 1, hilt);
+                }
+                // A hanging sign with an open book on it.
+                Tile::LibraryDoor => {
+                    p.rect(11, 1, 5, 4, rgb(0x7c2d12));
+                    p.rect(12, 2, 1, 2, rgb(0xfef3c7));
+                    p.rect(14, 2, 1, 2, rgb(0xfef3c7));
+                    p.rect(13, 2, 1, 2, rgb(0x57534e));
                 }
                 // An iron-banded vault door, with a hanging sign showing a stack of coins.
                 Tile::BankDoor => {
@@ -1390,7 +1397,7 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, (hi
 fn casts_shadow(tile: Tile) -> bool {
     matches!(
         tile,
-        Tile::HouseWall | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::CottageDoor | Tile::Roof | Tile::Wall | Tile::Mountain
+        Tile::HouseWall | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::LibraryDoor | Tile::CottageDoor | Tile::Roof | Tile::Wall | Tile::Mountain
     )
 }
 
@@ -1485,7 +1492,7 @@ fn house_wall(p: &mut Painter) {
     p.rect(0, 1, 16, 2, rgba(0x1f140d, 0.24));
     p.rect(0, 14, 16, 2, rgb(0x78716c));
     p.rect(0, 14, 16, 1, rgb(0x918983));
-    let is_wall = |t: Tile| matches!(t, Tile::HouseWall | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::CottageDoor);
+    let is_wall = |t: Tile| matches!(t, Tile::HouseWall | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::LibraryDoor | Tile::CottageDoor);
     if !is_wall(p.neighbor(-1, 0)) {
         p.rect(0, 0, 2, 14, beam);
     }
@@ -1611,7 +1618,7 @@ fn draw_road(p: &mut Painter) {
     let is_path = |t: Tile| {
         matches!(
             t,
-            Tile::Road | Tile::Bridge | Tile::Cobbles | Tile::Waystone | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::CottageDoor
+            Tile::Road | Tile::Bridge | Tile::Cobbles | Tile::Waystone | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::LibraryDoor | Tile::CottageDoor
         )
     };
     let (tn, ts, tw, te) = (p.neighbor(0, -1), p.neighbor(0, 1), p.neighbor(-1, 0), p.neighbor(1, 0));
@@ -2835,6 +2842,7 @@ mod tests {
         assert_eq!(Biome::of(Zone::Croakwater.map()), Biome::Marsh);
         assert_eq!(Biome::of(Zone::FrostspinePeaks.map()), Biome::Snow);
         assert_eq!(Biome::of(Zone::Quillhaven.map()), Biome::Snow);
+        assert_eq!(Biome::of(Zone::Highroost.map()), Biome::Snow);
         assert_eq!(Biome::of(Zone::AshenWastes.map()), Biome::Ash);
         assert_eq!(Biome::of(Zone::SaltglassCoast.map()), Biome::Coast);
         assert_eq!(Biome::of(Zone::Saltmarrow.map()), Biome::Coast);

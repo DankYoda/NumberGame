@@ -1,7 +1,10 @@
+use std::collections::BTreeMap;
+
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
 use crate::gear::{Armor, Item, Slot, Weapon, CATALOG};
+use crate::monster::Monster;
 use crate::shop::{sell_price, temper_price, Pack, Supply, SALVE_PRICE, SALVE_STEPS};
 
 const BASE_HP: u32 = 60;
@@ -157,6 +160,10 @@ pub struct Hero {
     /// Active shrine blessing and how many battles remain on it.
     #[serde(default)]
     pub blessing: Option<(Blessing, u32)>,
+    /// How many of each monster the hero has beaten, for the Roost Library's bestiary. Ordinary
+    /// monsters are counted by kind; bosses by name.
+    #[serde(default)]
+    pub bestiary: BTreeMap<String, u32>,
 }
 
 impl Hero {
@@ -182,7 +189,25 @@ impl Hero {
             cooled: 0,
             arena_best: 0,
             blessing: None,
+            bestiary: BTreeMap::new(),
         }
+    }
+
+    /// Notes a beaten monster in the bestiary. Returns true if it's the first of its kind.
+    pub fn record_defeat(&mut self, monster: &Monster) -> bool {
+        let count = self.bestiary.entry(Hero::bestiary_key(monster).to_string()).or_default();
+        *count += 1;
+        *count == 1
+    }
+
+    /// How many of `key` (a kind of monster, or a boss's name) the hero has beaten.
+    pub fn defeats(&self, key: &str) -> u32 {
+        self.bestiary.get(key).copied().unwrap_or(0)
+    }
+
+    /// The bestiary counts ordinary monsters (elites included) by kind, and bosses by name.
+    fn bestiary_key(monster: &Monster) -> &str {
+        if monster.boss || monster.phase > 0 { &monster.name } else { monster.species }
     }
 
     /// The currently active shrine blessing, if any battles remain on it.
@@ -398,6 +423,18 @@ mod tests {
     use crate::gear::Rarity;
 
     #[test]
+    fn the_bestiary_counts_kinds_and_bosses_apart() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        assert!(hero.record_defeat(&Monster::spawn(&["Goblin"], 0, &mut rng)), "the first goblin is news");
+        assert!(!hero.record_defeat(&Monster::spawn_elite(&["Goblin"], 0, &mut rng)));
+        hero.record_defeat(&Monster::spawn_boss("Goblin", "Goblin Chieftain", 0, (3.0, 1.25), &mut rng));
+        assert_eq!(hero.defeats("Goblin"), 2, "an elite still counts as its kind");
+        assert_eq!(hero.defeats("Goblin Chieftain"), 1);
+        assert_eq!(hero.defeats("Skeleton"), 0);
+    }
+
+    #[test]
     fn tempering_costs_gold_and_upgrades_gear_where_it_is() {
         let mut hero = Hero::new(&mut rand::rng());
         let weapon = hero.weapon.clone().expect("heroes start with a weapon");
@@ -474,7 +511,7 @@ mod tests {
     }
 
     fn bare_hero() -> Hero {
-        Hero { gender: Gender::Male, level: 1, xp: 0, max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new(), gold: 0, pack: Pack::default(), poison: 0, cooled: 0, arena_best: 0, blessing: None }
+        Hero { gender: Gender::Male, level: 1, xp: 0, max_hp: 60, hp: 60, weapon: None, armor: None, helmet: None, bag: Vec::new(), gold: 0, pack: Pack::default(), poison: 0, cooled: 0, arena_best: 0, blessing: None, bestiary: BTreeMap::new() }
     }
 
     #[test]

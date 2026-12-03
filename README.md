@@ -47,6 +47,7 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 | Croakwater (east of Fenmire, along the boardwalk) | none | safe | |
 | Frostspine Peaks (north of Fenmire, up the boardwalk) | Yeti, Ice Wyrm | +110% | Great Yeti |
 | Quillhaven (east of the Frostspine waystone, along the road) | none | safe | |
+| Highroost (through Quillhaven's east gate) | none | safe | |
 | Ashen Wastes (south of Fenmire, down the boardwalk) | Fire Imp, Salamander | +130% | Elder Salamander |
 | Emberhold (east of the Ashen Wastes waystone, along the cinder road) | none | safe | |
 | Sunscorch Dunes (south of Emberhold) | Dune Scorpion, Sandworm | +150% | Great Sandworm |
@@ -133,11 +134,16 @@ waystone, and three villagers to talk to. See `docs/friendly-npcs.md` for everyo
 | Burrowdeep | The Deep Rest | The Lantern Stall | The Pit (arena), the Deepcoin Vault (bank) |
 | Croakwater | The Drowsy Lily | The Reed Basket | |
 | Quillhaven | The Hearthstone | Prickle's Provisions | The Quillforge (forge) |
+| Highroost | The Eyrie | Feather & Flint | The Roost Library (bestiary) |
 | Emberhold | The Cinder Hearth | Scale & Salve | Cooling Salve |
 
 - **The Quillforge** (Quillhaven): pay to temper any piece of gear, worn or in your bag, one rarity higher, up to
   Mythic. Tempered weapons hit harder, and tempered armor gains protection and movement to match its new rarity.
   Tempering to Uncommon costs 40 gold, to Rare 100, to Legendary 220, and to Mythic 400.
+- **The Roost Library** (Highroost): its bestiary has a page for every creature and crowned beast in Eldmere,
+  filled in as you beat them (the Pit counts too). Pages you haven't earned show only a dark outline and where the
+  creature is said to roam. Beat one once to learn how it fights and where it lives, and five times to learn its
+  full strength and moves.
 - **The Pit** (Burrowdeep): an arena. Fight wave after wave, each tougher than the last, for a purse that grows
   every wave (15 gold times the wave number, on top of the usual rewards). Your wounds carry over between waves,
   and leaving the Pit ends the run. Nobody dies in the Pit: lose a bout and you yield, hauled out with 1 HP. You

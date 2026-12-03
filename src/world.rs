@@ -143,6 +143,7 @@ pub enum Tile {
     ForgeDoor,
     ArenaDoor,
     BankDoor,
+    LibraryDoor,
     CottageDoor,
     WakingDoor,
     Well,
@@ -163,7 +164,7 @@ impl Tile {
     /// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns, `m` marsh, `b` bog, `s` snow,
     /// `i` ice, `a` ash, `n` sand, `t` tide flats, `u` dunes, `q` quicksand, `M` a mirage, `z` starstone: wild ground, where monsters roam.
     /// `=` road, `H` bridge, `B` boardwalk, `o` cobbles, `g` lawn, `p` flower bed: safe ground.
-    /// `I` inn door, `S` shop door, `K` forge door, `X` arena door, `V` bank door: walk in (or press the action button) to go inside.
+    /// `I` inn door, `S` shop door, `K` forge door, `X` arena door, `V` bank door, `Y` library door: walk in (or press the action button) to go inside.
     /// `h` cottage door, `A` the Waking Door, `O` well, `W` waystone: face them and press the action button.
     /// `T` tree, `~` water, `^` mountain, `#` ruin wall, `L` lava, `F` fence, `R` roof, `w` house wall: blocked.
     fn from_char(ch: char) -> Option<Tile> {
@@ -195,6 +196,7 @@ impl Tile {
             'K' => Tile::ForgeDoor,
             'X' => Tile::ArenaDoor,
             'V' => Tile::BankDoor,
+            'Y' => Tile::LibraryDoor,
             'h' => Tile::CottageDoor,
             'A' => Tile::WakingDoor,
             'O' => Tile::Well,
@@ -275,6 +277,7 @@ impl Tile {
                 | Tile::ForgeDoor
                 | Tile::ArenaDoor
                 | Tile::BankDoor
+                | Tile::LibraryDoor
                 | Tile::CottageDoor
                 | Tile::WakingDoor
                 | Tile::Well
@@ -368,6 +371,8 @@ pub enum Zone {
     FrostspinePeaks,
     /// A walled town of hedgehogs and porcupines, east of the peaks.
     Quillhaven,
+    /// An aerie of owls and eagles on a snowy summit, east of Quillhaven.
+    Highroost,
     AshenWastes,
     /// A lizardfolk town ringed by basalt and lava, east of the wastes.
     Emberhold,
@@ -380,7 +385,7 @@ pub enum Zone {
 
 impl Zone {
     /// Roughly in the order the hero should take them on.
-    pub const ALL: [Zone; 16] = [
+    pub const ALL: [Zone; 17] = [
         Zone::Bramblewick,
         Zone::Greenhollow,
         Zone::Darkwood,
@@ -393,6 +398,7 @@ impl Zone {
         Zone::Croakwater,
         Zone::FrostspinePeaks,
         Zone::Quillhaven,
+        Zone::Highroost,
         Zone::AshenWastes,
         Zone::Emberhold,
         Zone::SunscorchDunes,
@@ -417,6 +423,7 @@ impl Zone {
             Zone::Croakwater => "Croakwater",
             Zone::FrostspinePeaks => "Frostspine Peaks",
             Zone::Quillhaven => "Quillhaven",
+            Zone::Highroost => "Highroost",
             Zone::AshenWastes => "Ashen Wastes",
             Zone::Emberhold => "Emberhold",
             Zone::SunscorchDunes => "Sunscorch Dunes",
@@ -455,6 +462,7 @@ impl Zone {
             Zone::Croakwater => zone_file!("croakwater.txt"),
             Zone::FrostspinePeaks => zone_file!("frostspine-peaks.txt"),
             Zone::Quillhaven => zone_file!("quillhaven.txt"),
+            Zone::Highroost => zone_file!("highroost.txt"),
             Zone::AshenWastes => zone_file!("ashen-wastes.txt"),
             Zone::Emberhold => zone_file!("emberhold.txt"),
             Zone::SunscorchDunes => zone_file!("sunscorch-dunes.txt"),
@@ -478,6 +486,7 @@ impl Zone {
             Zone::Croakwater => (104, 20),
             Zone::FrostspinePeaks => (75, 1),
             Zone::Quillhaven => (109, 1),
+            Zone::Highroost => (135, 1),
             Zone::AshenWastes => (75, 43),
             Zone::Emberhold => (109, 40),
             Zone::SunscorchDunes => (109, 58),
@@ -520,7 +529,8 @@ impl Zone {
         ];
         const CROAKWATER: &[Exit] = &[exit(0, 12, Zone::FenmireMarsh, 33, 12)];
         const FROSTSPINE_PEAKS: &[Exit] = &[exit(17, 17, Zone::FenmireMarsh, 22, 0), exit(33, 12, Zone::Quillhaven, 0, 12)];
-        const QUILLHAVEN: &[Exit] = &[exit(0, 12, Zone::FrostspinePeaks, 33, 12)];
+        const QUILLHAVEN: &[Exit] = &[exit(0, 12, Zone::FrostspinePeaks, 33, 12), exit(25, 9, Zone::Highroost, 0, 9)];
+        const HIGHROOST: &[Exit] = &[exit(0, 9, Zone::Quillhaven, 25, 9)];
         const ASHEN_WASTES: &[Exit] = &[exit(26, 0, Zone::FenmireMarsh, 31, 21), exit(33, 4, Zone::Emberhold, 0, 7)];
         const EMBERHOLD: &[Exit] = &[exit(0, 7, Zone::AshenWastes, 33, 4), exit(12, 17, Zone::SunscorchDunes, 12, 0)];
         const SUNSCORCH_DUNES: &[Exit] = &[exit(12, 0, Zone::Emberhold, 12, 17)];
@@ -537,6 +547,7 @@ impl Zone {
             Zone::Croakwater => CROAKWATER,
             Zone::FrostspinePeaks => FROSTSPINE_PEAKS,
             Zone::Quillhaven => QUILLHAVEN,
+            Zone::Highroost => HIGHROOST,
             Zone::AshenWastes => ASHEN_WASTES,
             Zone::Emberhold => EMBERHOLD,
             Zone::SunscorchDunes => SUNSCORCH_DUNES,
@@ -565,7 +576,7 @@ impl Zone {
     /// Monsters here are 10% tougher per point.
     pub fn danger(self) -> u32 {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Burrowdeep | Zone::Greenhollow => 0,
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Burrowdeep | Zone::Highroost | Zone::Greenhollow => 0,
             Zone::Darkwood => 2,
             Zone::SunkenRuins => 4,
             Zone::SaltglassCoast => 5,
@@ -580,7 +591,7 @@ impl Zone {
 
     pub fn danger_label(self) -> &'static str {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Burrowdeep => "Safe",
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Burrowdeep | Zone::Highroost => "Safe",
             Zone::Greenhollow => "Danger: low",
             Zone::Darkwood => "Danger: moderate",
             Zone::SunkenRuins => "Danger: high",
@@ -597,7 +608,7 @@ impl Zone {
     /// Bestiary names of the monsters that live here.
     pub fn monsters(self) -> &'static [&'static str] {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Burrowdeep => &[],
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Burrowdeep | Zone::Highroost => &[],
             Zone::Greenhollow => &["Goblin", "Skeleton"],
             Zone::Darkwood => &["Dire Wolf", "Goblin"],
             Zone::SunkenRuins => &["Skeleton", "Orc Brute"],
@@ -652,7 +663,7 @@ impl Zone {
     /// How many monsters roam here at once.
     pub fn population(self) -> usize {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Burrowdeep => 0,
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Emberhold | Zone::Burrowdeep | Zone::Highroost => 0,
             Zone::Greenhollow => 6,
             Zone::Darkwood => 6,
             Zone::SunkenRuins => 6,
@@ -766,6 +777,8 @@ pub enum Building {
     Arena,
     /// Keep gold safe, even past death. Only Burrowdeep has one.
     Bank,
+    /// Read the bestiary of every monster the hero has beaten. Only Highroost has one.
+    Library,
 }
 
 impl Building {
@@ -781,7 +794,10 @@ impl Building {
             (Building::Inn, Zone::Burrowdeep) => "The Deep Rest",
             (Building::Shop, Zone::Burrowdeep) => "The Lantern Stall",
             (Building::Forge, _) => "The Quillforge",
+            (Building::Inn, Zone::Highroost) => "The Eyrie",
+            (Building::Shop, Zone::Highroost) => "Feather & Flint",
             (Building::Arena, _) => "The Pit",
+            (Building::Library, _) => "The Roost Library",
             (Building::Bank, _) => "Deepcoin Vault",
             (Building::Inn, Zone::Quillhaven) => "The Hearthstone",
             (Building::Shop, Zone::Quillhaven) => "Prickle's Provisions",
@@ -832,6 +848,18 @@ impl Building {
             (Building::Shop, Zone::Burrowdeep) => {
                 "Lanterns of every size glow along the walls. A mole with very thick spectacles squints in your direction. \
                  \"Is someone there? Buying or selling?\""
+            }
+            (Building::Inn, Zone::Highroost) => {
+                "A tall heron in a woollen shawl shows you to a nest of blankets by a round window. Far below, the clouds \
+                 drift over the peaks. You sleep like a stone and wake fully healed."
+            }
+            (Building::Shop, Zone::Highroost) => {
+                "Arrows, flints and bundles of goose quills fill every shelf. A kestrel in a leather apron hops along the \
+                 counter. \"Everything up here comes by wing. Buying or selling?\""
+            }
+            (Building::Library, _) => {
+                "Shelves of books climb into the dark rafters, and ladders lean against every one. A snowy owl looks up \
+                 from an enormous open book. \"Every creature you've beaten, written down and drawn. Have a look.\""
             }
             (Building::Arena, _) => {
                 "Tiered stone benches ring a sandy pit, and the crowd of moles, bats and shrews roars as you step down. \
@@ -895,6 +923,12 @@ pub enum Villager {
     Bat,
     /// Nibs, a shrew who runs messages through the tunnels.
     Shrew,
+    /// Old Ironbeak, an eagle who keeps watch from the summit.
+    Eagle,
+    /// Kess, a falcon who carries the post between towns.
+    Falcon,
+    /// Hollis, a snowy owl who keeps the Roost Library's bestiary.
+    SnowyOwl,
 }
 
 impl Villager {
@@ -918,6 +952,9 @@ impl Villager {
             Villager::Mole => "Old Tunnelby",
             Villager::Bat => "Flitch",
             Villager::Shrew => "Nibs",
+            Villager::Eagle => "Old Ironbeak",
+            Villager::Falcon => "Kess",
+            Villager::SnowyOwl => "Hollis",
         }
     }
 
@@ -1026,6 +1063,21 @@ impl Villager {
                 "Can't stop, can't stop! Messages to deliver! ...Alright, I can stop for a second.",
                 "I've run every tunnel in Burrowdeep. Most of them twice. Some of them three times, because I got lost.",
                 "The Troll Caverns are just east through the tunnel. We bricked up the rest. The trolls aren't great neighbors.",
+            ],
+            Villager::Eagle => &[
+                "From up here I can see half of Eldmere. Most days, the half I can see is clouds.",
+                "Every wild land has one beast that rules it. Mighty things, crowned, and they never stray from their ground. Go to them when you're ready, not before.",
+                "Beat every one of those crowned beasts, and somewhere far off, a waystone nobody's ever touched will wake up. I've seen its light from here, on clear nights.",
+            ],
+            Villager::Falcon => &[
+                "Post for Quillhaven, post for Croakwater, post for Bramblewick... I'm the fastest thing in the sky, and I'm still behind.",
+                "On the ground, you're slow. Hold Shift and run! Just don't expect to sneak anywhere: everything hears you coming.",
+                "Things that see you will chase you. Get off their ground and onto a road, and they'll give up. They always do.",
+            ],
+            Villager::SnowyOwl => &[
+                "Hoo. Welcome to the Roost Library. I keep the bestiary: every creature you defeat, written down for good.",
+                "Beat a creature once and I'll write down where it lives and how it fights. Beat it five times and I'll know its strength to the last scale.",
+                "Some pages are still blank. Bring me news of the beasts I haven't drawn yet. I'm terribly curious.",
             ],
         }
     }
@@ -1239,6 +1291,9 @@ impl World {
             (Zone::Burrowdeep, Villager::Mole, Pos { x: 7, y: 6 }),
             (Zone::Burrowdeep, Villager::Bat, Pos { x: 14, y: 13 }),
             (Zone::Burrowdeep, Villager::Shrew, Pos { x: 20, y: 7 }),
+            (Zone::Highroost, Villager::Eagle, Pos { x: 7, y: 6 }),
+            (Zone::Highroost, Villager::Falcon, Pos { x: 18, y: 8 }),
+            (Zone::Highroost, Villager::SnowyOwl, Pos { x: 15, y: 6 }),
         ]
         .map(|(zone, villager, pos)| Npc { zone, pos, villager, said: 0 })
         .into();
@@ -1481,6 +1536,7 @@ impl World {
             Tile::ForgeDoor => Event::Enter(Building::Forge),
             Tile::ArenaDoor => Event::Enter(Building::Arena),
             Tile::BankDoor => Event::Enter(Building::Bank),
+            Tile::LibraryDoor => Event::Enter(Building::Library),
             Tile::CottageDoor => say("The cottage door is latched. From inside comes the smell of baking and the sound of someone humming."),
             Tile::WakingDoor => say("The Waking Door: an old stone arch standing on its own. Through it you see only the square, but the air inside it shimmers faintly, like a memory of home."),
             Tile::Well => say("The village well. Someone has carved a stag's antlers into the stone rim."),
@@ -1518,7 +1574,7 @@ impl World {
         }
         match self.tile(target) {
             // Shop, inn, forge, arena and bank doors open as you walk into them.
-            Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor => return self.interact(),
+            Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::LibraryDoor => return self.interact(),
             tile if !tile.walkable() => return Event::Blocked,
             _ => {}
         }
@@ -2821,6 +2877,23 @@ mod tests {
         world.hero = Pos { x: 13, y: 4 };
         world.step(Dir::Up, &mut rng);
         assert_eq!(world.hero, Pos { x: 13, y: 3 }, "the rock stops the hop");
+    }
+
+    #[test]
+    fn highroost_is_a_safe_town_east_of_quillhaven() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::Quillhaven, Pos { x: 25, y: 9 }, &mut rng);
+        assert!(matches!(world.step(Dir::Right, &mut rng), Event::Arrived(Zone::Highroost)));
+        assert!(world.roamers.is_empty());
+        assert_eq!(world.wilds(), None);
+
+        let town = Zone::Highroost.map();
+        for (door, building) in [(Tile::InnDoor, Building::Inn), (Tile::ShopDoor, Building::Shop), (Tile::LibraryDoor, Building::Library)] {
+            let at = town.find(door).unwrap_or_else(|| panic!("Highroost has a {building:?}"));
+            world.hero = at.step(Dir::Down);
+            assert!(matches!(world.step(Dir::Up, &mut rng), Event::Enter(b) if b == building));
+        }
     }
 
     #[test]

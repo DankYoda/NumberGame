@@ -1,6 +1,6 @@
 # Friendly NPCs in Eldmere
 
-There are **18 named friendly villagers** standing across Eldmere's **6 safe towns** (3 per town), plus several **indoor building proprietors** (shopkeepers, an innkeeper, a smith, and a banker) who greet you inside town buildings.
+There are **21 named friendly villagers** standing across Eldmere's **7 safe towns** (3 per town), plus several **indoor building proprietors** (shopkeepers, innkeepers, a smith, a banker, and a librarian) who greet you inside town buildings.
 
 ---
 
@@ -29,6 +29,14 @@ There are **18 named friendly villagers** standing across Eldmere's **6 safe tow
 | **Old Tunnelby** | Mole | `(7, 6)` | Founder who dug Burrowdeep's first tunnel over forty years. Recommends storing gold in the *Deepcoin Vault*. |
 | **Flitch** | Bat | `(14, 13)` | Calls the fights at *The Pit* arena (also appears inside in a red bow tie). Explains waves, arena titles, and yielding safely. |
 | **Nibs** | Shrew | `(20, 7)` | Runs messages through Burrowdeep's tunnels and notes that the Troll Caverns lie just east. |
+
+### Highroost
+
+| Name | Species | Coordinates | Role & Notes |
+| --- | --- | --- | --- |
+| **Old Ironbeak** | Eagle | `(7, 6)` | Keeps watch from the summit. Explains that each wild land has a crowned mini boss, and that beating them all wakes a distant waystone. |
+| **Kess** | Falcon | `(18, 8)` | Carries the post between towns. Tips on sprinting and on shaking off chasers by reaching a road. |
+| **Hollis** | Snowy Owl | `(15, 6)` | Keeps the Roost Library's bestiary (also greets you inside). Explains how pages fill in as you beat creatures. |
 
 ### Croakwater
 
@@ -70,5 +78,7 @@ Several buildings feature unnamed friendly beasts in their welcome text (in addi
 | **Croakwater** | *The Reed Basket* | Shop | Unnamed bullfrog with a pencil behind one ear |
 | **Quillhaven** | *Prickle's Provisions* | Shop | Unnamed porcupine in fingerless gloves |
 | **Quillhaven** | *The Quillforge* | Forge | Unnamed broad-shouldered hedgehog smith in a scorched leather apron |
+| **Highroost** | *The Eyrie* | Inn | Unnamed tall heron in a woollen shawl |
+| **Highroost** | *Feather & Flint* | Shop | Unnamed kestrel in a leather apron |
 
-*(Note: **Mother Brisk**, **Nell Saltwhisker**, **Granny Murk**, **Old Nettle**, and **Mira Shiftscale** also host their respective town inns; **Flitch** hosts The Pit in Burrowdeep; and **Tikka** corresponds to the gecko shopkeeper in Emberhold's Scale & Salve.)*
+*(Note: **Mother Brisk**, **Nell Saltwhisker**, **Granny Murk**, **Old Nettle**, and **Mira Shiftscale** also host their respective town inns; **Flitch** hosts The Pit in Burrowdeep; **Hollis** keeps the Roost Library in Highroost; and **Tikka** corresponds to the gecko shopkeeper in Emberhold's Scale & Salve.)*

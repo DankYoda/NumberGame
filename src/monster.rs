@@ -111,19 +111,25 @@ pub enum Intent {
     Warp,
 }
 
-struct Template {
-    name: &'static str,
-    hp: u32,
-    attack: u32,
-    armor: f32,
-    speed: u32,
+/// A kind of monster, before any zone makes it tougher.
+pub struct Template {
+    pub name: &'static str,
+    pub hp: u32,
+    pub attack: u32,
+    pub armor: f32,
+    pub speed: u32,
     /// XP for beating it (before scaling).
-    xp: u32,
+    pub xp: u32,
     /// Gold for beating it (before scaling).
-    gold: u32,
-    attack_name: &'static str,
-    heavy_name: &'static str,
-    quirk: Quirk,
+    pub gold: u32,
+    pub attack_name: &'static str,
+    pub heavy_name: &'static str,
+    pub quirk: Quirk,
+}
+
+/// Every kind of monster in Eldmere, roughly from the weakest to the strongest.
+pub fn bestiary() -> &'static [Template] {
+    &BESTIARY
 }
 
 const BESTIARY: [Template; 18] = [

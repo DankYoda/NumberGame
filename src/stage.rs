@@ -307,7 +307,7 @@ fn draw_backdrop(frame: &mut Frame, zone: Zone, w: f32, h: f32, ground_y: f32, t
         Zone::TrollCaverns | Zone::Burrowdeep => backdrop_troll_caverns(frame, w, h, ground_y, t),
         // No monsters roam Croakwater, but if a fight ever happens there, it looks like the marsh around it.
         Zone::FenmireMarsh | Zone::Croakwater => backdrop_fenmire_marsh(frame, w, h, ground_y, t),
-        Zone::FrostspinePeaks | Zone::Quillhaven => backdrop_frostspine_peaks(frame, w, h, ground_y, t),
+        Zone::FrostspinePeaks | Zone::Quillhaven | Zone::Highroost => backdrop_frostspine_peaks(frame, w, h, ground_y, t),
         // No monsters roam Emberhold, but if a fight ever happens there, it looks like the wastes beside it.
         Zone::AshenWastes | Zone::Emberhold => backdrop_ashen_wastes(frame, w, h, ground_y, t),
         Zone::SunscorchDunes => backdrop_sunscorch_dunes(frame, w, h, ground_y, t),

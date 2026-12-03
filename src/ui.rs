@@ -13,7 +13,7 @@ use crate::battle::{
 };
 use crate::gear::{Item, Rarity, Slot};
 use crate::hero::{Blessing, GearSpot, Gender, Hero, Stats, BLESSING_BATTLES, HP_PER_LEVEL, POISON_STEP, STRENGTH_PER_LEVEL};
-use crate::monster::Intent;
+use crate::monster::{self, Intent, HEART};
 use crate::popups::Popups;
 use crate::save::{SaveData, SaveStore, SlotState, SLOT_COUNT};
 use crate::shop::{sell_price, temper_price, Supply, MAX_CARRY, SALVE_PRICE, SALVE_STEPS, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
@@ -358,6 +358,9 @@ impl Game {
                                 names.join(" and ")
                             ), Instant::now());
                             self.hero.bag.extend(found);
+                            if self.hero.record_defeat(&battle.monster) {
+                                self.notices.push(format!("New bestiary entry: {}.", battle.monster.name), Instant::now());
+                            }
                             for level in self.hero.gain_xp(battle.monster.xp) {
                                 self.notices.push(format!("Level up! You reached level {level} (+{HP_PER_LEVEL} max HP, +{STRENGTH_PER_LEVEL} ATK)."), Instant::now());
                             }
@@ -632,6 +635,7 @@ impl Game {
                     Zone::Croakwater => "You reach Croakwater, a town of stilt-houses above the bog. Frogs peer at you from every porch.".to_string(),
                     Zone::Quillhaven => "You pass through the gate of Quillhaven. Chimney smoke curls over the palisade, and a porcupine salutes you.".to_string(),
                     Zone::Saltmarrow => "You walk into Saltmarrow. Gulls wheel over the harbor, and the air smells of salt and tar.".to_string(),
+                    Zone::Highroost => "You climb onto the summit of Highroost. Wings beat overhead, and the clouds are below you.".to_string(),
                     Zone::Emberhold => "You cross into Emberhold. Lava glows between the basalt walls, and the lizardfolk barely look up from their work.".to_string(),
                     _ => format!("You enter {}. {}.", zone.name(), zone.danger_label()),
                 };
@@ -882,6 +886,7 @@ impl Game {
             Screen::Inside(Building::Forge) => Some((forge_view(self.world.zone, &self.hero), MENU_WIDTH)),
             Screen::Inside(Building::Arena) => Some((arena_view(self.world.zone, &self.hero, self.arena_streak), MENU_WIDTH)),
             Screen::Inside(Building::Bank) => Some((bank_view(self.world.zone, &self.hero, self.bank), MENU_WIDTH)),
+            Screen::Inside(Building::Library) => Some((library_view(self.world.zone, &self.hero), MENU_WIDTH)),
             Screen::Ending => Some((ending_view(&self.hero, self.wins, self.bank), MENU_WIDTH)),
             Screen::Map { travel, cursor } => Some((map_view(&self.world, *travel, *cursor), MAP_MENU_WIDTH)),
             _ => None,
@@ -1730,6 +1735,79 @@ fn arena_view<'a>(zone: Zone, hero: &'a Hero, streak: u32) -> Element<'a, Messag
     ]
     .spacing(18);
     scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+}
+
+/// Beat a creature this many times and the bestiary records its full strength.
+const BESTIARY_STATS_AFTER: u32 = 5;
+
+/// The Roost Library: a page for every monster and boss, filled in as the hero beats them.
+fn library_view<'a>(zone: Zone, hero: &'a Hero) -> Element<'a, Message> {
+    let habitat = |name: &str| -> String {
+        let zones: Vec<&str> = Zone::ALL.iter().filter(|z| z.monsters().contains(&name)).map(|z| z.name()).collect();
+        zones.join(", ")
+    };
+    let creatures: Vec<Element<'a, Message>> = monster::bestiary()
+        .iter()
+        .filter(|kind| kind.name != HEART)
+        .map(|kind| {
+            let beaten = hero.defeats(kind.name);
+            let mut lines = Vec::new();
+            if beaten == 0 {
+                lines.push(format!("Not yet recorded. Said to roam: {}.", habitat(kind.name)));
+            } else {
+                lines.push(kind.quirk.description().to_string());
+                lines.push(format!("Lives in: {} · Beaten {beaten} times", habitat(kind.name)));
+                if beaten >= BESTIARY_STATS_AFTER {
+                    lines.push(format!(
+                        "HP {} · ATK {} · Armor {} · Speed {} (before its land makes it tougher) · Moves: {}, {}",
+                        kind.hp, kind.attack, kind.armor, kind.speed, kind.attack_name, kind.heavy_name
+                    ));
+                } else {
+                    lines.push(format!("Beat {} more to learn its full strength.", BESTIARY_STATS_AFTER - beaten));
+                }
+            }
+            let title = if beaten > 0 { kind.name } else { "???" };
+            bestiary_entry(sprites::monster(kind.name), beaten > 0, title, lines)
+        })
+        .collect();
+    let bosses: Vec<Element<'a, Message>> = Zone::ALL
+        .iter()
+        .filter_map(|&zone| zone.boss().map(|boss| (zone, boss)))
+        .map(|(zone, boss)| {
+            let beaten = hero.defeats(boss.name);
+            let lines = if beaten == 0 {
+                vec![format!("Not yet recorded. Something crowned is said to wait in {}.", zone.name())]
+            } else {
+                let kind = monster::bestiary().iter().find(|kind| kind.name == boss.species).expect("bosses are bestiary monsters");
+                let note = if boss.is_heart() { "Fights in three phases, borrowing tricks from all over Eldmere" } else { kind.quirk.description() };
+                vec![note.to_string(), format!("Guards: {} · Beaten {beaten} times", zone.name())]
+            };
+            let title = if beaten > 0 { boss.name } else { "???" };
+            bestiary_entry(sprites::boss(boss.species), beaten > 0, title, lines)
+        })
+        .collect();
+    let recorded = monster::bestiary().iter().filter(|kind| kind.name != HEART && hero.defeats(kind.name) > 0).count()
+        + Zone::ALL.iter().filter_map(|zone| zone.boss()).filter(|boss| hero.defeats(boss.name) > 0).count();
+    let total = creatures.len() + bosses.len();
+    let page = column![
+        building_header(Building::Library, zone, hero),
+        text(Building::Library.welcome(zone)).size(14),
+        text(format!("Pages filled: {recorded} of {total}")).size(16).color(GOLD),
+        panel(column![text("Creatures").size(18), Column::with_children(creatures).spacing(12)].spacing(10)),
+        panel(column![text("Crowned beasts").size(18), Column::with_children(bosses).spacing(12)].spacing(10)),
+    ]
+    .spacing(18);
+    scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+}
+
+/// One bestiary page: the creature's picture (a dark outline until it's been beaten) and notes.
+fn bestiary_entry<'a>(sprite: Option<sprites::Sprite>, seen: bool, title: &str, lines: Vec<String>) -> Element<'a, Message> {
+    let picture: Element<'a, Message> = match sprite {
+        Some(sprite) => (if seen { sprite } else { sprite.silhouette() }).view(3.0),
+        None => space::horizontal().width(54).into(),
+    };
+    let notes = Column::with_children(lines.into_iter().map(|line| text(line).size(12).into())).spacing(2);
+    row![picture, column![text(title.to_string()).size(15), notes].spacing(3).width(Fill)].spacing(12).align_y(Center).into()
 }
 
 fn bank_view<'a>(zone: Zone, hero: &'a Hero, bank: u32) -> Element<'a, Message> {

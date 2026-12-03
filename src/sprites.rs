@@ -71,6 +71,14 @@ impl Sprite {
         self
     }
 
+    /// Every pixel the same dark shade: the outline of something not yet seen up close.
+    pub fn silhouette(mut self) -> Self {
+        for pixel in self.pixels.iter_mut().flatten().flatten() {
+            *pixel = rgb(0x2a2533);
+        }
+        self
+    }
+
     /// The sprite mirrored left to right.
     pub fn flipped(mut self) -> Self {
         for row in &mut self.pixels {
@@ -1630,6 +1638,9 @@ pub fn villager(villager: Villager) -> Sprite {
         Villager::Mole => (&MOLE, MOLE_LEGEND),
         Villager::Bat => (&BAT, BAT_LEGEND),
         Villager::Shrew => (&SHREW, SHREW_LEGEND),
+        Villager::Eagle => (&EAGLE, EAGLE_LEGEND),
+        Villager::Falcon => (&FALCON, FALCON_LEGEND),
+        Villager::SnowyOwl => (&OWL, SNOWY_OWL_LEGEND),
     };
     Sprite::blank().paint(grid, legend, Color::BLACK)
 }
@@ -1691,6 +1702,76 @@ const HARE: Grid = [
     "....bllllllb....",
     "....bbb..bbb....",
     "...bbb....bbb...",
+];
+
+/// Hollis wears the same shape as Elder Ashgrove, in winter white.
+const SNOWY_OWL_LEGEND: Legend = &[
+    ('b', rgb(0xd1d5db)), // speckled feathers
+    ('l', rgb(0xf9fafb)), // white breast
+    ('w', rgb(0xffffff)), // face disc
+    ('y', rgb(0xfacc15)), // eye
+    ('k', rgb(0x111111)), // pupil
+    ('o', rgb(0x374151)), // beak and talons
+];
+
+const EAGLE_LEGEND: Legend = &[
+    ('w', rgb(0xf5f5f4)), // white head
+    ('k', rgb(0x111111)), // eye
+    ('y', rgb(0xfacc15)), // beak and feet
+    ('o', rgb(0x92400e)), // beak tip
+    ('b', rgb(0x6b3f1d)), // brown feathers
+    ('B', rgb(0x8b5a2b)), // lit feathers
+];
+
+#[rustfmt::skip]
+const EAGLE: Grid = [
+    "................",
+    ".....wwwwww.....",
+    "....wwwwwwww....",
+    "....wwkwwwwyy...",
+    "....wwwwwwyyyo..",
+    ".....wwwwww.y...",
+    "....bbwwwwbb....",
+    "...bbbbbbbbbb...",
+    "..bbBbbbbbbBbb..",
+    ".bbBbbbbbbbbBbb.",
+    ".bB.bbbbbbbb.Bb.",
+    "....bbbbbbbb....",
+    ".....bbbbbb.....",
+    ".....yy..yy.....",
+    "....yyy..yyy....",
+    "................",
+];
+
+const FALCON_LEGEND: Legend = &[
+    ('g', rgb(0x64748b)), // slate feathers
+    ('G', rgb(0x475569)), // wingtips
+    ('d', rgb(0x1e293b)), // dark cheek stripe
+    ('k', rgb(0x111111)), // eye
+    ('w', rgb(0xf1f5f9)), // cream breast
+    ('l', rgb(0x94a3b8)), // breast bars
+    ('y', rgb(0xfacc15)), // beak and feet
+    ('o', rgb(0x1f2937)), // beak tip
+];
+
+#[rustfmt::skip]
+const FALCON: Grid = [
+    "................",
+    ".....gggggg.....",
+    "....gggggggg....",
+    "....gkwggggyy...",
+    "....gdwwgggyyo..",
+    ".....dwwwgg.....",
+    "....gwlwlwlg....",
+    "...ggwlwlwlgg...",
+    "..gGgwwlwlwgGg..",
+    ".gGggwlwlwlggGg.",
+    ".G..gwwwwwwg..G.",
+    "....gggggggg....",
+    ".....gggggg.....",
+    ".....yy..yy.....",
+    "....yyy..yyy....",
+    "................",
 ];
 
 const OWL_LEGEND: Legend = &[
@@ -2357,6 +2438,9 @@ mod tests {
             ("mole", &MOLE, MOLE_LEGEND),
             ("bat", &BAT, BAT_LEGEND),
             ("shrew", &SHREW, SHREW_LEGEND),
+            ("eagle", &EAGLE, EAGLE_LEGEND),
+            ("falcon", &FALCON, FALCON_LEGEND),
+            ("snowy owl", &OWL, SNOWY_OWL_LEGEND),
             ("crown", &CROWN, CROWN_LEGEND),
             ("starspawn", &STARSPAWN, STARSPAWN_LEGEND),
             ("crater golem", &CRATER_GOLEM, GOLEM_LEGEND),
