@@ -102,6 +102,15 @@ impl Dir {
             Dir::Right => Dir::Left,
         }
     }
+
+    /// The way it points in a mirror: left and right swap, up and down stay put.
+    pub fn mirrored(self) -> Dir {
+        match self {
+            Dir::Left => Dir::Right,
+            Dir::Right => Dir::Left,
+            other => other,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,6 +149,12 @@ pub enum Tile {
     Hollow,
     /// The windswept red rock of the mesa.
     Redrock,
+    /// Moonlit grass by the fey lake.
+    Feygrass,
+    /// Flagstones of mirror glass: standing on them, left and right swap.
+    Mirror,
+    /// A pool so still it reflects another sky. Once the hero knows the secret, it's a door.
+    StillPool,
     Road,
     Bridge,
     Boardwalk,
@@ -170,7 +185,7 @@ impl Tile {
     /// The zone map legend.
     ///
     /// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns, `m` marsh, `b` bog, `s` snow,
-    /// `i` ice, `a` ash, `n` sand, `t` tide flats, `u` dunes, `q` quicksand, `M` a mirage, `z` starstone, `k` mycelium, `r` red rock: wild ground, where monsters roam.
+    /// `i` ice, `a` ash, `n` sand, `t` tide flats, `u` dunes, `q` quicksand, `M` a mirage, `z` starstone, `k` mycelium, `r` red rock, `v` feygrass, `Z` mirror glass: wild ground, where monsters roam.
     /// `=` road, `H` bridge, `B` boardwalk, `o` cobbles, `g` lawn, `p` flower bed: safe ground.
     /// `I` inn door, `S` shop door, `K` forge door, `X` arena door, `V` bank door, `Y` library door: walk in (or press the action button) to go inside.
     /// `h` cottage door, `A` the Waking Door, `O` well, `W` waystone: face them and press the action button.
@@ -195,6 +210,9 @@ impl Tile {
             'z' => Tile::Starstone,
             'k' => Tile::Mycelium,
             'r' => Tile::Redrock,
+            'v' => Tile::Feygrass,
+            'Z' => Tile::Mirror,
+            'Q' => Tile::StillPool,
             'G' => Tile::Glowcap,
             'U' => Tile::Hollow,
             '=' => Tile::Road,
@@ -246,6 +264,8 @@ impl Tile {
                 | Tile::Starstone
                 | Tile::Mycelium
                 | Tile::Redrock
+                | Tile::Feygrass
+                | Tile::Mirror
                 | Tile::Road
                 | Tile::Bridge
                 | Tile::Boardwalk
@@ -277,6 +297,8 @@ impl Tile {
                 | Tile::Starstone
                 | Tile::Mycelium
                 | Tile::Redrock
+                | Tile::Feygrass
+                | Tile::Mirror
         )
     }
 
@@ -366,6 +388,9 @@ impl ZoneMap {
     }
 }
 
+/// When a wisp wanders, this often it blinks instead of walking, up to this many tiles away.
+const BLINK_CHANCE: f64 = 0.35;
+const BLINK_RANGE: u32 = 3;
 /// On the mesa, the wind gusts every this many steps.
 const GUST_STEPS: u32 = 6;
 /// How far the hero's own light reaches in the dark: fully lit within the first distance, fading
@@ -409,6 +434,8 @@ pub enum Zone {
     FenmireMarsh,
     /// A town of frogs on stilts, east of the marsh.
     Croakwater,
+    /// A hidden fey lake, reached through a still pool in Greenhollow by those who know the secret.
+    Mirrormere,
     FrostspinePeaks,
     /// A walled town of hedgehogs and porcupines, east of the peaks.
     Quillhaven,
@@ -428,7 +455,7 @@ pub enum Zone {
 
 impl Zone {
     /// Roughly in the order the hero should take them on.
-    pub const ALL: [Zone; 19] = [
+    pub const ALL: [Zone; 20] = [
         Zone::Bramblewick,
         Zone::Greenhollow,
         Zone::Darkwood,
@@ -440,6 +467,7 @@ impl Zone {
         Zone::Burrowdeep,
         Zone::FenmireMarsh,
         Zone::Croakwater,
+        Zone::Mirrormere,
         Zone::FrostspinePeaks,
         Zone::Quillhaven,
         Zone::Highroost,
@@ -467,6 +495,7 @@ impl Zone {
             Zone::Burrowdeep => "Burrowdeep",
             Zone::FenmireMarsh => "Fenmire Marsh",
             Zone::Croakwater => "Croakwater",
+            Zone::Mirrormere => "Mirrormere",
             Zone::FrostspinePeaks => "Frostspine Peaks",
             Zone::Quillhaven => "Quillhaven",
             Zone::Highroost => "Highroost",
@@ -508,6 +537,7 @@ impl Zone {
             Zone::Burrowdeep => zone_file!("burrowdeep.txt"),
             Zone::FenmireMarsh => zone_file!("fenmire-marsh.txt"),
             Zone::Croakwater => zone_file!("croakwater.txt"),
+            Zone::Mirrormere => zone_file!("mirrormere.txt"),
             Zone::FrostspinePeaks => zone_file!("frostspine-peaks.txt"),
             Zone::Quillhaven => zone_file!("quillhaven.txt"),
             Zone::Highroost => zone_file!("highroost.txt"),
@@ -535,6 +565,8 @@ impl Zone {
             Zone::Burrowdeep => (13, 0),
             Zone::FenmireMarsh => (70, 20),
             Zone::Croakwater => (104, 20),
+            // A pool in Greenhollow leads here, not a road, so it sits wherever there's room.
+            Zone::Mirrormere => (135, 39),
             Zone::FrostspinePeaks => (75, 1),
             Zone::Quillhaven => (109, 1),
             Zone::Highroost => (135, 1),
@@ -599,6 +631,7 @@ impl Zone {
             Zone::Burrowdeep => BURROWDEEP,
             Zone::FenmireMarsh => FENMIRE_MARSH,
             Zone::Croakwater => CROAKWATER,
+            Zone::Mirrormere => &[],
             Zone::FrostspinePeaks => FROSTSPINE_PEAKS,
             Zone::Quillhaven => QUILLHAVEN,
             Zone::Highroost => HIGHROOST,
@@ -638,6 +671,7 @@ impl Zone {
             Zone::GlowcapHollow => 6,
             Zone::TrollCaverns => 7,
             Zone::FenmireMarsh => 9,
+            Zone::Mirrormere => 10,
             Zone::FrostspinePeaks => 11,
             Zone::WindscourMesa => 12,
             Zone::AshenWastes => 13,
@@ -656,6 +690,7 @@ impl Zone {
             Zone::GlowcapHollow => "Danger: high",
             Zone::TrollCaverns => "Danger: deadly",
             Zone::FenmireMarsh => "Danger: dire",
+            Zone::Mirrormere => "Danger: dire",
             Zone::FrostspinePeaks => "Danger: extreme",
             Zone::WindscourMesa => "Danger: extreme",
             Zone::AshenWastes => "Danger: infernal",
@@ -675,6 +710,7 @@ impl Zone {
             Zone::GlowcapHollow => &["Sporeling", "Mycelid Shaman"],
             Zone::TrollCaverns => &["Cave Troll", "Orc Brute"],
             Zone::FenmireMarsh => &["Marsh Leech", "Bog Wraith"],
+            Zone::Mirrormere => &["Will-o'-Wisp", "Doppelganger"],
             Zone::FrostspinePeaks => &["Yeti", "Ice Wyrm"],
             Zone::WindscourMesa => &["Harpy", "Thunderbird"],
             Zone::AshenWastes => &["Fire Imp", "Salamander"],
@@ -702,6 +738,7 @@ impl Zone {
             Zone::SunscorchDunes => boss(37, 16, "Sandworm", "Great Sandworm", 1.6, 0.95),
             Zone::GlowcapHollow => boss(23, 15, "Mycelid Shaman", "Elder Mycelid", 1.7, 0.9),
             Zone::WindscourMesa => boss(22, 17, "Thunderbird", "Great Thunderbird", 2.0, 1.25),
+            Zone::Mirrormere => boss(23, 9, "Doppelganger", "Grand Doppelganger", 1.3, 1.0),
             Zone::StarfallCrater => boss(24, 8, HEART, HEART, 0.8, 0.9),
             _ => None,
         }
@@ -734,6 +771,7 @@ impl Zone {
             Zone::GlowcapHollow => 6,
             Zone::TrollCaverns => 3,
             Zone::FenmireMarsh => 6,
+            Zone::Mirrormere => 6,
             Zone::FrostspinePeaks => 5,
             Zone::WindscourMesa => 6,
             Zone::AshenWastes => 6,
@@ -759,6 +797,7 @@ impl Zone {
         const STARFALL_CRATER: &[Pos] = &[at(3, 2), at(33, 13)];
         const GLOWCAP_HOLLOW: &[Pos] = &[at(3, 13), at(26, 6)];
         const WINDSCOUR_MESA: &[Pos] = &[at(28, 1), at(1, 18)];
+        const MIRRORMERE: &[Pos] = &[at(5, 2), at(25, 15)];
         match self {
             Zone::Greenhollow => GREENHOLLOW,
             Zone::Darkwood => DARKWOOD,
@@ -772,6 +811,7 @@ impl Zone {
             Zone::StarfallCrater => STARFALL_CRATER,
             Zone::GlowcapHollow => GLOWCAP_HOLLOW,
             Zone::WindscourMesa => WINDSCOUR_MESA,
+            Zone::Mirrormere => MIRRORMERE,
             _ => &[],
         }
     }
@@ -793,6 +833,7 @@ impl Zone {
         const STARFALL_CRATER: &[Shrine] = &[shrine(31, 3, Blessing::Keenness)];
         const GLOWCAP_HOLLOW: &[Shrine] = &[shrine(15, 6, Blessing::Ward)];
         const WINDSCOUR_MESA: &[Shrine] = &[shrine(7, 8, Blessing::Wind)];
+        const MIRRORMERE: &[Shrine] = &[shrine(24, 5, Blessing::Keenness)];
         match self {
             Zone::Greenhollow => GREENHOLLOW,
             Zone::Darkwood => DARKWOOD,
@@ -806,6 +847,7 @@ impl Zone {
             Zone::StarfallCrater => STARFALL_CRATER,
             Zone::GlowcapHollow => GLOWCAP_HOLLOW,
             Zone::WindscourMesa => WINDSCOUR_MESA,
+            Zone::Mirrormere => MIRRORMERE,
             _ => &[],
         }
     }
@@ -818,9 +860,13 @@ impl Zone {
         }
         const DARKWOOD: &[Exit] = &[portal(6, 12, Zone::GlowcapHollow, 3, 4)];
         const GLOWCAP_HOLLOW: &[Exit] = &[portal(3, 3, Zone::Darkwood, 6, 13)];
+        const GREENHOLLOW: &[Exit] = &[portal(8, 7, Zone::Mirrormere, 2, 8)];
+        const MIRRORMERE: &[Exit] = &[portal(1, 8, Zone::Greenhollow, 9, 7)];
         match self {
             Zone::Darkwood => DARKWOOD,
             Zone::GlowcapHollow => GLOWCAP_HOLLOW,
+            Zone::Greenhollow => GREENHOLLOW,
+            Zone::Mirrormere => MIRRORMERE,
             _ => &[],
         }
     }
@@ -1177,6 +1223,7 @@ impl Villager {
                 "Hoo. Welcome to the Roost Library. I keep the bestiary: every creature you defeat, written down for good.",
                 "Beat a creature once and I'll write down where it lives and how it fights. Beat it five times and I'll know its strength to the last scale.",
                 "Some pages are still blank. Bring me news of the beasts I haven't drawn yet. I'm terribly curious.",
+                "Have you looked at our old maps? There's one of Greenhollow with a note by the pond that nobody's ever made sense of.",
             ],
         }
     }
@@ -1326,6 +1373,8 @@ pub struct World {
     /// Mirages in the hero's zone that the hero has got close to, and so have vanished. They
     /// shimmer back into view whenever the hero comes back to the zone.
     vanished: Vec<Pos>,
+    /// The hero has learned the secret of Greenhollow's still pool, so it leads to Mirrormere.
+    mirrormere_found: bool,
 }
 
 /// The persistent state of the world, stored in a save file.
@@ -1352,6 +1401,8 @@ pub struct WorldSave {
     pub vanished: Vec<Pos>,
     #[serde(default)]
     pub opened_chests: Vec<(Zone, Pos)>,
+    #[serde(default)]
+    pub mirrormere_found: bool,
 }
 
 impl WorldSave {
@@ -1415,6 +1466,7 @@ impl World {
             view: (VIEW_COLS as f32, VIEW_ROWS as f32),
             steps: 0,
             sinking: false,
+            mirrormere_found: false,
             vanished: Vec::new(),
         }
     }
@@ -1453,6 +1505,7 @@ impl World {
             sinking: self.sinking,
             vanished: self.vanished.clone(),
             opened_chests: self.opened_chests.clone(),
+            mirrormere_found: self.mirrormere_found,
         }
     }
 
@@ -1485,6 +1538,7 @@ impl World {
         world.sinking = save.sinking;
         world.vanished = save.vanished.iter().copied().filter(|&p| world.map().contains(p)).collect();
         world.opened_chests = save.opened_chests.iter().copied().filter(|&(z, p)| z.chests().contains(&p)).collect();
+        world.mirrormere_found = save.mirrormere_found;
         world.populate(rng);
         world.look_around();
         world
@@ -1639,6 +1693,10 @@ impl World {
             Tile::BankDoor => Event::Enter(Building::Bank),
             Tile::LibraryDoor => Event::Enter(Building::Library),
             Tile::CottageDoor => say("The cottage door is latched. From inside comes the smell of baking and the sound of someone humming."),
+            Tile::StillPool if self.mirrormere_found => say(
+                "The still pool shows a moonlit sky, though it's day up here. Now you know its secret: walk in, and you'll rise out of it somewhere else.",
+            ),
+            Tile::StillPool => say("The pool is perfectly still. Its reflection shows a sky full of stars, though it's broad daylight overhead."),
             Tile::WakingDoor => say("The Waking Door: an old stone arch standing on its own. Through it you see only the square, but the air inside it shimmers faintly, like a memory of home."),
             Tile::Well => say("The village well. Someone has carved a stag's antlers into the stone rim."),
             Tile::Waystone => {
@@ -1655,6 +1713,8 @@ impl World {
     /// [`World::interact`] on them. Stepping off the map where a road leaves it takes the hero
     /// into the next zone.
     pub fn step(&mut self, dir: Dir, rng: &mut impl Rng) -> Event {
+        // On mirror glass, left is right and right is left.
+        let dir = if self.on_mirror() { dir.mirrored() } else { dir };
         self.facing = dir;
         let target = self.hero.step(dir);
         if !self.map().contains(target) {
@@ -1676,7 +1736,8 @@ impl World {
         match self.tile(target) {
             // Shop, inn, forge, arena and bank doors open as you walk into them.
             Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::LibraryDoor => return self.interact(),
-            Tile::Hollow => {
+            Tile::StillPool if !self.mirrormere_found => return Event::Blocked,
+            Tile::Hollow | Tile::StillPool => {
                 let Some(portal) = self.zone.portals().iter().find(|portal| portal.from == target) else {
                     return Event::Blocked;
                 };
@@ -1874,6 +1935,22 @@ impl World {
         self.tile(self.hero) == Tile::Quicksand
     }
 
+    /// Whether the hero is standing on mirror glass, where left and right swap.
+    pub fn on_mirror(&self) -> bool {
+        self.tile(self.hero) == Tile::Mirror
+    }
+
+    /// Whether the hero knows the secret of Greenhollow's still pool.
+    pub fn mirrormere_found(&self) -> bool {
+        self.mirrormere_found
+    }
+
+    /// Learns the secret of Greenhollow's still pool, so it leads to Mirrormere from now on.
+    /// Returns true if it's news.
+    pub fn find_mirrormere(&mut self) -> bool {
+        !std::mem::replace(&mut self.mirrormere_found, true)
+    }
+
     /// Travels by waystone to another zone whose waystone is lit. Only works while the hero is
     /// facing a waystone. Returns whether the hero went anywhere.
     pub fn travel(&mut self, to: Zone, rng: &mut impl Rng) -> bool {
@@ -2052,6 +2129,16 @@ impl World {
                 RoamerMood::Fleeing => {
                     self.roamers[i].cooldown_ms = chase_interval_ms(speed);
                     self.flee_step(pos, rng)
+                }
+                _ if self.roamers[i].monster.has(Quirk::Blink) && rng.random_bool(BLINK_CHANCE) => {
+                    // Wisps don't walk: they wink out and reappear a little way off.
+                    self.roamers[i].cooldown_ms = wander_interval_ms(speed, rng);
+                    let options: Vec<Pos> = self
+                        .map()
+                        .positions()
+                        .filter(|&to| to.distance(pos) <= BLINK_RANGE && to != pos && to != self.hero && self.can_roamer_enter(to))
+                        .collect();
+                    (!options.is_empty()).then(|| options[rng.random_range(0..options.len())])
                 }
                 _ => {
                     self.roamers[i].cooldown_ms = wander_interval_ms(speed, rng);
@@ -3075,7 +3162,7 @@ mod tests {
     fn every_portal_has_a_way_back() {
         for zone in Zone::ALL {
             for portal in zone.portals() {
-                assert_eq!(zone.map().tile(portal.from), Tile::Hollow, "{} portal at {:?}", zone.name(), portal.from);
+                assert!(matches!(zone.map().tile(portal.from), Tile::Hollow | Tile::StillPool), "{} portal at {:?}", zone.name(), portal.from);
                 assert!(portal.to.map().tile(portal.arrive).walkable(), "{} portal lands somewhere solid", zone.name());
                 let back = portal.to.portals().iter().find(|p| p.to == zone).unwrap_or_else(|| panic!("no way back to {}", zone.name()));
                 assert_eq!(back.from.distance(portal.arrive), 1, "the way back is right beside where you land");
@@ -3142,6 +3229,41 @@ mod tests {
         let harpy = Monster::spawn(&["Harpy"], 0, &mut rng);
         world.roamers.push(test_roamer(0, Pos { x: 15, y: 7 }, harpy));
         assert!(matches!(world.step(Dir::Down, &mut rng), Event::Encounter { ambush: true, .. }));
+    }
+
+    #[test]
+    fn the_still_pool_is_only_a_door_once_you_know_its_secret() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::Greenhollow, Pos { x: 10, y: 0 }, &mut rng);
+        world.roamers.clear();
+        world.hero = Pos { x: 9, y: 7 };
+        assert_eq!(world.tile(Pos { x: 8, y: 7 }), Tile::StillPool);
+        assert!(matches!(world.step(Dir::Left, &mut rng), Event::Blocked), "just a pond, for now");
+        assert!(world.find_mirrormere());
+        assert!(!world.find_mirrormere(), "only news the first time");
+        assert!(matches!(world.step(Dir::Left, &mut rng), Event::Arrived(Zone::Mirrormere)));
+        assert_eq!(world.hero, Pos { x: 2, y: 8 });
+        world.roamers.clear();
+        assert!(matches!(world.step(Dir::Left, &mut rng), Event::Arrived(Zone::Greenhollow)));
+        assert_eq!(world.hero, Pos { x: 9, y: 7 });
+        // The secret is kept in saves.
+        assert!(World::from_save(&world.to_save(), &mut rng).mirrormere_found());
+    }
+
+    #[test]
+    fn on_mirror_glass_left_and_right_swap() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::Mirrormere, Pos { x: 2, y: 8 }, &mut rng);
+        world.roamers.clear();
+        world.hero = Pos { x: 12, y: 8 };
+        assert!(world.on_mirror());
+        world.step(Dir::Left, &mut rng);
+        assert_eq!(world.hero, Pos { x: 13, y: 8 }, "pressing left on mirror glass goes right");
+        world.roamers.clear();
+        world.step(Dir::Down, &mut rng);
+        assert_eq!(world.hero, Pos { x: 13, y: 9 }, "up and down are unchanged");
     }
 
     #[test]

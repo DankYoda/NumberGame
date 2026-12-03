@@ -82,6 +82,8 @@ pub enum Message {
     Withdraw(u32),
     /// Close the ending screen and carry on playing.
     KeepExploring,
+    /// Study the old map of Greenhollow in the Roost Library, learning the secret of its still pool.
+    StudyOldMap,
     NewGame,
     /// Open the character creator to start a fresh hero in `slot`.
     OpenNewHero { slot: usize, carry_bank: u32 },
@@ -445,6 +447,15 @@ impl Game {
                     }
                 }
             }
+            Message::StudyOldMap => {
+                if matches!(self.screen, Screen::Inside(Building::Library)) && self.world.find_mirrormere() {
+                    self.notices.push(
+                        "The old map shows Greenhollow's pond, with a note in tiny writing: \"The still water is a door. Walk in.\"",
+                        Instant::now(),
+                    );
+                    self.autosave();
+                }
+            }
             Message::KeepExploring => {
                 if matches!(self.screen, Screen::Ending) {
                     self.screen = Screen::World;
@@ -637,6 +648,7 @@ impl Game {
                     Zone::Quillhaven => "You pass through the gate of Quillhaven. Chimney smoke curls over the palisade, and a porcupine salutes you.".to_string(),
                     Zone::Saltmarrow => "You walk into Saltmarrow. Gulls wheel over the harbor, and the air smells of salt and tar.".to_string(),
                     Zone::Highroost => "You climb onto the summit of Highroost. Wings beat overhead, and the clouds are below you.".to_string(),
+                    Zone::Mirrormere => "You rise out of a still pool onto the moonlit shore of Mirrormere. It's night here, whatever the hour. Danger: dire.".to_string(),
                     Zone::GlowcapHollow => "You drop into Glowcap Hollow. It's pitch dark beyond your own light, and only the glowcaps shine. Danger: high.".to_string(),
                     Zone::Emberhold => "You cross into Emberhold. Lava glows between the basalt walls, and the lizardfolk barely look up from their work.".to_string(),
                     _ => format!("You enter {}. {}.", zone.name(), zone.danger_label()),
@@ -888,7 +900,7 @@ impl Game {
             Screen::Inside(Building::Forge) => Some((forge_view(self.world.zone, &self.hero), MENU_WIDTH)),
             Screen::Inside(Building::Arena) => Some((arena_view(self.world.zone, &self.hero, self.arena_streak), MENU_WIDTH)),
             Screen::Inside(Building::Bank) => Some((bank_view(self.world.zone, &self.hero, self.bank), MENU_WIDTH)),
-            Screen::Inside(Building::Library) => Some((library_view(self.world.zone, &self.hero), MENU_WIDTH)),
+            Screen::Inside(Building::Library) => Some((library_view(self.world.zone, &self.hero, self.world.mirrormere_found()), MENU_WIDTH)),
             Screen::Ending => Some((ending_view(&self.hero, self.wins, self.bank), MENU_WIDTH)),
             Screen::Map { travel, cursor } => Some((map_view(&self.world, *travel, *cursor), MAP_MENU_WIDTH)),
             _ => None,
@@ -1103,6 +1115,9 @@ fn world_view<'a>(
     }
     if world.scorching() {
         place = place.push(text("Scorching ash: every step burns you. The cinder road is cool.").size(12).color(Color::from_rgb8(0xf9, 0x73, 0x16)));
+    }
+    if world.on_mirror() {
+        place = place.push(text("Mirror glass: left and right are swapped while you stand on it.").size(12).color(Color::from_rgb8(0xc7, 0xd2, 0xfe)));
     }
     if world.in_quicksand() {
         place = place.push(text("Quicksand: it drags you toward the middle. Keep walking to get out.").size(12).color(Color::from_rgb8(0xd9, 0xa5, 0x5c)));
@@ -1772,7 +1787,7 @@ fn compass(dir: Dir) -> &'static str {
 const BESTIARY_STATS_AFTER: u32 = 5;
 
 /// The Roost Library: a page for every monster and boss, filled in as the hero beats them.
-fn library_view<'a>(zone: Zone, hero: &'a Hero) -> Element<'a, Message> {
+fn library_view<'a>(zone: Zone, hero: &'a Hero, mirrormere_found: bool) -> Element<'a, Message> {
     let habitat = |name: &str| -> String {
         let zones: Vec<&str> = Zone::ALL.iter().filter(|z| z.monsters().contains(&name)).map(|z| z.name()).collect();
         zones.join(", ")
@@ -1823,12 +1838,31 @@ fn library_view<'a>(zone: Zone, hero: &'a Hero) -> Element<'a, Message> {
     let page = column![
         building_header(Building::Library, zone, hero),
         text(Building::Library.welcome(zone)).size(14),
+        old_maps_panel(mirrormere_found),
         text(format!("Pages filled: {recorded} of {total}")).size(16).color(GOLD),
         panel(column![text("Creatures").size(18), Column::with_children(creatures).spacing(12)].spacing(10)),
         panel(column![text("Crowned beasts").size(18), Column::with_children(bosses).spacing(12)].spacing(10)),
     ]
     .spacing(18);
     scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+}
+
+/// The library's old maps: one of them hides the way to Mirrormere.
+fn old_maps_panel<'a>(mirrormere_found: bool) -> Element<'a, Message> {
+    let map: Element<'a, Message> = if mirrormere_found {
+        text("A faded map of Greenhollow. Beside the pond, in tiny writing: \"The still water is a door. Walk in.\" You know the way to Mirrormere now.")
+            .size(12)
+            .into()
+    } else {
+        row![
+            text("A faded map of Greenhollow, with something written beside the pond in very small letters.").size(12).width(Fill),
+            button(text("Study it").size(12)).on_press(Message::StudyOldMap),
+        ]
+        .spacing(10)
+        .align_y(Center)
+        .into()
+    };
+    panel(column![text("Old maps").size(18), map].spacing(8))
 }
 
 /// One bestiary page: the creature's picture (a dark outline until it's been beaten) and notes.

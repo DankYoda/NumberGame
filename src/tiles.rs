@@ -39,6 +39,7 @@ enum Biome {
     Crater,
     Fungal,
     Mesa,
+    Fey,
 }
 
 impl Biome {
@@ -56,6 +57,7 @@ impl Biome {
                 Tile::Starstone => return Biome::Crater,
                 Tile::Mycelium | Tile::Glowcap => return Biome::Fungal,
                 Tile::Redrock => return Biome::Mesa,
+                Tile::Feygrass | Tile::Mirror => return Biome::Fey,
                 Tile::Forest => forest = true,
                 Tile::Ruins => ruins = true,
                 _ => {}
@@ -421,7 +423,7 @@ fn draw_terrain_blending(frame: &mut Frame, map: &'static ZoneMap, high_tide: bo
     match tile {
         Tile::Water => {
             // Soft shoreline foam where water meets land.
-            let (n, s, w, e) = check_edges(&|t| t != Tile::Water && t != Tile::Bridge);
+            let (n, s, w, e) = check_edges(&|t| !matches!(t, Tile::Water | Tile::Bridge | Tile::StillPool));
             let foam = rgba(0xe0f2fe, 0.42);
             let shallow = rgba(0x60a5fa, 0.25);
             if n {
@@ -796,6 +798,17 @@ fn draw_biome_weather(frame: &mut Frame, biome: Biome, camera: (f32, f32), bound
                 frame.fill_rectangle(Point::new(x, y), Size::new(1.2 * scale, 1.2 * scale), Color { a: 0.5, ..rgb(0xd97745) });
             }
         }
+        Biome::Fey => {
+            // Silver motes drifting lazily in the moonlight.
+            for i in 0..18 {
+                let seed = i as f32;
+                let x = wrap(seed * 149.0 + (t * 0.6 + seed).sin() * 22.0 - cam_x * 0.7, w);
+                let y = wrap(seed * 101.0 + (t * 0.5 + seed * 1.3).cos() * 16.0 - cam_y * 0.7, h);
+                let alpha = 0.2 + 0.6 * (t * 1.4 + seed * 0.9).sin().abs();
+                let color = if i % 3 == 0 { rgb(0xe0e7ff) } else { rgb(0xc4b5fd) };
+                frame.fill_rectangle(Point::new(x, y), Size::new(1.5 * scale, 1.5 * scale), Color { a: alpha, ..color });
+            }
+        }
     }
 }
 
@@ -813,6 +826,7 @@ fn draw_biome_vignette(frame: &mut Frame, biome: Biome, bounds: Size) {
         Biome::Crater => (rgb(0x120824), 0.28),
         Biome::Fungal => (rgb(0x05040a), 0.30),
         Biome::Mesa => (rgb(0x2a1008), 0.14),
+        Biome::Fey => (rgb(0x0b0b24), 0.26),
     };
     let edge = bounds.width.min(bounds.height) * 0.08;
     for step in 0..3 {
@@ -1149,6 +1163,9 @@ fn map_color(tile: Tile) -> Color {
         Tile::Glowcap => 0x2dd4bf,
         Tile::Hollow => 0x4a2e17,
         Tile::Redrock => 0xb4532a,
+        Tile::Feygrass => 0x2f5a5a,
+        Tile::Mirror => 0xc7d2fe,
+        Tile::StillPool => 0x2d6cc0,
         // From afar, a mirage looks just like a waystone, on the maps too.
         Tile::Mirage => 0x67e8f9,
         Tile::Lava => 0xea580c,
@@ -1453,6 +1470,15 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, (hi
             p.grid(&HOLLOW, HOLLOW_LEGEND);
         }
         Tile::Redrock => redrock(&mut p),
+        Tile::Feygrass => feygrass(&mut p),
+        Tile::Mirror => draw_mirror(&mut p),
+        Tile::StillPool => {
+            draw_water(&mut p);
+            // A few points of starlight in the reflection, though it's day overhead.
+            for (x, y) in [(4u32, 5u32), (10, 4), (7, 9), (11, 11)] {
+                p.rect(x, y, 1, 1, rgb(0xe0e7ff));
+            }
+        }
         Tile::Lava => draw_lava(&mut p),
         Tile::Road => draw_road(&mut p),
         Tile::Bridge => draw_bridge(&mut p),
@@ -1658,6 +1684,8 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
         Tile::Starstone => (rgb(0x2e2440), rgb(0x221a31)),
         Tile::Mycelium | Tile::Glowcap => (rgb(0x3a3448), rgb(0x2c2738)),
         Tile::Redrock => (rgb(0xb4532a), rgb(0x8f3f1f)),
+        Tile::Feygrass => (rgb(0x2f5a5a), rgb(0x234646)),
+        Tile::Mirror => (rgb(0xc7d2fe), rgb(0xa5b4fc)),
         Tile::Grass | Tile::Lawn | Tile::Flowers | Tile::FlowerBed | Tile::Fence => (rgb(0x5b9a35), rgb(0x4a8229)),
         Tile::Forest => (rgb(0x2f5d22), rgb(0x244a1a)),
         Tile::Ruins | Tile::Wall => (rgb(0x8a8580), rgb(0x6e6a65)),
@@ -1679,6 +1707,7 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
             Biome::Crater => (rgb(0x2e2440), rgb(0x221a31)),
             Biome::Fungal => (rgb(0x3a3448), rgb(0x2c2738)),
             Biome::Mesa => (rgb(0xb4532a), rgb(0x8f3f1f)),
+            Biome::Fey => (rgb(0x2f5a5a), rgb(0x234646)),
             _ => (rgb(0x5b9a35), rgb(0x4a8229)),
         },
         Tile::Mountain => match biome {
@@ -1690,6 +1719,7 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
             Biome::Crater => (rgb(0x2e2440), rgb(0x221a31)),
             Biome::Fungal => (rgb(0x3a3448), rgb(0x2c2738)),
             Biome::Mesa => (rgb(0xb4532a), rgb(0x8f3f1f)),
+            Biome::Fey => (rgb(0x2f5a5a), rgb(0x234646)),
             _ => (rgb(0x6c6660), rgb(0x4e4944)),
         },
         _ => (rgb(0x93734a), rgb(0x7d613c)),
@@ -1832,7 +1862,7 @@ fn draw_bridge(p: &mut Painter) {
 }
 
 fn draw_water(p: &mut Painter) {
-    let is_water = |t: Tile| matches!(t, Tile::Water | Tile::Bridge);
+    let is_water = |t: Tile| matches!(t, Tile::Water | Tile::Bridge | Tile::StillPool);
     let (n, s, w, e) = (
         is_water(p.neighbor(0, -1)),
         is_water(p.neighbor(0, 1)),
@@ -1885,6 +1915,7 @@ fn draw_water(p: &mut Painter) {
             Biome::Crater => rgb(0x2e2440),
             Biome::Fungal => rgb(0x3a3448),
             Biome::Mesa => rgb(0xb4532a),
+            Biome::Fey => rgb(0x2f5a5a),
             _ => rgb(0x5b9a35),
         };
         (land, rgb(0xa68b5b), rgb(0x755e3b))
@@ -2138,6 +2169,11 @@ fn draw_tree(p: &mut Painter) {
             dune(p);
             p.grid_flipped(&CACTUS, CACTUS_LEGEND, flipped);
         }
+        // Silver birches around the fey lake.
+        Biome::Fey => {
+            feygrass(p);
+            p.grid_flipped(&OAK, BIRCH_LEGEND, flipped);
+        }
         // Dead, wind-bleached scrub on the mesa.
         Biome::Mesa => {
             redrock(p);
@@ -2288,6 +2324,7 @@ fn draw_waystone(p: &mut Painter) {
             Biome::Crater => starstone(p),
             Biome::Fungal => mycelium(p),
             Biome::Mesa => redrock(p),
+            Biome::Fey => feygrass(p),
         }
     }
     // Small oval stone dais beneath the waystone.
@@ -2333,6 +2370,31 @@ fn starstone(p: &mut Painter) {
     if hash(p.pos, 93).is_multiple_of(4) {
         p.scatter(94, 1, 1, 1, rgb(0xfef3c7));
     }
+}
+
+/// Moonlit grass by the fey lake, blue-green and faintly glimmering.
+fn feygrass(p: &mut Painter) {
+    p.fill(rgb(0x2f5a5a));
+    p.scatter(101, 8, 1, 2, rgb(0x234646));
+    p.scatter(102, 4, 1, 1, rgb(0x4b8080));
+    if hash(p.pos, 103).is_multiple_of(3) {
+        p.scatter(104, 1, 1, 1, rgb(0xe0e7ff));
+    }
+}
+
+/// Flagstones of mirror glass, reflecting a starry sky that isn't there.
+fn draw_mirror(p: &mut Painter) {
+    p.fill(rgb(0x9fb0e8));
+    p.rect(0, 0, 16, 1, rgb(0x6b7bbf));
+    p.rect(0, 0, 1, 16, rgb(0x6b7bbf));
+    p.rect(8, 0, 1, 16, rgb(0x7a89c9));
+    p.rect(0, 8, 16, 1, rgb(0x7a89c9));
+    // A diagonal sheen across each pane.
+    for i in 0..5u32 {
+        p.rect(2 + i, 6 - i, 1, 1, rgb(0xe0e7ff));
+        p.rect(10 + i, 14 - i, 1, 1, rgb(0xe0e7ff));
+    }
+    p.scatter(105, 2, 1, 1, rgb(0xffffff));
 }
 
 /// The mesa's windswept red rock, streaked and cracked.
@@ -2598,6 +2660,16 @@ const SNOWY_TREE_LEGEND: Legend = &[
 
 /// The snag, burnt black with embers in its cracks.
 /// Dead scrub on the mesa, bleached by sun and wind.
+/// Silver birches: pale silver-green leaves on white bark.
+const BIRCH_LEGEND: Legend = &[
+    ('G', rgb(0xc7e3d4)), // lit leaves
+    ('g', rgb(0x8fbfab)), // leaves
+    ('d', rgb(0x5b8a79)), // shaded leaves
+    ('t', rgb(0xf1f5f9)), // white bark
+    ('T', rgb(0x94a3b8)), // bark markings
+    ('s', rgb(0x234646)), // shadow on the grass
+];
+
 const DRY_SNAG_LEGEND: Legend = &[
     ('t', rgb(0xa8916a)), // dry wood
     ('T', rgb(0x7a6748)), // shaded wood
@@ -3066,6 +3138,8 @@ mod tests {
         assert_eq!(Biome::of(Zone::StarfallCrater.map()), Biome::Crater);
         assert_eq!(Biome::of(Zone::GlowcapHollow.map()), Biome::Fungal);
         assert_eq!(Biome::of(Zone::WindscourMesa.map()), Biome::Mesa);
+        assert_eq!(Biome::of(Zone::Mirrormere.map()), Biome::Fey);
+        assert_eq!(Biome::of(Zone::Greenhollow.map()), Biome::Meadow, "one still pool doesn't make the meadow fey");
     }
 
     #[test]

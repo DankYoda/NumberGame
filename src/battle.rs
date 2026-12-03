@@ -55,6 +55,10 @@ const SPLIT_HP: f32 = 0.5;
 const SPLIT_ATTACK: f32 = 0.75;
 /// The smaller one is worth this much more XP, since the hero had to beat it twice.
 const SPLIT_XP: f32 = 1.5;
+/// A doppelganger copies this much of the hero's attack (and all of their armor).
+const MIMIC_ATTACK: f32 = 0.85;
+/// Chance a struck wisp blinks back out of reach.
+const BLINK_AWAY: f64 = 0.35;
 /// How much an evasive monster takes off a power attack's accuracy.
 pub const EVASIVE_DODGE: u32 = 35;
 /// A thunderbird's gathered lightning.
@@ -180,6 +184,15 @@ impl Battle {
             boss: None,
             defending: false,
         };
+        // A doppelganger takes on the hero's own shape: their strength, and their armor.
+        if battle.monster.has(Quirk::Mimic) {
+            let stats = hero.stats();
+            let monster = &mut battle.monster;
+            monster.attack = monster.attack.max((stats.attack as f32 * MIMIC_ATTACK).round() as u32);
+            monster.armor = monster.armor.max(stats.protection);
+            let weapon = hero.weapon.as_ref().map_or("bare fists".to_string(), |w| w.kind.to_lowercase());
+            battle.log.push(format!("The {} ripples and takes on your shape, down to a copy of your {weapon}!", monster.name));
+        }
         if Battle::reach(hero) >= START_DISTANCE {
             battle.log.push("It's still at a distance. Your bow can reach it.".to_string());
         } else {
@@ -408,6 +421,18 @@ impl Battle {
                 if landed && !self.monster.is_defeated() {
                     let chance_multiplier = if action == Action::PowerAttack { POWER_ATTACK_EFFECT_MULTIPLIER } else { 1.0 };
                     self.try_inflict(hero, chance_multiplier, rng);
+                }
+                // A struck wisp often blinks back out of reach, unless something's holding it.
+                if landed
+                    && !self.monster.is_defeated()
+                    && self.monster.has(Quirk::Blink)
+                    && self.distance == 0
+                    && self.monster.statuses.pinned == 0
+                    && !self.monster.statuses.stunned
+                    && rng.random_bool(BLINK_AWAY)
+                {
+                    self.distance = START_DISTANCE;
+                    self.log.push(format!("The {} winks out and reappears out of reach!", self.monster.name));
                 }
             }
             Action::Defend => {
@@ -1205,6 +1230,38 @@ mod tests {
             battle.monster_acts(&mut hero, &mut rng);
         }
         assert!(hero.hp < hp, "unguarded, it hurts");
+    }
+
+    #[test]
+    fn a_doppelganger_copies_your_strength_and_armor() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        for _ in 0..10 {
+            hero.gain_xp(hero.xp_to_next_level());
+        }
+        let copy = Monster::spawn(&["Doppelganger"], 0, &mut rng);
+        let (attack, armor) = (copy.attack, copy.armor);
+        let battle = Battle::new(&hero, copy, Pack::default());
+        assert!(battle.monster.attack > attack, "a strong hero makes for a strong copy");
+        assert_eq!(battle.monster.attack, (hero.stats().attack as f32 * MIMIC_ATTACK).round() as u32);
+        assert_eq!(battle.monster.armor, armor.max(hero.stats().protection));
+    }
+
+    #[test]
+    fn a_struck_wisp_often_blinks_out_of_reach() {
+        let mut rng = rand::rng();
+        let blinked = (0..300)
+            .filter(|_| {
+                let mut hero = Hero::new(&mut rng);
+                let mut battle = sturdy_battle(&mut hero);
+                battle.monster = Monster::spawn(&["Will-o'-Wisp"], 0, &mut rng);
+                battle.monster.max_hp = 10_000;
+                battle.monster.hp = 10_000;
+                battle.hero_acts(&mut hero, Action::Attack, &mut rng);
+                battle.distance > 0
+            })
+            .count();
+        assert!((50..200).contains(&blinked), "blinked away {blinked} times in 300");
     }
 
     #[test]

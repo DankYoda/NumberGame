@@ -1160,6 +1160,8 @@ pub fn monster(name: &str) -> Option<Sprite> {
         "Starspawn" => (&STARSPAWN, STARSPAWN_LEGEND),
         "Sporeling" => (&SPORELING, SPORELING_LEGEND),
         "Harpy" => (&HARPY, HARPY_LEGEND),
+        "Will-o'-Wisp" => (&WISP, WISP_LEGEND),
+        "Doppelganger" => (&DOPPELGANGER, DOPPELGANGER_LEGEND),
         "Thunderbird" => (&THUNDERBIRD, THUNDERBIRD_LEGEND),
         "Mycelid Shaman" => (&MYCELID, MYCELID_LEGEND),
         "Crater Golem" => (&CRATER_GOLEM, GOLEM_LEGEND),
@@ -1531,6 +1533,62 @@ const CROWN: Grid = [
     "................",
     "................",
     "................",
+    "................",
+];
+
+const WISP_LEGEND: Legend = &[
+    ('w', rgb(0xe0f2fe)), // pale flame edge
+    ('b', rgb(0x7dd3fc)), // flame
+    ('B', rgb(0x38bdf8)), // bright heart
+    ('k', rgb(0x1e3a8a)), // eyes
+    ('g', rgb(0xbae6fd)), // trailing sparks
+];
+
+#[rustfmt::skip]
+const WISP: Grid = [
+    "................",
+    ".......w........",
+    "......wbw.......",
+    ".....wbBbw......",
+    "....wbBBBbw.....",
+    "...wbBkBkBbw....",
+    "...wbBBBBBbw....",
+    "....wbBBBbw.....",
+    ".....wbbbw......",
+    "......wbw..g....",
+    ".......w..g.....",
+    "....g...w.......",
+    "........g.......",
+    "......g.........",
+    "................",
+    "................",
+];
+
+const DOPPELGANGER_LEGEND: Legend = &[
+    ('d', rgb(0x1e1b2e)), // shadowy head
+    ('D', rgb(0x312e4a)), // shadowy body
+    ('s', rgb(0xc7d2fe)), // mirror-silver edge
+    ('e', rgb(0xf8fafc)), // white eyes
+    ('w', rgb(0x94a3b8)), // a copy of a blade
+];
+
+#[rustfmt::skip]
+const DOPPELGANGER: Grid = [
+    "................",
+    "......ssss......",
+    ".....sdddds.....",
+    ".....dedded.....",
+    ".....sdddds.....",
+    "......sdds......",
+    "....ssDDDDss...w",
+    "...sDDDDDDDDs.w.",
+    "..sDDdDDdDDsw...",
+    "..sD.DDDDDD.sw..",
+    "....sDDDDDDs.w..",
+    "....sDDDDDDs....",
+    "....sDD..DDs....",
+    "....sDD..DDs....",
+    "...ssDs..sDss...",
     "................",
 ];
 
@@ -2572,6 +2630,8 @@ mod tests {
             ("starspawn", &STARSPAWN, STARSPAWN_LEGEND),
             ("sporeling", &SPORELING, SPORELING_LEGEND),
             ("harpy", &HARPY, HARPY_LEGEND),
+            ("wisp", &WISP, WISP_LEGEND),
+            ("doppelganger", &DOPPELGANGER, DOPPELGANGER_LEGEND),
             ("thunderbird", &THUNDERBIRD, THUNDERBIRD_LEGEND),
             ("mycelid shaman", &MYCELID, MYCELID_LEGEND),
             ("crater golem", &CRATER_GOLEM, GOLEM_LEGEND),

@@ -46,6 +46,7 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 | Burrowdeep (west of the Troll Caverns, through a tunnel) | none | safe | |
 | Fenmire Marsh (east of the Darkwood) | Marsh Leech, Bog Wraith | +90% | Elder Bog Wraith |
 | Croakwater (east of Fenmire, along the boardwalk) | none | safe | |
+| Mirrormere (hidden: see the Roost Library's old maps) | Will-o'-Wisp, Doppelganger | +100% | Grand Doppelganger |
 | Frostspine Peaks (north of Fenmire, up the boardwalk) | Yeti, Ice Wyrm | +110% | Great Yeti |
 | Quillhaven (east of the Frostspine waystone, along the road) | none | safe | |
 | Highroost (through Quillhaven's east gate) | none | safe | |
@@ -102,6 +103,10 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
   from it, and beware: a gust can throw you straight into a monster. Harpies are so quick on the wing that Power
   Attacks often miss them. Thunderbirds gather lightning for a turn, then always strike with it: Defend to
   ground it completely, or step back out of reach.
+- **Mirrormere**: a hidden fey lake. Its way in is a still pool in Greenhollow's pond, which only works as a door
+  once you've studied the old map in the Roost Library. On mirror-glass flagstones, left and right are swapped,
+  and the only way across the lake is a long mirror-glass causeway. Will-o'-Wisps blink about the shore and often
+  blink back out of reach when you hit them, and Doppelgangers fight with a copy of your own strength and armor.
 - **Ashen Wastes**: the ground burns. Every step across open ash costs 2% of your max HP (the heat never takes
   your last point). The cinder road is cool. Fire Imps burst into flame when they die, and Salamanders regrow
   what you cut off.
@@ -127,7 +132,7 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 - Each wild area has a **mini boss** standing guard somewhere far from its waystone. Mini bosses wear a crown,
   never wander or chase, and wait for you to walk up when you're ready. They're much tougher than the usual
   kind, pay far more, and stay beaten once you beat them.
-- **Starfall Crater** has no roads in or out. Beat all 11 mini bosses and its waystone wakes up, and you can
+- **Starfall Crater** has no roads in or out. Beat all 12 mini bosses and its waystone wakes up, and you can
   travel there from any lit waystone.
 - At the crater's center waits **The Crater's Heart**, the final boss. It fights in three phases, each borrowing
   tricks from monsters you've met: shells first, then songs and venom, then a burrowing, regenerating rage.
@@ -155,7 +160,7 @@ waystone, and three villagers to talk to. See `docs/friendly-npcs.md` for everyo
 - **The Roost Library** (Highroost): its bestiary has a page for every creature and crowned beast in Eldmere,
   filled in as you beat them (the Pit counts too). Pages you haven't earned show only a dark outline and where the
   creature is said to roam. Beat one once to learn how it fights and where it lives, and five times to learn its
-  full strength and moves.
+  full strength and moves. The library also keeps a few old maps, and one of them holds a secret worth studying.
 - **The Pit** (Burrowdeep): an arena. Fight wave after wave, each tougher than the last, for a purse that grows
   every wave (15 gold times the wave number, on top of the usual rewards). Your wounds carry over between waves,
   and leaving the Pit ends the run. Nobody dies in the Pit: lose a bout and you yield, hauled out with 1 HP. You

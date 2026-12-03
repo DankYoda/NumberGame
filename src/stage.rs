@@ -303,6 +303,7 @@ fn draw_backdrop(frame: &mut Frame, zone: Zone, w: f32, h: f32, ground_y: f32, t
         Zone::SunkenRuins => backdrop_sunken_ruins(frame, w, h, ground_y, t),
         Zone::GlowcapHollow => backdrop_glowcap_hollow(frame, w, h, ground_y, t),
         Zone::WindscourMesa => backdrop_windscour_mesa(frame, w, h, ground_y, t),
+        Zone::Mirrormere => backdrop_mirrormere(frame, w, h, ground_y, t),
         // No monsters roam Saltmarrow, but if a fight ever happens there, it looks like the beach around it.
         Zone::SaltglassCoast | Zone::Saltmarrow => backdrop_saltglass_coast(frame, w, h, ground_y, t),
         // Bouts in the Pit are fought underground too.
@@ -797,6 +798,35 @@ fn backdrop_starfall_crater(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t:
         let y = ground_y + 6.0 + ((i * 37) % 40) as f32;
         frame.fill_rectangle(Point::new(x, y), Size::new(2.0, 2.0), rgb(0xc4b5fd));
     }
+}
+
+fn backdrop_mirrormere(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32) {
+    // A deep night sky full of stars, and a great pale moon.
+    sky_bands(frame, w, ground_y, &[rgb(0x0b0b24), rgb(0x141638), rgb(0x1e2350), rgb(0x2a3266)]);
+    for i in 0..30 {
+        let x = ((i * 173 + 41) % 991) as f32 / 991.0 * w;
+        let y = ((i * 97 + 13) % 433) as f32 / 433.0 * (ground_y - 60.0);
+        let glow = 0.35 + 0.55 * (t * 1.7 + i as f32 * 1.1).sin().abs();
+        frame.fill_rectangle(Point::new(x, y), Size::new(2.0, 2.0), rgba(0xe0e7ff, glow));
+    }
+    let moon = Point::new(w * 0.7, ground_y * 0.3);
+    frame.fill_rectangle(Point::new(moon.x - 26.0, moon.y - 26.0), Size::new(52.0, 52.0), rgba(0xe0e7ff, 0.18));
+    frame.fill_rectangle(Point::new(moon.x - 16.0, moon.y - 16.0), Size::new(32.0, 32.0), rgb(0xf1f5f9));
+    // Silver birches at either side.
+    for &(frac, tall) in &[(0.06, 90.0), (0.14, 64.0), (0.86, 70.0), (0.94, 96.0)] {
+        let x = w * frac;
+        frame.fill_rectangle(Point::new(x, ground_y - tall), Size::new(7.0, tall), rgb(0xf1f5f9));
+        for k in 0..4 {
+            frame.fill_rectangle(Point::new(x, ground_y - tall + 12.0 + k as f32 * 16.0), Size::new(7.0, 2.0), rgb(0x64748b));
+        }
+        frame.fill_rectangle(Point::new(x - 18.0, ground_y - tall - 16.0), Size::new(44.0, 26.0), rgb(0x8fbfab));
+    }
+    // The lake, mirroring the moon.
+    frame.fill_rectangle(Point::new(0.0, ground_y), Size::new(w, h - ground_y), rgb(0x1e2a5a));
+    let ripple = (t * 1.5).sin() * 3.0;
+    frame.fill_rectangle(Point::new(moon.x - 14.0 + ripple, ground_y + 10.0), Size::new(28.0, 4.0), rgba(0xf1f5f9, 0.7));
+    frame.fill_rectangle(Point::new(moon.x - 10.0 - ripple, ground_y + 20.0), Size::new(20.0, 3.0), rgba(0xf1f5f9, 0.45));
+    frame.fill_rectangle(Point::new(moon.x - 6.0 + ripple, ground_y + 28.0), Size::new(12.0, 2.0), rgba(0xf1f5f9, 0.3));
 }
 
 fn backdrop_windscour_mesa(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32) {

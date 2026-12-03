@@ -36,7 +36,7 @@ There are **21 named friendly villagers** standing across Eldmere's **7 safe tow
 | --- | --- | --- | --- |
 | **Old Ironbeak** | Eagle | `(7, 6)` | Keeps watch from the summit. Explains that each wild land has a crowned mini boss, and that beating them all wakes a distant waystone. |
 | **Kess** | Falcon | `(18, 8)` | Carries the post between towns. Tips on sprinting and on shaking off chasers by reaching a road. |
-| **Hollis** | Snowy Owl | `(15, 6)` | Keeps the Roost Library's bestiary (also greets you inside). Explains how pages fill in as you beat creatures. |
+| **Hollis** | Snowy Owl | `(15, 6)` | Keeps the Roost Library's bestiary (also greets you inside). Explains how pages fill in as you beat creatures, and hints at the old map of Greenhollow that leads to Mirrormere. |
 
 ### Croakwater
 

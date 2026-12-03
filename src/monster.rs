@@ -77,6 +77,10 @@ pub enum Quirk {
     Evasive,
     /// Sometimes gathers lightning for a turn, then strikes with it the next.
     Charging,
+    /// Blinks out of reach when struck, and across the map when it wanders.
+    Blink,
+    /// Takes on the hero's own strength and armor when the fight begins.
+    Mimic,
 }
 
 impl Quirk {
@@ -100,6 +104,8 @@ impl Quirk {
             Quirk::Hex => "Hexer: its hits weaken your blows unless you Defend",
             Quirk::Evasive => "Evasive: Power Attacks often miss it",
             Quirk::Charging => "Stormcaller: gathers lightning, then strikes. Defend to ground it",
+            Quirk::Blink => "Flickering: often blinks out of reach when struck",
+            Quirk::Mimic => "Mirror-born: fights with a copy of your own strength and armor",
         }
     }
 }
@@ -150,7 +156,7 @@ pub fn bestiary() -> &'static [Template] {
     &BESTIARY
 }
 
-const BESTIARY: [Template; 22] = [
+const BESTIARY: [Template; 24] = [
     Template { name: "Goblin", hp: 30, attack: 7, armor: 0.0, speed: 12, xp: 10, gold: 12, attack_name: "Stab", heavy_name: "Frenzied Stab", quirk: Quirk::Thief },
     Template { name: "Skeleton", hp: 36, attack: 8, armor: 2.0, speed: 9, xp: 12, gold: 8, attack_name: "Rusty Slash", heavy_name: "Bone Crush", quirk: Quirk::Brittle },
     Template { name: "Dire Wolf", hp: 32, attack: 9, armor: 0.0, speed: 18, xp: 15, gold: 10, attack_name: "Bite", heavy_name: "Savage Maul", quirk: Quirk::Pouncer },
@@ -162,6 +168,8 @@ const BESTIARY: [Template; 22] = [
     Template { name: "Bog Wraith", hp: 34, attack: 11, armor: 0.0, speed: 14, xp: 28, gold: 18, attack_name: "Chill Touch", heavy_name: "Drowning Wail", quirk: Quirk::Ethereal },
     Template { name: "Harpy", hp: 50, attack: 14, armor: 1.0, speed: 17, xp: 42, gold: 32, attack_name: "Talon Rake", heavy_name: "Dive", quirk: Quirk::Evasive },
     Template { name: "Thunderbird", hp: 72, attack: 15, armor: 2.0, speed: 11, xp: 48, gold: 36, attack_name: "Peck", heavy_name: "Wing Buffet", quirk: Quirk::Charging },
+    Template { name: "Will-o'-Wisp", hp: 44, attack: 12, armor: 0.0, speed: 18, xp: 34, gold: 26, attack_name: "Flicker Burn", heavy_name: "Wisp Flare", quirk: Quirk::Blink },
+    Template { name: "Doppelganger", hp: 60, attack: 12, armor: 2.0, speed: 12, xp: 40, gold: 30, attack_name: "Mirror Strike", heavy_name: "Mirror Flurry", quirk: Quirk::Mimic },
     Template { name: "Yeti", hp: 70, attack: 13, armor: 2.0, speed: 9, xp: 40, gold: 30, attack_name: "Maul", heavy_name: "Avalanche Slam", quirk: Quirk::Berserker },
     Template { name: "Ice Wyrm", hp: 56, attack: 14, armor: 5.0, speed: 11, xp: 45, gold: 34, attack_name: "Frost Bite", heavy_name: "Frost Breath", quirk: Quirk::Frostscaled },
     Template { name: "Fire Imp", hp: 48, attack: 16, armor: 1.0, speed: 16, xp: 50, gold: 40, attack_name: "Firebolt", heavy_name: "Inferno Burst", quirk: Quirk::Volatile },
