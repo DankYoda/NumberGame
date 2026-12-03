@@ -249,13 +249,15 @@ impl ZoneMap {
         self.positions().find(|&pos| self.tile(pos) == tile)
     }
 
-    /// The top-left tile on screen when the hero stands at `hero`: they're kept in the middle, but
-    /// the view stops scrolling at the edges of the map.
-    pub fn view_corner(&self, hero: Pos) -> Pos {
-        Pos {
-            x: (hero.x - VIEW_COLS / 2).clamp(0, (self.width - VIEW_COLS).max(0)),
-            y: (hero.y - VIEW_ROWS / 2).clamp(0, (self.height - VIEW_ROWS).max(0)),
-        }
+    /// The map position of the top-left corner of the screen, in fractional tiles, when the hero is at
+    /// (`x`, `y`) and the screen is `view` tiles across and down. The hero is kept in the middle, but the
+    /// view stops scrolling at the edges of the map; a map smaller than the screen sits in its middle.
+    pub fn view_corner(&self, (x, y): (f32, f32), view: (f32, f32)) -> (f32, f32) {
+        let follow = |at: f32, view: f32, size: i32| {
+            let size = size as f32;
+            if size <= view { (size - view) / 2.0 } else { (at + 0.5 - view / 2.0).clamp(0.0, size - view) }
+        };
+        (follow(x, view.0, self.width), follow(y, view.1, self.height))
     }
 }
 
@@ -644,6 +646,8 @@ pub struct World {
     lit: [bool; Zone::ALL.len()],
     /// For each zone (by [`Zone::index`]), which of its tiles have been on screen.
     explored: Vec<Vec<bool>>,
+    /// How many tiles fit on screen, across and down. Exploring reveals everything in view.
+    view: (f32, f32),
     steps: u32,
 }
 
@@ -668,6 +672,7 @@ impl World {
             npcs,
             lit: Default::default(),
             explored,
+            view: (VIEW_COLS as f32, VIEW_ROWS as f32),
             steps: 0,
         };
         world.populate(rng);
@@ -832,13 +837,25 @@ impl World {
         self.look_around();
     }
 
-    /// Remembers every tile that's on screen.
+    /// How many tiles fit on screen, across and down.
+    pub fn view(&self) -> (f32, f32) {
+        self.view
+    }
+
+    /// Changes how many tiles fit on screen (when the window changes size), and explores what's newly in view.
+    pub fn set_view(&mut self, view: (f32, f32)) {
+        self.view = view;
+        self.look_around();
+    }
+
+    /// Remembers every tile that's on screen, even partly.
     fn look_around(&mut self) {
         let map = self.map();
-        let corner = map.view_corner(self.hero);
+        let (left, top) = map.view_corner((self.hero.x as f32, self.hero.y as f32), self.view);
+        let (right, bottom) = ((left + self.view.0).ceil() as i32, (top + self.view.1).ceil() as i32);
         let explored = &mut self.explored[self.zone.index()];
-        for y in corner.y..(corner.y + VIEW_ROWS).min(map.height) {
-            for x in corner.x..(corner.x + VIEW_COLS).min(map.width) {
+        for y in (top.floor() as i32).max(0)..bottom.min(map.height) {
+            for x in (left.floor() as i32).max(0)..right.min(map.width) {
                 explored[map.index(Pos { x, y })] = true;
             }
         }
@@ -1102,6 +1119,19 @@ mod tests {
         world.step(Dir::Up, &mut rng);
         world.step(Dir::Down, &mut rng);
         assert!(seen(&world, far_corner));
+    }
+
+    #[test]
+    fn a_bigger_screen_explores_more() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        let explored = |world: &World| world.explored(Zone::Bramblewick).iter().filter(|&&seen| seen).count();
+        let before = explored(&world);
+        world.set_view((VIEW_COLS as f32 + 4.5, VIEW_ROWS as f32 + 3.0));
+        assert!(explored(&world) > before);
+        // A screen bigger than the whole village shows all of it.
+        world.set_view((100.0, 100.0));
+        assert_eq!(explored(&world), Zone::Bramblewick.map().tiles.len());
     }
 
     #[test]

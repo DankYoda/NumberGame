@@ -1,7 +1,7 @@
 use iced::widget::{button, column, container, progress_bar, row, scrollable, space, text, Column};
 use iced::time::{self, Duration, Instant};
 use iced::keyboard::{self, key::Named, Key};
-use iced::widget::{opaque, stack};
+use iced::widget::{opaque, responsive, sensor, stack};
 use iced::{Center, Color, Element, Fill, Subscription, Theme};
 
 use crate::battle::{
@@ -15,7 +15,7 @@ use crate::popups::Popups;
 use crate::shop::{sell_price, Supply, MAX_CARRY, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
 use crate::sprites;
 use crate::stage::BattleStage;
-use crate::tiles::{MapView, Minimap, WorldMap};
+use crate::tiles::{tiles_in_view, visible_tiles, MapView, Minimap, WorldMap};
 use crate::walk::Walk;
 use crate::world::{Building, Dir, Event, World, Zone};
 
@@ -54,6 +54,8 @@ pub enum Message {
     Sell(usize),
     Buy(Supply),
     NewGame,
+    /// The map on screen appeared or changed size.
+    MapResized(iced::Size),
     /// Animation clock, only running while hit flashes, damage numbers or a step on the map are showing.
     Tick(Instant),
 }
@@ -212,7 +214,12 @@ impl Game {
                 self.hero.sell_from_bag(index);
             }
             Message::Buy(supply) => self.hero.buy(supply),
-            Message::NewGame => *self = Game::default(),
+            Message::NewGame => {
+                let view = self.world.view();
+                *self = Game::default();
+                self.world.set_view(view);
+            }
+            Message::MapResized(size) => self.world.set_view(tiles_in_view(size)),
             Message::Tick(now) => {
                 self.now = now;
                 self.popups.tick(now);
@@ -421,7 +428,7 @@ fn overlay<'a>(menu: Element<'a, Message>, max_width: f32) -> Element<'a, Messag
     opaque(scrim)
 }
 
-fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String], walk: &Walk, now: Instant) -> Element<'a, Message> {
+fn world_view<'a>(hero: &'a Hero, world: &'a World, log: &'a [String], walk: &'a Walk, now: Instant) -> Element<'a, Message> {
     let danger: Element<'_, Message> = match world.wilds() {
         Some(zone) => {
             let color = match zone.danger() {
@@ -460,14 +467,22 @@ fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String], walk: &Walk,
     .spacing(4)
     .align_x(iced::Right);
 
-    let minimap = container(Minimap::new(world).view()).padding(4).style(hud_box);
+    // The minimap outlines what's on screen, which depends on how big the map is drawn, so it's built once that's known.
+    // Layers of a stack are given the map's size.
+    let minimap = responsive(move |size| {
+        let visible = visible_tiles(world.map(), walk.hero(world, now), size);
+        let minimap = container(Minimap::new(world, visible).view()).padding(4).style(hud_box);
+        container(minimap).padding(8).width(Fill).align_right(Fill).into()
+    });
     // The place name sits in the bottom-left corner of the map and the hero's level, HP, gold and XP in the bottom-right.
     let map = stack![
         MapView::gliding(world, sprites::hero_facing(hero, world.facing), walk.hero(world, now), walk.roamers(world, now)).view(),
-        container(minimap).padding(8).width(Fill).align_right(Fill),
+        minimap,
         container(container(place).padding([6, 10]).style(hud_box)).padding(8).width(Fill).height(Fill).align_left(Fill).align_bottom(Fill),
         container(container(vitals).padding([6, 10]).style(hud_box)).padding(8).width(Fill).height(Fill).align_right(Fill).align_bottom(Fill),
     ];
+    // Exploring reveals whatever's on screen, so the world needs to know how much fits.
+    let map = sensor(map).on_show(Message::MapResized).on_resize(Message::MapResized);
 
     let lines = log.iter().rev().take(WORLD_LOG_LINES_SHOWN).rev().map(|line| text(line).size(13).into());
     let log = container(Column::with_children(lines).spacing(2)).padding(10).width(Fill).style(container::bordered_box);

@@ -12,7 +12,7 @@ use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
 use crate::png;
 use crate::sprites::{self, rgb, Grid, Legend, Sprite, Surface, SIZE, TRANSPARENT};
 use crate::walk::Glide;
-use crate::world::{Pos, Tile, World, Zone, ZoneMap, VIEW_COLS, VIEW_ROWS};
+use crate::world::{Pos, Tile, World, Zone, ZoneMap};
 /// Screen pixels per tile pixel.
 pub const TILE_SCALE: f32 = 3.0;
 
@@ -85,16 +85,20 @@ impl MapView {
         container(Canvas::new(self).width(Length::Fill).height(Length::Fill)).clip(true).into()
     }
 
-    /// Map position of the view's top-left corner, in fractional tiles, for a view `size` screen pixels across.
-    /// The camera keeps the hero centered but stops at the edges of the zone; a zone smaller than the view sits in its middle.
-    fn camera(&self, size: Size) -> (f32, f32) {
-        let tile = SIZE as f32 * TILE_SCALE;
-        let follow = |at: f32, view: f32, map: i32| {
-            let map = map as f32;
-            if map <= view { (map - view) / 2.0 } else { (at + 0.5 - view / 2.0).clamp(0.0, map - view) }
-        };
-        (follow(self.hero.0.x, size.width / tile, self.map.width), follow(self.hero.0.y, size.height / tile, self.map.height))
-    }
+}
+
+/// How many tiles fit across and down a map view `size` screen pixels across.
+pub fn tiles_in_view(size: Size) -> (f32, f32) {
+    let tile = SIZE as f32 * TILE_SCALE;
+    (size.width / tile, size.height / tile)
+}
+
+/// The part of `map` on screen, in fractional tiles, when a view `size` screen pixels across follows the hero at `hero`.
+/// See [`ZoneMap::view_corner`].
+pub fn visible_tiles(map: &ZoneMap, hero: Glide, size: Size) -> Rectangle {
+    let (cols, rows) = tiles_in_view(size);
+    let (x, y) = map.view_corner((hero.x, hero.y), (cols, rows));
+    Rectangle { x, y, width: cols, height: rows }
 }
 
 /// Screen position of a (possibly fractional) map position's top-left corner, snapped to whole
@@ -110,7 +114,8 @@ impl<Message> canvas::Program<Message> for MapView {
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
         frame.fill_rectangle(Point::ORIGIN, bounds.size(), UNEXPLORED);
-        let camera = self.camera(bounds.size());
+        let visible = visible_tiles(self.map, self.hero.0, bounds.size());
+        let camera = (visible.x, visible.y);
         let tile = SIZE as f32 * TILE_SCALE;
         let (left, top) = (camera.0.floor() as i32, camera.1.floor() as i32);
         let (right, bottom) = ((camera.0 + bounds.width / tile).ceil() as i32, (camera.1 + bounds.height / tile).ceil() as i32);
@@ -159,14 +164,14 @@ const GLOW: Color = rgb(0x67e8f9);
 pub struct Minimap {
     map: &'static ZoneMap,
     explored: Vec<bool>,
-    corner: Pos,
+    /// The part of the zone on screen, in fractional tiles, from [`visible_tiles`].
+    visible: Rectangle,
     hero: Pos,
 }
 
 impl Minimap {
-    pub fn new(world: &World) -> Self {
-        let map = world.map();
-        Minimap { map, explored: world.explored(world.zone).to_vec(), corner: map.view_corner(world.hero), hero: world.hero }
+    pub fn new(world: &World, visible: Rectangle) -> Self {
+        Minimap { map: world.map(), explored: world.explored(world.zone).to_vec(), visible, hero: world.hero }
     }
 
     pub fn view<'a, Message: 'a>(self) -> Element<'a, Message> {
@@ -186,9 +191,12 @@ impl<Message> canvas::Program<Message> for Minimap {
             let color = if self.explored[self.map.index(pos)] { map_color(self.map.tile(pos)) } else { UNEXPLORED };
             frame.fill_rectangle(at(pos), Size::new(t, t), color);
         }
-        let view = Size::new(VIEW_COLS as f32 * t, VIEW_ROWS as f32 * t);
-        let corner = at(self.corner);
-        frame.stroke_rectangle(Point::new(corner.x + 0.5, corner.y + 0.5), Size::new(view.width - 1.0, view.height - 1.0), canvas::Stroke::default().with_color(Color { a: 0.6, ..Color::WHITE }).with_width(1.0));
+        // Outline what's on screen, trimmed to the zone (and snapped to whole pixels so the line stays crisp).
+        let v = self.visible;
+        let (left, top) = ((v.x.max(0.0) * t).round(), (v.y.max(0.0) * t).round());
+        let right = ((v.x + v.width).min(self.map.width as f32) * t).round();
+        let bottom = ((v.y + v.height).min(self.map.height as f32) * t).round();
+        frame.stroke_rectangle(Point::new(left + 0.5, top + 0.5), Size::new(right - left - 1.0, bottom - top - 1.0), canvas::Stroke::default().with_color(Color { a: 0.6, ..Color::WHITE }).with_width(1.0));
         hero_marker(&mut frame, at(self.hero), t);
         vec![frame.into_geometry()]
     }
@@ -1741,13 +1749,18 @@ mod tests {
     }
 
     #[test]
-    fn the_view_stays_on_the_map() {
+    fn the_drawn_view_stays_on_the_map_or_centers_a_small_zone() {
+        let tile = SIZE as f32 * TILE_SCALE;
         for zone in Zone::ALL {
             let map = zone.map();
-            for hero in [Pos { x: 1, y: 1 }, Pos { x: map.width - 2, y: map.height - 2 }] {
-                let corner = map.view_corner(hero);
-                assert!(corner.x >= 0 && corner.x + VIEW_COLS <= map.width, "{}", zone.name());
-                assert!(corner.y >= 0 && corner.y + VIEW_ROWS <= map.height, "{}", zone.name());
+            let (w, h) = (map.width as f32, map.height as f32);
+            for hero in [Glide::at(Pos { x: 0, y: 0 }), Glide::at(Pos { x: map.width - 1, y: map.height - 1 })] {
+                // Smaller than the zone: the view never shows past its edges.
+                let v = visible_tiles(map, hero, Size::new(10.0 * tile, 8.0 * tile));
+                assert!(v.x >= 0.0 && v.x + v.width <= w && v.y >= 0.0 && v.y + v.height <= h, "{}", zone.name());
+                // Bigger than the zone: it sits in the middle.
+                let v = visible_tiles(map, hero, Size::new((w + 4.0) * tile, (h + 6.0) * tile));
+                assert_eq!((v.x, v.y), (-2.0, -3.0), "{}", zone.name());
             }
         }
     }
