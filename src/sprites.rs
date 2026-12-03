@@ -1009,6 +1009,9 @@ pub fn villager(villager: Villager) -> Sprite {
         Villager::Badger => (&BADGER, BADGER_LEGEND),
         Villager::Hare => (&HARE, HARE_LEGEND),
         Villager::Owl => (&OWL, OWL_LEGEND),
+        Villager::Toad => (&TOAD, TOAD_LEGEND),
+        Villager::Frog => (&FROG, FROG_LEGEND),
+        Villager::Turtle => (&TURTLE, TURTLE_LEGEND),
     };
     Sprite::blank().paint(grid, legend, Color::BLACK)
 }
@@ -1101,6 +1104,97 @@ const OWL: Grid = [
     "................",
 ];
 
+const TOAD_LEGEND: Legend = &[
+    ('b', rgb(0x8a7a3e)), // warty olive skin
+    ('w', rgb(0x5f5428)), // warts and feet
+    ('m', rgb(0x3f3517)), // wide mouth
+    ('o', rgb(0xd97706)), // golden eye
+    ('k', rgb(0x111111)), // pupil
+    ('y', rgb(0xe3d6a3)), // pale belly
+    ('s', rgb(0x7e4a8c)), // knitted shawl
+];
+
+#[rustfmt::skip]
+const TOAD: Grid = [
+    "................",
+    "................",
+    "....bbb..bbb....",
+    "...bokbbbbokb...",
+    "..bbbbbbbbbbbb..",
+    "..bwbbbbbbbbwb..",
+    "..bmmmmmmmmmmb..",
+    "...bbbbbbbbbb...",
+    "..ssssssssssss..",
+    ".ssssyyyyyyssss.",
+    ".bss.yyyyyy.ssb.",
+    "..b.yyyyyyyy.b..",
+    "...byyyyyyyyb...",
+    "...bbbbbbbbbb...",
+    "..wbbb....bbbw..",
+    "..www......www..",
+];
+
+const FROG_LEGEND: Legend = &[
+    ('g', rgb(0x5a9e3a)), // green skin
+    ('d', rgb(0x3b6e26)), // mouth and feet
+    ('y', rgb(0xd9e8a0)), // pale belly
+    ('w', rgb(0xf5f5f4)), // eye white
+    ('k', rgb(0x111111)), // pupil
+    ('h', rgb(0xe0c068)), // straw hat
+    ('r', rgb(0xb91c1c)), // hat band
+];
+
+#[rustfmt::skip]
+const FROG: Grid = [
+    "................",
+    "....hhhhhhhh....",
+    "...hrrrrrrrrh...",
+    ".hhhhhhhhhhhhhh.",
+    "...gwwggggwwg...",
+    "..ggwkggggkwgg..",
+    "..gggggggggggg..",
+    "..gddddddddddg..",
+    "...gggggggggg...",
+    "....gyyyyyyg....",
+    "...ggyyyyyygg...",
+    "..gg.yyyyyy.gg..",
+    "..d..yyyyyy..d..",
+    "....ggyyyygg....",
+    "...dddg..gddd...",
+    "..dddd....dddd..",
+];
+
+const TURTLE_LEGEND: Legend = &[
+    ('g', rgb(0x7fa65a)), // skin
+    ('d', rgb(0x4e6b34)), // mouth
+    ('k', rgb(0x111111)), // eye
+    ('s', rgb(0x6b4f2a)), // shell
+    ('l', rgb(0x9c7a44)), // shell ridges
+    ('y', rgb(0xd8c98a)), // belly plate
+    ('m', rgb(0x4f7d2a)), // moss on the shell
+    ('t', rgb(0x8b6b3f)), // punting pole
+];
+
+#[rustfmt::skip]
+const TURTLE: Grid = [
+    "................",
+    "......gggg......",
+    ".....gggggg.....",
+    ".....gkggkg....t",
+    ".....gggggg....t",
+    "......gddg.....t",
+    "...mmmssssmmm..t",
+    "..slssyyyysslsgt",
+    ".sslsyyyyyyslsgt",
+    ".gslsyyyyyyslg.t",
+    ".g.lsyyyyyysl..t",
+    "...slsyyyysls..t",
+    "....sssssssss..t",
+    "....gg....gg...t",
+    "...ggg....ggg..t",
+    "...............t",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1141,6 +1235,9 @@ mod tests {
             ("badger", &BADGER, BADGER_LEGEND),
             ("hare", &HARE, HARE_LEGEND),
             ("owl", &OWL, OWL_LEGEND),
+            ("toad", &TOAD, TOAD_LEGEND),
+            ("frog", &FROG, FROG_LEGEND),
+            ("turtle", &TURTLE, TURTLE_LEGEND),
         ]
     }
 

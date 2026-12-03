@@ -1719,6 +1719,8 @@ const WAYSTONE: Grid = [
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::walk::Glide;
+    use crate::world::{VIEW_COLS, VIEW_ROWS};
 
     #[test]
     fn tile_grids_are_16_by_16_and_fully_colored() {
@@ -1745,6 +1747,23 @@ mod tests {
     }
 
     #[test]
+    fn the_drawn_view_stays_on_the_map_or_centers_a_small_zone() {
+        let tile = SIZE as f32 * TILE_SCALE;
+        for zone in Zone::ALL {
+            let map = zone.map();
+            let (w, h) = (map.width as f32, map.height as f32);
+            for hero in [Glide::at(Pos { x: 0, y: 0 }), Glide::at(Pos { x: map.width - 1, y: map.height - 1 })] {
+                // Smaller than the zone: the view never shows past its edges.
+                let v = visible_tiles(map, hero, Size::new(10.0 * tile, 8.0 * tile));
+                assert!(v.x >= 0.0 && v.x + v.width <= w && v.y >= 0.0 && v.y + v.height <= h, "{}", zone.name());
+                // Bigger than the zone: it sits in the middle.
+                let v = visible_tiles(map, hero, Size::new((w + 4.0) * tile, (h + 6.0) * tile));
+                assert_eq!((v.x, v.y), (-2.0, -3.0), "{}", zone.name());
+            }
+        }
+    }
+
+    #[test]
     fn the_world_map_fits_whatever_room_it_gets() {
         let (cols, rows) = Zone::world_size();
         for room in [Size::new(620.0, 640.0), Size::new(900.0, 700.0), Size::new(2000.0, 1400.0)] {
@@ -1763,6 +1782,7 @@ mod tests {
         assert_eq!(Biome::of(Zone::SunkenRuins.map()), Biome::Ruins);
         assert_eq!(Biome::of(Zone::TrollCaverns.map()), Biome::Cavern);
         assert_eq!(Biome::of(Zone::FenmireMarsh.map()), Biome::Marsh);
+        assert_eq!(Biome::of(Zone::Croakwater.map()), Biome::Marsh);
         assert_eq!(Biome::of(Zone::FrostspinePeaks.map()), Biome::Snow);
         assert_eq!(Biome::of(Zone::AshenWastes.map()), Biome::Ash);
     }

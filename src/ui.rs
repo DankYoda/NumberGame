@@ -250,6 +250,7 @@ impl Game {
             Event::Arrived(zone) => {
                 let line = match zone {
                     Zone::Bramblewick => "You're back in Bramblewick.".to_string(),
+                    Zone::Croakwater => "You reach Croakwater, a town of stilt-houses above the bog. Frogs peer at you from every porch.".to_string(),
                     _ => format!("You enter {}. {}.", zone.name(), zone.danger_label()),
                 };
                 self.world_log.push(line);
@@ -314,8 +315,8 @@ impl Game {
         // Menus opened from the world (the bag, the inn, the shop, the world map) float over it rather than replacing it.
         let menu = match &self.screen {
             Screen::Bag => Some((bag_view(&self.hero, self.wins), MENU_WIDTH)),
-            Screen::Inside(Building::Inn) => Some((inn_view(&self.hero, self.wins), MENU_WIDTH)),
-            Screen::Inside(Building::Shop) => Some((shop_view(&self.hero), MENU_WIDTH)),
+            Screen::Inside(Building::Inn) => Some((inn_view(self.world.zone, &self.hero, self.wins), MENU_WIDTH)),
+            Screen::Inside(Building::Shop) => Some((shop_view(self.world.zone, &self.hero), MENU_WIDTH)),
             Screen::Map { travel, cursor } => Some((map_view(&self.world, *travel, *cursor), MAP_MENU_WIDTH)),
             _ => None,
         };
@@ -524,9 +525,9 @@ fn map_view<'a>(world: &World, travel: bool, cursor: usize) -> Element<'a, Messa
 // ============================================================================
 
 /// Title, gold, and a way back out.
-fn building_header<'a>(building: Building, hero: &Hero) -> Element<'a, Message> {
+fn building_header<'a>(building: Building, zone: Zone, hero: &Hero) -> Element<'a, Message> {
     row![
-        text(building.name()).size(30),
+        text(building.name(zone)).size(30),
         space::horizontal(),
         gold_text(hero.gold, 16),
         button(text("Leave (Esc)").size(18)).padding([10, 24]).on_press(Message::Leave),
@@ -536,14 +537,10 @@ fn building_header<'a>(building: Building, hero: &Hero) -> Element<'a, Message> 
     .into()
 }
 
-fn inn_view<'a>(hero: &'a Hero, wins: u32) -> Element<'a, Message> {
+fn inn_view<'a>(zone: Zone, hero: &'a Hero, wins: u32) -> Element<'a, Message> {
     let page = column![
-        building_header(Building::Inn, hero),
-        text(
-            "Mother Brisk sets down a bowl of stew and shoos you up to a feather bed. \
-             You sleep like a stone and wake fully healed.",
-        )
-        .size(14),
+        building_header(Building::Inn, zone, hero),
+        text(Building::Inn.welcome(zone)).size(14),
         hero_panel(hero, wins),
         equipped_panel(hero),
         bag_panel(hero, BagMode::Equip),
@@ -552,11 +549,10 @@ fn inn_view<'a>(hero: &'a Hero, wins: u32) -> Element<'a, Message> {
     scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
 }
 
-fn shop_view<'a>(hero: &'a Hero) -> Element<'a, Message> {
+fn shop_view<'a>(zone: Zone, hero: &'a Hero) -> Element<'a, Message> {
     let page = column![
-        building_header(Building::Shop, hero),
-        text("Copper pots hang from every beam. A squirrel in spectacles peers at you over the counter. \"Buying or selling?\"")
-            .size(14),
+        building_header(Building::Shop, zone, hero),
+        text(Building::Shop.welcome(zone)).size(14),
         supplies_panel(hero),
         bag_panel(hero, BagMode::Sell),
     ]

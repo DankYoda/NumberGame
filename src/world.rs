@@ -274,19 +274,22 @@ pub enum Zone {
     SunkenRuins,
     TrollCaverns,
     FenmireMarsh,
+    /// A town of frogs on stilts, east of the marsh.
+    Croakwater,
     FrostspinePeaks,
     AshenWastes,
 }
 
 impl Zone {
     /// Roughly in the order the hero should take them on.
-    pub const ALL: [Zone; 8] = [
+    pub const ALL: [Zone; 9] = [
         Zone::Bramblewick,
         Zone::Greenhollow,
         Zone::Darkwood,
         Zone::SunkenRuins,
         Zone::TrollCaverns,
         Zone::FenmireMarsh,
+        Zone::Croakwater,
         Zone::FrostspinePeaks,
         Zone::AshenWastes,
     ];
@@ -303,6 +306,7 @@ impl Zone {
             Zone::SunkenRuins => "Sunken Ruins",
             Zone::TrollCaverns => "Troll Caverns",
             Zone::FenmireMarsh => "Fenmire Marsh",
+            Zone::Croakwater => "Croakwater",
             Zone::FrostspinePeaks => "Frostspine Peaks",
             Zone::AshenWastes => "Ashen Wastes",
         }
@@ -333,6 +337,7 @@ impl Zone {
             Zone::SunkenRuins => zone_file!("sunken-ruins.txt"),
             Zone::TrollCaverns => zone_file!("troll-caverns.txt"),
             Zone::FenmireMarsh => zone_file!("fenmire-marsh.txt"),
+            Zone::Croakwater => zone_file!("croakwater.txt"),
             Zone::FrostspinePeaks => zone_file!("frostspine-peaks.txt"),
             Zone::AshenWastes => zone_file!("ashen-wastes.txt"),
         }
@@ -348,6 +353,7 @@ impl Zone {
             Zone::SunkenRuins => (36, 42),
             Zone::TrollCaverns => (39, 2),
             Zone::FenmireMarsh => (70, 20),
+            Zone::Croakwater => (104, 20),
             Zone::FrostspinePeaks => (75, 1),
             Zone::AshenWastes => (75, 43),
         };
@@ -376,9 +382,13 @@ impl Zone {
         ];
         const SUNKEN_RUINS: &[Exit] = &[exit(15, 0, Zone::Darkwood, 15, 19), exit(0, 10, Zone::Greenhollow, 33, 11)];
         const TROLL_CAVERNS: &[Exit] = &[exit(12, 15, Zone::Darkwood, 15, 0)];
-        const FENMIRE_MARSH: &[Exit] = &[exit(0, 10, Zone::Darkwood, 29, 10), exit(22, 0, Zone::FrostspinePeaks, 17, 17),
+        const FENMIRE_MARSH: &[Exit] = &[
+            exit(0, 10, Zone::Darkwood, 29, 10),
+            exit(22, 0, Zone::FrostspinePeaks, 17, 17),
             exit(31, 21, Zone::AshenWastes, 26, 0),
+            exit(33, 12, Zone::Croakwater, 0, 12),
         ];
+        const CROAKWATER: &[Exit] = &[exit(0, 12, Zone::FenmireMarsh, 33, 12)];
         const FROSTSPINE_PEAKS: &[Exit] = &[exit(17, 17, Zone::FenmireMarsh, 22, 0)];
         const ASHEN_WASTES: &[Exit] = &[exit(26, 0, Zone::FenmireMarsh, 31, 21)];
         match self {
@@ -388,6 +398,7 @@ impl Zone {
             Zone::SunkenRuins => SUNKEN_RUINS,
             Zone::TrollCaverns => TROLL_CAVERNS,
             Zone::FenmireMarsh => FENMIRE_MARSH,
+            Zone::Croakwater => CROAKWATER,
             Zone::FrostspinePeaks => FROSTSPINE_PEAKS,
             Zone::AshenWastes => ASHEN_WASTES,
         }
@@ -414,7 +425,7 @@ impl Zone {
     /// Monsters here are 10% tougher per point.
     pub fn danger(self) -> u32 {
         match self {
-            Zone::Bramblewick | Zone::Greenhollow => 0,
+            Zone::Bramblewick | Zone::Croakwater | Zone::Greenhollow => 0,
             Zone::Darkwood => 2,
             Zone::SunkenRuins => 4,
             Zone::TrollCaverns => 7,
@@ -426,7 +437,7 @@ impl Zone {
 
     pub fn danger_label(self) -> &'static str {
         match self {
-            Zone::Bramblewick => "Safe",
+            Zone::Bramblewick | Zone::Croakwater => "Safe",
             Zone::Greenhollow => "Danger: low",
             Zone::Darkwood => "Danger: moderate",
             Zone::SunkenRuins => "Danger: high",
@@ -440,7 +451,7 @@ impl Zone {
     /// Bestiary names of the monsters that live here.
     pub fn monsters(self) -> &'static [&'static str] {
         match self {
-            Zone::Bramblewick => &[],
+            Zone::Bramblewick | Zone::Croakwater => &[],
             Zone::Greenhollow => &["Goblin", "Skeleton"],
             Zone::Darkwood => &["Dire Wolf", "Goblin"],
             Zone::SunkenRuins => &["Skeleton", "Orc Brute"],
@@ -463,7 +474,7 @@ impl Zone {
     /// How many monsters roam here at once.
     fn population(self) -> usize {
         match self {
-            Zone::Bramblewick => 0,
+            Zone::Bramblewick | Zone::Croakwater => 0,
             Zone::Greenhollow => 6,
             Zone::Darkwood => 6,
             Zone::SunkenRuins => 6,
@@ -475,33 +486,63 @@ impl Zone {
     }
 }
 
-/// A place in the village you can go into.
+/// A place in a town you can go into. Every town has one of each, under its own name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Building {
-    /// The Sleeping Stag: rest and change gear.
+    /// Rest and change gear.
     Inn,
-    /// The Copper Kettle: buy supplies and sell gear.
+    /// Buy supplies and sell gear.
     Shop,
 }
 
 impl Building {
-    pub fn name(self) -> &'static str {
-        match self {
-            Building::Inn => "The Sleeping Stag",
-            Building::Shop => "The Copper Kettle",
+    /// What it's called in `zone`.
+    pub fn name(self, zone: Zone) -> &'static str {
+        match (self, zone) {
+            (Building::Inn, Zone::Croakwater) => "The Drowsy Lily",
+            (Building::Shop, Zone::Croakwater) => "The Reed Basket",
+            (Building::Inn, _) => "The Sleeping Stag",
+            (Building::Shop, _) => "The Copper Kettle",
+        }
+    }
+
+    /// What greets the hero as they walk in.
+    pub fn welcome(self, zone: Zone) -> &'static str {
+        match (self, zone) {
+            (Building::Inn, Zone::Croakwater) => {
+                "Granny Murk ladles out a bowl of reed-root soup and points you to a hammock strung between two posts. \
+                 The whole inn rocks gently on its stilts. You sleep like a stone and wake fully healed."
+            }
+            (Building::Shop, Zone::Croakwater) => {
+                "Baskets of every size hang from the rafters. A bullfrog with a pencil behind one ear looks up from his ledger. \
+                 \"Mind the floor, it's damp. Buying or selling?\""
+            }
+            (Building::Inn, _) => {
+                "Mother Brisk sets down a bowl of stew and shoos you up to a feather bed. \
+                 You sleep like a stone and wake fully healed."
+            }
+            (Building::Shop, _) => {
+                "Copper pots hang from every beam. A squirrel in spectacles peers at you over the counter. \"Buying or selling?\""
+            }
         }
     }
 }
 
-/// The talking beasts of Bramblewick.
+/// The talking beasts who live in the towns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Villager {
-    /// Mother Brisk, the badger who keeps the inn.
+    /// Mother Brisk, the badger who keeps the inn in Bramblewick.
     Badger,
     /// Pip Thistledown, a hare just back from the Darkwood.
     Hare,
     /// Elder Ashgrove, the oldest owl in Eldmere.
     Owl,
+    /// Granny Murk, the toad who keeps the inn in Croakwater.
+    Toad,
+    /// Tad Reedwhistle, a young frog who fishes off the Croakwater pier.
+    Frog,
+    /// Old Mossback, a turtle who has poled a punt around the marsh for longer than anyone remembers.
+    Turtle,
 }
 
 impl Villager {
@@ -510,6 +551,9 @@ impl Villager {
             Villager::Badger => "Mother Brisk",
             Villager::Hare => "Pip Thistledown",
             Villager::Owl => "Elder Ashgrove",
+            Villager::Toad => "Granny Murk",
+            Villager::Frog => "Tad Reedwhistle",
+            Villager::Turtle => "Old Mossback",
         }
     }
 
@@ -535,6 +579,23 @@ impl Villager {
                 "East of the Darkwood lies Fenmire, where the Hush pools like fog. Keep to the boardwalks. The bog swallows boots, and wraiths are patient.",
                 "North of the marsh the land climbs into the Frostspine. The lakes up there freeze smooth as glass. Step onto one and you won't stop until something stops you.",
                 "South of the marsh, the ground itself burns. They call it the Ashen Wastes. Keep to the cinder road, or the heat will flay you thin.",
+            ],
+            Villager::Toad => &[
+                "Dry folk! Come in, come in, before you sink. The Drowsy Lily has a hammock with your name on it.",
+                "You've come all the way out from Bramblewick? On foot? Through the bog? Well, you'll be wanting soup, then.",
+                "No need to trudge back west to rest your bones, dearie. My door's open any hour.",
+            ],
+            Villager::Frog => &[
+                "Shh, you'll scare the fish! ...Oh, never mind, they weren't biting anyway.",
+                "Leeches can't climb the stilts, so we're safe up here. Out in the bog, though, they'll latch on and drink till they're fat.",
+                "Those pale things drifting over the bog? Swing at them all you like. Half the time your blade goes straight through.",
+                "If you get stuck in the mud, don't thrash! That's how the leeches find you. Get back to the boardwalk.",
+            ],
+            Villager::Turtle => &[
+                "Hrrm. Another traveller. Mind your step. The boards are older than they look, and so am I.",
+                "North of the marsh, the boardwalk climbs into the peaks. Wrap up warm, and keep off the frozen lakes unless you like sliding.",
+                "South, the boardwalk runs down into the ash. My shell's thick, but even I won't go there. The ground's hot enough to cook an egg.",
+                "Light our waystone, young one. Then you can hop back here any time without wading through the bog.",
             ],
         }
     }
@@ -588,9 +649,16 @@ pub struct World {
 
 impl World {
     pub fn new(rng: &mut impl Rng) -> Self {
-        let npcs = [(Villager::Badger, Pos { x: 4, y: 7 }), (Villager::Hare, Pos { x: 15, y: 10 }), (Villager::Owl, Pos { x: 12, y: 7 })]
-            .map(|(villager, pos)| Npc { zone: Zone::Bramblewick, pos, villager, said: 0 })
-            .into();
+        let npcs = [
+            (Zone::Bramblewick, Villager::Badger, Pos { x: 4, y: 7 }),
+            (Zone::Bramblewick, Villager::Hare, Pos { x: 15, y: 10 }),
+            (Zone::Bramblewick, Villager::Owl, Pos { x: 12, y: 7 }),
+            (Zone::Croakwater, Villager::Toad, Pos { x: 6, y: 7 }),
+            (Zone::Croakwater, Villager::Frog, Pos { x: 21, y: 18 }),
+            (Zone::Croakwater, Villager::Turtle, Pos { x: 11, y: 8 }),
+        ]
+        .map(|(zone, villager, pos)| Npc { zone, pos, villager, said: 0 })
+        .into();
         let explored = Zone::ALL.iter().map(|zone| vec![false; zone.map().tiles.len()]).collect();
         let mut world = World {
             zone: Zone::Bramblewick,
@@ -1194,12 +1262,54 @@ mod tests {
     }
 
     #[test]
-    fn villagers_stand_on_open_village_ground() {
+    fn villagers_stand_on_open_safe_ground_in_a_town() {
         let world = World::new(&mut rand::rng());
         for npc in &world.npcs {
             let tile = npc.zone.map().tile(npc.pos);
-            assert!(tile.walkable() && tile.in_village(), "{} is on {tile:?}", npc.villager.name());
+            assert!(tile.walkable() && !tile.wild(), "{} is on {tile:?}", npc.villager.name());
+            assert_eq!(npc.zone.population(), 0, "{} lives somewhere monsters roam", npc.villager.name());
         }
+    }
+
+    #[test]
+    fn villagers_never_block_the_way() {
+        // With every villager standing where they stand, you can still get everywhere in their town.
+        let world = World::new(&mut rand::rng());
+        for zone in [Zone::Bramblewick, Zone::Croakwater] {
+            let map = zone.map();
+            let blocked: HashSet<Pos> = world.npcs.iter().filter(|npc| npc.zone == zone).map(|npc| npc.pos).collect();
+            let (start, _) = zone.waystone_arrival();
+            let mut seen = HashSet::from([start]);
+            let mut queue = VecDeque::from([start]);
+            while let Some(pos) = queue.pop_front() {
+                for next in Dir::ALL.map(|dir| pos.step(dir)) {
+                    if map.tile(next).walkable() && !blocked.contains(&next) && seen.insert(next) {
+                        queue.push_back(next);
+                    }
+                }
+            }
+            for pos in map.positions().filter(|p| map.tile(*p).walkable() && !blocked.contains(p)) {
+                assert!(seen.contains(&pos), "villagers cut off {pos:?} in {}", zone.name());
+            }
+        }
+    }
+
+    #[test]
+    fn croakwater_is_a_safe_town_east_of_fenmire() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::FenmireMarsh, Pos { x: 33, y: 12 }, &mut rng);
+        world.roamers.clear();
+        assert!(matches!(world.step(Dir::Right, &mut rng), Event::Arrived(Zone::Croakwater)));
+        assert!(world.roamers.is_empty());
+        assert_eq!(world.wilds(), None);
+
+        let town = Zone::Croakwater.map();
+        let inn = town.find(Tile::InnDoor).expect("Croakwater has an inn");
+        assert!(town.find(Tile::ShopDoor).is_some(), "Croakwater has a shop");
+        world.hero = inn.step(Dir::Down);
+        assert!(matches!(world.step(Dir::Up, &mut rng), Event::Enter(Building::Inn)));
+        assert_ne!(Building::Inn.name(Zone::Croakwater), Building::Inn.name(Zone::Bramblewick));
     }
 
     #[test]
