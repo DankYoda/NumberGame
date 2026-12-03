@@ -6,10 +6,12 @@
 
 use iced::mouse;
 use iced::widget::canvas::{self, Canvas, Frame};
+use iced::widget::container;
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
 
 use crate::png;
 use crate::sprites::{self, rgb, Grid, Legend, Sprite, Surface, SIZE, TRANSPARENT};
+use crate::walk::Glide;
 use crate::world::{Pos, Tile, World, Zone, ZoneMap, VIEW_COLS, VIEW_ROWS};
 /// Screen pixels per tile pixel.
 pub const TILE_SCALE: f32 = 3.0;
@@ -55,31 +57,45 @@ impl Biome {
 pub struct MapView {
     map: &'static ZoneMap,
     biome: Biome,
-    /// Map position of the top-left tile shown.
-    corner: Pos,
-    hero: (Pos, Sprite),
+    /// Map position of the top-left corner of the view, in fractional tiles while the camera glides.
+    camera: (f32, f32),
+    hero: (Glide, Sprite),
     /// Monsters and villagers.
-    others: Vec<(Pos, Sprite)>,
+    others: Vec<(Glide, Sprite)>,
 }
 
 impl MapView {
+    /// Everyone standing on their tiles.
     pub fn new(world: &World, hero: Sprite) -> Self {
+        let roamers = world.roamers.iter().map(|r| Glide::at(r.pos)).collect();
+        MapView::gliding(world, hero, Glide::at(world.hero), roamers)
+    }
+
+    /// Everyone partway through a step: `hero` for the hero, and `roamers` for each of [`World::roamers`] in order.
+    /// The camera follows the hero.
+    pub fn gliding(world: &World, hero_sprite: Sprite, hero: Glide, roamers: Vec<Glide>) -> Self {
         let map = world.map();
-        let corner = map.view_corner(world.hero);
-        let monsters = world.roamers.iter().filter_map(|m| Some((m.pos, sprites::monster(&m.monster.name)?)));
-        let villagers = world.npcs.iter().filter(|npc| npc.zone == world.zone).map(|npc| (npc.pos, sprites::villager(npc.villager)));
-        MapView { map, biome: Biome::of(map), corner, hero: (world.hero, hero), others: monsters.chain(villagers).collect() }
+        let monsters = world.roamers.iter().zip(roamers).filter_map(|(m, at)| Some((at, sprites::monster(&m.monster.name)?)));
+        let villagers =
+            world.npcs.iter().filter(|npc| npc.zone == world.zone).map(|npc| (Glide::at(npc.pos), sprites::villager(npc.villager)));
+        // The same clamping as [`ZoneMap::view_corner`], but for a hero between tiles.
+        let follow = |at: f32, view: i32, size: i32| (at - (view / 2) as f32).clamp(0.0, (size - view).max(0) as f32);
+        let camera = (follow(hero.x, VIEW_COLS, map.width), follow(hero.y, VIEW_ROWS, map.height));
+        MapView { map, biome: Biome::of(map), camera, hero: (hero, hero_sprite), others: monsters.chain(villagers).collect() }
     }
 
     pub fn view<'a, Message: 'a>(self) -> Element<'a, Message> {
         let tile = SIZE as f32 * TILE_SCALE;
-        Canvas::new(self).width(Length::Fixed(VIEW_COLS as f32 * tile)).height(Length::Fixed(VIEW_ROWS as f32 * tile)).into()
+        let (width, height) = (VIEW_COLS as f32 * tile, VIEW_ROWS as f32 * tile);
+        // While the camera glides, the tiles along the edges hang partly outside the view.
+        container(Canvas::new(self).width(Length::Fixed(width)).height(Length::Fixed(height))).clip(true).into()
     }
 
-    /// Screen position of a map position's top-left corner.
-    fn screen(&self, pos: Pos) -> Point {
+    /// Screen position of a (possibly fractional) map position's top-left corner, snapped to whole
+    /// screen pixels so tiles never leave hairline gaps between them.
+    fn screen(&self, x: f32, y: f32) -> Point {
         let tile = SIZE as f32 * TILE_SCALE;
-        Point::new((pos.x - self.corner.x) as f32 * tile, (pos.y - self.corner.y) as f32 * tile)
+        Point::new(((x - self.camera.0) * tile).round(), ((y - self.camera.1) * tile).round())
     }
 }
 
@@ -88,18 +104,31 @@ impl<Message> canvas::Program<Message> for MapView {
 
     fn draw(&self, _state: &(), renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
-        for row in 0..VIEW_ROWS {
-            for col in 0..VIEW_COLS {
-                let pos = Pos { x: self.corner.x + col, y: self.corner.y + row };
-                draw_tile(&mut frame, self.map, self.biome, pos, self.screen(pos), TILE_SCALE);
+        // One extra row and column, for the camera being partway between tiles.
+        let (left, top) = (self.camera.0.floor() as i32, self.camera.1.floor() as i32);
+        for y in top..=top + VIEW_ROWS {
+            for x in left..=left + VIEW_COLS {
+                let pos = Pos { x, y };
+                if self.map.contains(pos) {
+                    draw_tile(&mut frame, self.map, self.biome, pos, self.screen(x as f32, y as f32), TILE_SCALE);
+                }
             }
         }
-        for (pos, sprite) in self.others.iter().chain([&self.hero]) {
-            let origin = self.screen(*pos);
+        for (at, sprite) in self.others.iter().chain([&self.hero]) {
+            let origin = self.screen(at.x, at.y);
             draw_entity_shadow(&mut frame, origin, TILE_SCALE);
-            sprite.draw(&mut frame, origin, TILE_SCALE);
+            sprite.draw(&mut frame, Point::new(origin.x, origin.y - hop(at.stride) * TILE_SCALE), TILE_SCALE);
         }
         vec![frame.into_geometry()]
+    }
+}
+
+/// How many sprite pixels to lift a walker off the ground partway through a step, so walking has a
+/// little bounce to it. The shadow stays put.
+fn hop(stride: Option<f32>) -> f32 {
+    match stride {
+        Some(t) if (0.2..0.8).contains(&t) => 1.0,
+        _ => 0.0,
     }
 }
 
@@ -383,8 +412,8 @@ pub fn export_png(world: &World, hero: Sprite, path: &std::path::Path, scale: us
         }
     }
     let view = MapView::new(world, hero);
-    for (pos, sprite) in view.others.iter().chain([&view.hero]) {
-        let origin = at(world.zone, *pos);
+    for (glide, sprite) in view.others.iter().chain([&view.hero]) {
+        let origin = at(world.zone, Pos { x: glide.x as i32, y: glide.y as i32 });
         draw_entity_shadow(&mut image, origin, px);
         sprite.draw(&mut image, origin, px);
     }

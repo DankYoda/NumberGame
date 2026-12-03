@@ -15,6 +15,7 @@ use crate::popups::Popups;
 use crate::shop::{sell_price, Supply, MAX_CARRY, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
 use crate::sprites::{self, Sprite, VIEW_SIZE};
 use crate::tiles::{MapView, Minimap, WorldMap};
+use crate::walk::Walk;
 use crate::world::{Building, Dir, Event, World, Zone};
 
 const LOG_LINES_SHOWN: usize = 9;
@@ -25,8 +26,10 @@ const COMBATANT_WIDTH: f32 = 380.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    /// Take a step on the world map.
-    Move(Dir),
+    /// A direction key went down: start walking that way on the world map.
+    Walk(Dir),
+    /// A direction key came back up.
+    StopWalking(Dir),
     /// Press the action button: interact with whatever the hero is facing.
     Interact,
     /// Step back out of the inn or shop.
@@ -51,7 +54,7 @@ pub enum Message {
     Sell(usize),
     Buy(Supply),
     NewGame,
-    /// Animation clock, only running while hit flashes or damage numbers are showing.
+    /// Animation clock, only running while hit flashes, damage numbers or a step on the map are showing.
     Tick(Instant),
 }
 
@@ -77,21 +80,25 @@ pub struct Game {
     screen: Screen,
     /// Hit flashes and floating damage numbers.
     popups: Popups,
+    /// Gliding between tiles on the map, and which direction keys are held.
+    walk: Walk,
     now: Instant,
 }
 
 impl Default for Game {
     fn default() -> Self {
+        let world = World::new(&mut rand::rng());
         Game {
             hero: Hero::new(&mut rand::rng()),
             wins: 0,
-            world: World::new(&mut rand::rng()),
             world_log: vec![
                 "You stumble through an old stone arch and land on cobbles. The air smells of woodsmoke and pine.".to_string(),
                 "This is Bramblewick, in the land of Eldmere, and the beasts here can talk. Someone should explain.".to_string(),
             ],
             screen: Screen::World,
             popups: Popups::default(),
+            walk: Walk::new(&world, Instant::now()),
+            world,
             now: Instant::now(),
         }
     }
@@ -100,17 +107,14 @@ impl Default for Game {
 impl Game {
     pub fn update(&mut self, message: Message) {
         match message {
-            Message::Move(dir) => {
-                if !matches!(self.screen, Screen::World) {
-                    return;
+            Message::Walk(dir) => {
+                if matches!(self.screen, Screen::World) {
+                    if let Some(dir) = self.walk.press(dir, Instant::now()) {
+                        self.take_step(dir);
+                    }
                 }
-                let before = (self.world.zone, self.world.hero);
-                let event = self.world.step(dir, &mut rand::rng());
-                if (self.world.zone, self.world.hero) != before && self.world.scorching() {
-                    self.hero.scorch();
-                }
-                self.handle_world_event(event);
             }
+            Message::StopWalking(dir) => self.walk.release(dir),
             Message::Interact => {
                 if matches!(self.screen, Screen::World) {
                     let event = self.world.interact();
@@ -165,6 +169,7 @@ impl Game {
                 if zone == self.world.zone {
                     self.screen = Screen::World;
                 } else if self.world.travel(zone, &mut rand::rng()) {
+                    self.walk.snap(&self.world);
                     self.world_log.push(format!("The waystone's light folds around you, and you step out in {}.", zone.name()));
                     self.screen = Screen::World;
                 }
@@ -210,8 +215,30 @@ impl Game {
             Message::Tick(now) => {
                 self.now = now;
                 self.popups.tick(now);
+                if matches!(self.screen, Screen::World) {
+                    if let Some(dir) = self.walk.next_step(now) {
+                        self.take_step(dir);
+                    }
+                }
             }
         }
+        // Once something else is on screen, key releases stop arriving, so don't keep walking afterwards.
+        if !matches!(self.screen, Screen::World) {
+            self.walk.let_go();
+        }
+    }
+
+    /// Takes one step on the map and starts gliding there.
+    fn take_step(&mut self, dir: Dir) {
+        self.now = Instant::now();
+        let before = Walk::snapshot(&self.world);
+        let (zone, hero) = (self.world.zone, self.world.hero);
+        let event = self.world.step(dir, &mut rand::rng());
+        if (self.world.zone, self.world.hero) != (zone, hero) && self.world.scorching() {
+            self.hero.scorch();
+        }
+        self.walk.start(before, self.world.zone != zone, &self.world, self.now);
+        self.handle_world_event(event);
     }
 
     /// Reacts to whatever happened out on the map.
@@ -262,8 +289,10 @@ impl Game {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let animation = if self.popups.is_active() {
-            time::every(Duration::from_millis(30)).map(Message::Tick)
+        let walking = matches!(self.screen, Screen::World) && self.walk.busy(Instant::now());
+        let animation = if self.popups.is_active() || walking {
+            // About 60 frames a second.
+            time::every(Duration::from_millis(16)).map(Message::Tick)
         } else {
             Subscription::none()
         };
@@ -290,7 +319,7 @@ impl Game {
             }
             Screen::World => None,
         };
-        let content = world_view(&self.hero, &self.world, &self.world_log);
+        let content = world_view(&self.hero, &self.world, &self.world_log, &self.walk, self.now);
         let page = container(content).padding(24).width(Fill).height(Fill);
         match menu {
             Some((menu, max_width)) => stack![page, overlay(menu, max_width)].into(),
@@ -304,21 +333,31 @@ impl Game {
 // ============================================================================
 
 /// Arrow keys and WASD walk around the map; space is the action button; M shows the world map; I opens the bag.
+/// Holding a direction keeps walking that way.
 fn movement_key(event: keyboard::Event) -> Option<Message> {
-    let keyboard::Event::KeyPressed { key, .. } = event else {
-        return None;
-    };
-    let dir = match key.as_ref() {
-        Key::Named(Named::ArrowUp) | Key::Character("w" | "W") => Dir::Up,
-        Key::Named(Named::ArrowDown) | Key::Character("s" | "S") => Dir::Down,
-        Key::Named(Named::ArrowLeft) | Key::Character("a" | "A") => Dir::Left,
-        Key::Named(Named::ArrowRight) | Key::Character("d" | "D") => Dir::Right,
-        Key::Named(Named::Space) => return Some(Message::Interact),
-        Key::Character("m" | "M") => return Some(Message::OpenMap),
-        Key::Character("i" | "I") => return Some(Message::OpenBag),
-        _ => return None,
-    };
-    Some(Message::Move(dir))
+    match event {
+        keyboard::Event::KeyReleased { key, .. } => direction(&key).map(Message::StopWalking),
+        // Held keys are tracked by press and release, so the operating system's key repeat isn't needed.
+        keyboard::Event::KeyPressed { repeat: true, .. } => None,
+        keyboard::Event::KeyPressed { key, .. } => match key.as_ref() {
+            Key::Named(Named::Space) => Some(Message::Interact),
+            Key::Character("m" | "M") => Some(Message::OpenMap),
+            Key::Character("i" | "I") => Some(Message::OpenBag),
+            _ => direction(&key).map(Message::Walk),
+        },
+        _ => None,
+    }
+}
+
+/// Arrow keys and WASD.
+fn direction(key: &Key) -> Option<Dir> {
+    match key.as_ref() {
+        Key::Named(Named::ArrowUp) | Key::Character("w" | "W") => Some(Dir::Up),
+        Key::Named(Named::ArrowDown) | Key::Character("s" | "S") => Some(Dir::Down),
+        Key::Named(Named::ArrowLeft) | Key::Character("a" | "A") => Some(Dir::Left),
+        Key::Named(Named::ArrowRight) | Key::Character("d" | "D") => Some(Dir::Right),
+        _ => None,
+    }
 }
 
 /// On the world map: M or Escape closes it; up and down choose a waystone; space or enter travels.
@@ -378,7 +417,7 @@ fn overlay<'a>(menu: Element<'a, Message>, max_width: f32) -> Element<'a, Messag
     opaque(scrim)
 }
 
-fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String]) -> Element<'a, Message> {
+fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String], walk: &Walk, now: Instant) -> Element<'a, Message> {
     let danger: Element<'_, Message> = match world.wilds() {
         Some(zone) => {
             let color = match zone.danger() {
@@ -426,7 +465,7 @@ fn world_view<'a>(hero: &'a Hero, world: &World, log: &'a [String]) -> Element<'
         ..container::Style::default()
     });
     let map = stack![
-        MapView::new(world, sprites::hero_facing(hero, world.facing)).view(),
+        MapView::gliding(world, sprites::hero_facing(hero, world.facing), walk.hero(world, now), walk.roamers(world, now)).view(),
         container(minimap).padding(8).width(Fill).align_right(Fill),
     ];
     let map = container(map).width(Fill).center_x(Fill);

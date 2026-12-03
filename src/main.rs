@@ -8,6 +8,7 @@ mod shop;
 mod status;
 mod sprites;
 mod tiles;
+mod walk;
 mod ui;
 mod world;
 
