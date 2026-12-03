@@ -23,6 +23,8 @@ const SONG_CHANCE: f64 = 0.3;
 const BURROW_CHANCE: f64 = 0.3;
 /// Chance a warping monster bends the stars around the hero instead of attacking.
 const WARP_CHANCE: f64 = 0.3;
+/// Chance a thunderbird starts gathering lightning instead of attacking.
+const CHARGE_CHANCE: f64 = 0.3;
 /// A mini boss next to an ordinary monster of its kind.
 const BOSS_ARMOR: f32 = 1.0;
 const BOSS_REWARD: u32 = 4;
@@ -71,6 +73,10 @@ pub enum Quirk {
     Splits,
     /// Each unguarded hit hexes the hero, weakening their blows for the rest of the fight.
     Hex,
+    /// So quick on the wing that power attacks often miss.
+    Evasive,
+    /// Sometimes gathers lightning for a turn, then strikes with it the next.
+    Charging,
 }
 
 impl Quirk {
@@ -92,6 +98,8 @@ impl Quirk {
             Quirk::Warp => "Starwarped: drains your stamina unless you Defend",
             Quirk::Splits => "Splits: a smaller one bursts out when it falls",
             Quirk::Hex => "Hexer: its hits weaken your blows unless you Defend",
+            Quirk::Evasive => "Evasive: Power Attacks often miss it",
+            Quirk::Charging => "Stormcaller: gathers lightning, then strikes. Defend to ground it",
         }
     }
 }
@@ -115,6 +123,10 @@ pub enum Intent {
     Erupt,
     /// Bends the stars: unless the hero guards, their stamina drains away.
     Warp,
+    /// Gathers lightning: it doesn't attack this turn, but strikes with it the next.
+    Charge,
+    /// Strikes with gathered lightning: a huge hit that a guard grounds completely.
+    Lightning,
 }
 
 /// A kind of monster, before any zone makes it tougher.
@@ -138,7 +150,7 @@ pub fn bestiary() -> &'static [Template] {
     &BESTIARY
 }
 
-const BESTIARY: [Template; 20] = [
+const BESTIARY: [Template; 22] = [
     Template { name: "Goblin", hp: 30, attack: 7, armor: 0.0, speed: 12, xp: 10, gold: 12, attack_name: "Stab", heavy_name: "Frenzied Stab", quirk: Quirk::Thief },
     Template { name: "Skeleton", hp: 36, attack: 8, armor: 2.0, speed: 9, xp: 12, gold: 8, attack_name: "Rusty Slash", heavy_name: "Bone Crush", quirk: Quirk::Brittle },
     Template { name: "Dire Wolf", hp: 32, attack: 9, armor: 0.0, speed: 18, xp: 15, gold: 10, attack_name: "Bite", heavy_name: "Savage Maul", quirk: Quirk::Pouncer },
@@ -148,6 +160,8 @@ const BESTIARY: [Template; 20] = [
     Template { name: "Cave Troll", hp: 60, attack: 12, armor: 4.0, speed: 5, xp: 35, gold: 25, attack_name: "Punch", heavy_name: "Boulder Toss", quirk: Quirk::Regenerates },
     Template { name: "Marsh Leech", hp: 40, attack: 9, armor: 1.0, speed: 8, xp: 24, gold: 14, attack_name: "Latch", heavy_name: "Deep Drain", quirk: Quirk::Drains },
     Template { name: "Bog Wraith", hp: 34, attack: 11, armor: 0.0, speed: 14, xp: 28, gold: 18, attack_name: "Chill Touch", heavy_name: "Drowning Wail", quirk: Quirk::Ethereal },
+    Template { name: "Harpy", hp: 50, attack: 14, armor: 1.0, speed: 17, xp: 42, gold: 32, attack_name: "Talon Rake", heavy_name: "Dive", quirk: Quirk::Evasive },
+    Template { name: "Thunderbird", hp: 72, attack: 15, armor: 2.0, speed: 11, xp: 48, gold: 36, attack_name: "Peck", heavy_name: "Wing Buffet", quirk: Quirk::Charging },
     Template { name: "Yeti", hp: 70, attack: 13, armor: 2.0, speed: 9, xp: 40, gold: 30, attack_name: "Maul", heavy_name: "Avalanche Slam", quirk: Quirk::Berserker },
     Template { name: "Ice Wyrm", hp: 56, attack: 14, armor: 5.0, speed: 11, xp: 45, gold: 34, attack_name: "Frost Bite", heavy_name: "Frost Breath", quirk: Quirk::Frostscaled },
     Template { name: "Fire Imp", hp: 48, attack: 16, armor: 1.0, speed: 16, xp: 50, gold: 40, attack_name: "Firebolt", heavy_name: "Inferno Burst", quirk: Quirk::Volatile },
@@ -327,6 +341,7 @@ impl Monster {
             (Quirk::Lure, true, SONG_CHANCE, Intent::Song),
             (Quirk::Burrower, true, BURROW_CHANCE, Intent::Burrow),
             (Quirk::Warp, true, WARP_CHANCE, Intent::Warp),
+            (Quirk::Charging, true, CHARGE_CHANCE, Intent::Charge),
         ];
         for (quirk, possible, chance, intent) in specials {
             if possible && self.has(quirk) && rng.random_bool(chance) {
@@ -356,6 +371,8 @@ impl Monster {
             Intent::Burrow => format!("The {} is diving under the sand!", self.name),
             Intent::Erupt => format!("The ground shakes beneath you. The {} is about to erupt!", self.name),
             Intent::Warp => format!("The {} bends the starlight around you...", self.name),
+            Intent::Charge => format!("The {} spreads its wings, and lightning crackles across its feathers...", self.name),
+            Intent::Lightning => format!("The {} is about to call down the lightning! Defend to ground it!", self.name),
         }
     }
 

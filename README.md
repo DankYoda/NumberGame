@@ -49,6 +49,7 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 | Frostspine Peaks (north of Fenmire, up the boardwalk) | Yeti, Ice Wyrm | +110% | Great Yeti |
 | Quillhaven (east of the Frostspine waystone, along the road) | none | safe | |
 | Highroost (through Quillhaven's east gate) | none | safe | |
+| Windscour Mesa (south of Highroost, down the road) | Harpy, Thunderbird | +120% | Great Thunderbird |
 | Ashen Wastes (south of Fenmire, down the boardwalk) | Fire Imp, Salamander | +130% | Elder Salamander |
 | Emberhold (east of the Ashen Wastes waystone, along the cinder road) | none | safe | |
 | Sunscorch Dunes (south of Emberhold) | Dune Scorpion, Sandworm | +150% | Great Sandworm |
@@ -96,6 +97,11 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 - **Frostspine Peaks**: frozen lakes are slippery. Step onto the ice and you slide until something stops you,
   whether that's the far shore, a rock, or a monster. Yetis fly into a rage when hurt, and Ice Wyrms shrug off
   normal strikes but crack under Power Attacks.
+- **Windscour Mesa**: every 6 steps the wind gusts and shoves you a step, usually from the west and every third
+  time from the north (a note on the map counts down to the next one). Put rock or scrub at your back to shelter
+  from it, and beware: a gust can throw you straight into a monster. Harpies are so quick on the wing that Power
+  Attacks often miss them. Thunderbirds gather lightning for a turn, then always strike with it: Defend to
+  ground it completely, or step back out of reach.
 - **Ashen Wastes**: the ground burns. Every step across open ash costs 2% of your max HP (the heat never takes
   your last point). The cinder road is cool. Fire Imps burst into flame when they die, and Salamanders regrow
   what you cut off.
@@ -121,7 +127,7 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 - Each wild area has a **mini boss** standing guard somewhere far from its waystone. Mini bosses wear a crown,
   never wander or chase, and wait for you to walk up when you're ready. They're much tougher than the usual
   kind, pay far more, and stay beaten once you beat them.
-- **Starfall Crater** has no roads in or out. Beat all 10 mini bosses and its waystone wakes up, and you can
+- **Starfall Crater** has no roads in or out. Beat all 11 mini bosses and its waystone wakes up, and you can
   travel there from any lit waystone.
 - At the crater's center waits **The Crater's Heart**, the final boss. It fights in three phases, each borrowing
   tricks from monsters you've met: shells first, then songs and venom, then a burrowing, regenerating rage.

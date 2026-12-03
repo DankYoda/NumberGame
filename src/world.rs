@@ -138,6 +138,8 @@ pub enum Tile {
     Glowcap,
     /// A hollow stump, or the root tunnel beneath it: walk in to climb between the Darkwood and Glowcap Hollow.
     Hollow,
+    /// The windswept red rock of the mesa.
+    Redrock,
     Road,
     Bridge,
     Boardwalk,
@@ -168,7 +170,7 @@ impl Tile {
     /// The zone map legend.
     ///
     /// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns, `m` marsh, `b` bog, `s` snow,
-    /// `i` ice, `a` ash, `n` sand, `t` tide flats, `u` dunes, `q` quicksand, `M` a mirage, `z` starstone, `k` mycelium: wild ground, where monsters roam.
+    /// `i` ice, `a` ash, `n` sand, `t` tide flats, `u` dunes, `q` quicksand, `M` a mirage, `z` starstone, `k` mycelium, `r` red rock: wild ground, where monsters roam.
     /// `=` road, `H` bridge, `B` boardwalk, `o` cobbles, `g` lawn, `p` flower bed: safe ground.
     /// `I` inn door, `S` shop door, `K` forge door, `X` arena door, `V` bank door, `Y` library door: walk in (or press the action button) to go inside.
     /// `h` cottage door, `A` the Waking Door, `O` well, `W` waystone: face them and press the action button.
@@ -192,6 +194,7 @@ impl Tile {
             'M' => Tile::Mirage,
             'z' => Tile::Starstone,
             'k' => Tile::Mycelium,
+            'r' => Tile::Redrock,
             'G' => Tile::Glowcap,
             'U' => Tile::Hollow,
             '=' => Tile::Road,
@@ -242,6 +245,7 @@ impl Tile {
                 | Tile::Mirage
                 | Tile::Starstone
                 | Tile::Mycelium
+                | Tile::Redrock
                 | Tile::Road
                 | Tile::Bridge
                 | Tile::Boardwalk
@@ -272,6 +276,7 @@ impl Tile {
                 | Tile::Mirage
                 | Tile::Starstone
                 | Tile::Mycelium
+                | Tile::Redrock
         )
     }
 
@@ -361,6 +366,8 @@ impl ZoneMap {
     }
 }
 
+/// On the mesa, the wind gusts every this many steps.
+const GUST_STEPS: u32 = 6;
 /// How far the hero's own light reaches in the dark: fully lit within the first distance, fading
 /// to nothing at the second.
 const HERO_LIGHT: (f32, f32) = (2.0, 4.0);
@@ -407,6 +414,8 @@ pub enum Zone {
     Quillhaven,
     /// An aerie of owls and eagles on a snowy summit, east of Quillhaven.
     Highroost,
+    /// A windswept red mesa below Highroost, where gusts shove travellers about.
+    WindscourMesa,
     AshenWastes,
     /// A lizardfolk town ringed by basalt and lava, east of the wastes.
     Emberhold,
@@ -419,7 +428,7 @@ pub enum Zone {
 
 impl Zone {
     /// Roughly in the order the hero should take them on.
-    pub const ALL: [Zone; 18] = [
+    pub const ALL: [Zone; 19] = [
         Zone::Bramblewick,
         Zone::Greenhollow,
         Zone::Darkwood,
@@ -434,6 +443,7 @@ impl Zone {
         Zone::FrostspinePeaks,
         Zone::Quillhaven,
         Zone::Highroost,
+        Zone::WindscourMesa,
         Zone::AshenWastes,
         Zone::Emberhold,
         Zone::SunscorchDunes,
@@ -460,6 +470,7 @@ impl Zone {
             Zone::FrostspinePeaks => "Frostspine Peaks",
             Zone::Quillhaven => "Quillhaven",
             Zone::Highroost => "Highroost",
+            Zone::WindscourMesa => "Windscour Mesa",
             Zone::AshenWastes => "Ashen Wastes",
             Zone::Emberhold => "Emberhold",
             Zone::SunscorchDunes => "Sunscorch Dunes",
@@ -500,6 +511,7 @@ impl Zone {
             Zone::FrostspinePeaks => zone_file!("frostspine-peaks.txt"),
             Zone::Quillhaven => zone_file!("quillhaven.txt"),
             Zone::Highroost => zone_file!("highroost.txt"),
+            Zone::WindscourMesa => zone_file!("windscour-mesa.txt"),
             Zone::AshenWastes => zone_file!("ashen-wastes.txt"),
             Zone::Emberhold => zone_file!("emberhold.txt"),
             Zone::SunscorchDunes => zone_file!("sunscorch-dunes.txt"),
@@ -526,6 +538,7 @@ impl Zone {
             Zone::FrostspinePeaks => (75, 1),
             Zone::Quillhaven => (109, 1),
             Zone::Highroost => (135, 1),
+            Zone::WindscourMesa => (135, 19),
             Zone::AshenWastes => (75, 43),
             Zone::Emberhold => (109, 40),
             Zone::SunscorchDunes => (109, 58),
@@ -569,7 +582,8 @@ impl Zone {
         const CROAKWATER: &[Exit] = &[exit(0, 12, Zone::FenmireMarsh, 33, 12)];
         const FROSTSPINE_PEAKS: &[Exit] = &[exit(17, 17, Zone::FenmireMarsh, 22, 0), exit(33, 12, Zone::Quillhaven, 0, 12)];
         const QUILLHAVEN: &[Exit] = &[exit(0, 12, Zone::FrostspinePeaks, 33, 12), exit(25, 9, Zone::Highroost, 0, 9)];
-        const HIGHROOST: &[Exit] = &[exit(0, 9, Zone::Quillhaven, 25, 9)];
+        const HIGHROOST: &[Exit] = &[exit(0, 9, Zone::Quillhaven, 25, 9), exit(12, 17, Zone::WindscourMesa, 12, 0)];
+        const WINDSCOUR_MESA: &[Exit] = &[exit(12, 0, Zone::Highroost, 12, 17)];
         const ASHEN_WASTES: &[Exit] = &[exit(26, 0, Zone::FenmireMarsh, 31, 21), exit(33, 4, Zone::Emberhold, 0, 7)];
         const EMBERHOLD: &[Exit] = &[exit(0, 7, Zone::AshenWastes, 33, 4), exit(12, 17, Zone::SunscorchDunes, 12, 0)];
         const SUNSCORCH_DUNES: &[Exit] = &[exit(12, 0, Zone::Emberhold, 12, 17)];
@@ -588,6 +602,7 @@ impl Zone {
             Zone::FrostspinePeaks => FROSTSPINE_PEAKS,
             Zone::Quillhaven => QUILLHAVEN,
             Zone::Highroost => HIGHROOST,
+            Zone::WindscourMesa => WINDSCOUR_MESA,
             Zone::AshenWastes => ASHEN_WASTES,
             Zone::Emberhold => EMBERHOLD,
             Zone::SunscorchDunes => SUNSCORCH_DUNES,
@@ -624,6 +639,7 @@ impl Zone {
             Zone::TrollCaverns => 7,
             Zone::FenmireMarsh => 9,
             Zone::FrostspinePeaks => 11,
+            Zone::WindscourMesa => 12,
             Zone::AshenWastes => 13,
             Zone::SunscorchDunes => 15,
             Zone::StarfallCrater => 17,
@@ -641,6 +657,7 @@ impl Zone {
             Zone::TrollCaverns => "Danger: deadly",
             Zone::FenmireMarsh => "Danger: dire",
             Zone::FrostspinePeaks => "Danger: extreme",
+            Zone::WindscourMesa => "Danger: extreme",
             Zone::AshenWastes => "Danger: infernal",
             Zone::SunscorchDunes => "Danger: lethal",
             Zone::StarfallCrater => "Danger: cataclysmic",
@@ -659,6 +676,7 @@ impl Zone {
             Zone::TrollCaverns => &["Cave Troll", "Orc Brute"],
             Zone::FenmireMarsh => &["Marsh Leech", "Bog Wraith"],
             Zone::FrostspinePeaks => &["Yeti", "Ice Wyrm"],
+            Zone::WindscourMesa => &["Harpy", "Thunderbird"],
             Zone::AshenWastes => &["Fire Imp", "Salamander"],
             Zone::SunscorchDunes => &["Dune Scorpion", "Sandworm"],
             Zone::StarfallCrater => &["Starspawn", "Crater Golem"],
@@ -683,6 +701,7 @@ impl Zone {
             Zone::AshenWastes => boss(2, 13, "Salamander", "Elder Salamander", 1.35, 0.8),
             Zone::SunscorchDunes => boss(37, 16, "Sandworm", "Great Sandworm", 1.6, 0.95),
             Zone::GlowcapHollow => boss(23, 15, "Mycelid Shaman", "Elder Mycelid", 1.7, 0.9),
+            Zone::WindscourMesa => boss(22, 17, "Thunderbird", "Great Thunderbird", 2.0, 1.25),
             Zone::StarfallCrater => boss(24, 8, HEART, HEART, 0.8, 0.9),
             _ => None,
         }
@@ -716,6 +735,7 @@ impl Zone {
             Zone::TrollCaverns => 3,
             Zone::FenmireMarsh => 6,
             Zone::FrostspinePeaks => 5,
+            Zone::WindscourMesa => 6,
             Zone::AshenWastes => 6,
             Zone::SunscorchDunes => 6,
             Zone::StarfallCrater => 5,
@@ -738,6 +758,7 @@ impl Zone {
         const SUNSCORCH_DUNES: &[Pos] = &[at(36, 10), at(3, 19)];
         const STARFALL_CRATER: &[Pos] = &[at(3, 2), at(33, 13)];
         const GLOWCAP_HOLLOW: &[Pos] = &[at(3, 13), at(26, 6)];
+        const WINDSCOUR_MESA: &[Pos] = &[at(28, 1), at(1, 18)];
         match self {
             Zone::Greenhollow => GREENHOLLOW,
             Zone::Darkwood => DARKWOOD,
@@ -750,6 +771,7 @@ impl Zone {
             Zone::SunscorchDunes => SUNSCORCH_DUNES,
             Zone::StarfallCrater => STARFALL_CRATER,
             Zone::GlowcapHollow => GLOWCAP_HOLLOW,
+            Zone::WindscourMesa => WINDSCOUR_MESA,
             _ => &[],
         }
     }
@@ -770,6 +792,7 @@ impl Zone {
         const SUNSCORCH_DUNES: &[Shrine] = &[shrine(19, 19, Blessing::Wind)];
         const STARFALL_CRATER: &[Shrine] = &[shrine(31, 3, Blessing::Keenness)];
         const GLOWCAP_HOLLOW: &[Shrine] = &[shrine(15, 6, Blessing::Ward)];
+        const WINDSCOUR_MESA: &[Shrine] = &[shrine(7, 8, Blessing::Wind)];
         match self {
             Zone::Greenhollow => GREENHOLLOW,
             Zone::Darkwood => DARKWOOD,
@@ -782,6 +805,7 @@ impl Zone {
             Zone::SunscorchDunes => SUNSCORCH_DUNES,
             Zone::StarfallCrater => STARFALL_CRATER,
             Zone::GlowcapHollow => GLOWCAP_HOLLOW,
+            Zone::WindscourMesa => WINDSCOUR_MESA,
             _ => &[],
         }
     }
@@ -804,6 +828,11 @@ impl Zone {
     /// Whether it's pitch dark here, so the hero only sees what their own light or a glowcap reaches.
     pub fn dark(self) -> bool {
         self == Zone::GlowcapHollow
+    }
+
+    /// Whether gusts of wind sweep through here, shoving the hero about.
+    pub fn windy(self) -> bool {
+        self == Zone::WindscourMesa
     }
 }
 
@@ -1256,6 +1285,8 @@ pub enum Event {
     Waystone { newly_lit: bool },
     /// The hero moved, and a waystone they were nearing turned out to be a mirage.
     Mirage,
+    /// A gust of wind shoved the hero a tile the way it blows.
+    Gust(Dir),
     /// A battle starts. `ambush` is true when the monster caught the hero; `surprised` is true
     /// when the hero walked into an unalerted monster; `boss` is true when it's the zone's boss.
     Encounter { monster: Monster, ambush: bool, surprised: bool, boss: bool },
@@ -1713,7 +1744,52 @@ impl World {
         }
         let mirage = self.dispel_mirages();
         self.steps += 1;
+        if self.zone.windy() && self.steps.is_multiple_of(GUST_STEPS) {
+            if let Some(event) = self.gust(rng) {
+                return event;
+            }
+        }
         if mirage { Event::Mirage } else { Event::Moved }
+    }
+
+    /// The way the wind blows on the gust after `steps` steps: mostly out of the west, but every
+    /// third gust comes down from the north.
+    fn wind_for(steps: u32) -> Dir {
+        if (steps / GUST_STEPS) % 3 == 2 { Dir::Down } else { Dir::Right }
+    }
+
+    /// Steps until the next gust, and the way it will blow.
+    pub fn next_gust(&self) -> (u32, Dir) {
+        let left = GUST_STEPS - self.steps % GUST_STEPS;
+        (left, World::wind_for(self.steps + left))
+    }
+
+    /// A gust shoves the hero a tile the way the wind blows, unless something solid on their upwind
+    /// side shelters them or there's no room. Shoved into a monster, the hero has a fight on their hands.
+    fn gust(&mut self, rng: &mut impl Rng) -> Option<Event> {
+        let dir = World::wind_for(self.steps);
+        if !self.tile(self.hero.step(dir.opposite())).walkable() {
+            return None;
+        }
+        let to = self.hero.step(dir);
+        if !self.map().contains(to)
+            || !self.tile(to).walkable()
+            || self.npc_at(to)
+            || self.chest_at(to)
+            || self.shrine_at(to).is_some()
+        {
+            return None;
+        }
+        if let Some(i) = self.roamer_at(to) {
+            let roamer = self.roamers.remove(i);
+            return Some(Event::Encounter { monster: roamer.monster, ambush: true, surprised: false, boss: false });
+        }
+        if self.boss_at(to) {
+            return Some(self.boss_encounter(rng));
+        }
+        self.hero = to;
+        self.look_around();
+        Some(Event::Gust(dir))
     }
 
     /// Where the quicksand drags the hero: one tile toward the middle of the pit they're in, if
@@ -3022,6 +3098,50 @@ mod tests {
         assert_eq!(light_level(&[], Pos { x: 1, y: 1 }, (0.0, 0.0)), 1.0);
         assert_eq!(light_level(&[], Pos { x: 9, y: 9 }, (0.0, 0.0)), 0.0);
         assert!(light_level(&[Pos { x: 9, y: 8 }], Pos { x: 9, y: 9 }, (0.0, 0.0)) >= 0.9);
+    }
+
+    /// The hero alone on the mesa, standing at `at`, with the next step bringing a gust.
+    fn on_the_mesa_before_a_gust(at: Pos) -> World {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::WindscourMesa, Pos { x: 12, y: 0 }, &mut rng);
+        world.roamers.clear();
+        world.hero = at;
+        world.steps = GUST_STEPS - 1; // The next step is the sixth: a gust from the west.
+        world
+    }
+
+    #[test]
+    fn a_gust_shoves_you_downwind() {
+        let mut rng = rand::rng();
+        let mut world = on_the_mesa_before_a_gust(Pos { x: 14, y: 6 });
+        assert_eq!(world.next_gust(), (1, Dir::Right));
+        assert!(matches!(world.step(Dir::Down, &mut rng), Event::Gust(Dir::Right)));
+        assert_eq!(world.hero, Pos { x: 15, y: 7 }, "a step down, then shoved a step east");
+        // One gust in three blows down from the north: the gusts after 6, 12, 18, 24 and 30 steps
+        // come from the west, the north, the west, the west, and the north.
+        let winds: Vec<Dir> = (1..=5).map(|gust| World::wind_for(gust * GUST_STEPS)).collect();
+        assert_eq!(winds, [Dir::Right, Dir::Down, Dir::Right, Dir::Right, Dir::Down]);
+        assert_eq!(world.next_gust(), (GUST_STEPS, Dir::Down));
+    }
+
+    #[test]
+    fn rock_on_your_upwind_side_shelters_you() {
+        let mut rng = rand::rng();
+        // The butte at (16..=18, 8..=9) shelters (19, 9) from a west wind.
+        let mut world = on_the_mesa_before_a_gust(Pos { x: 19, y: 10 });
+        assert_eq!(world.tile(Pos { x: 18, y: 9 }), Tile::Mountain);
+        assert!(matches!(world.step(Dir::Up, &mut rng), Event::Moved));
+        assert_eq!(world.hero, Pos { x: 19, y: 9 });
+    }
+
+    #[test]
+    fn a_gust_can_throw_you_into_a_monster() {
+        let mut rng = rand::rng();
+        let mut world = on_the_mesa_before_a_gust(Pos { x: 14, y: 6 });
+        let harpy = Monster::spawn(&["Harpy"], 0, &mut rng);
+        world.roamers.push(test_roamer(0, Pos { x: 15, y: 7 }, harpy));
+        assert!(matches!(world.step(Dir::Down, &mut rng), Event::Encounter { ambush: true, .. }));
     }
 
     #[test]

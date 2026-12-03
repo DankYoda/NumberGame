@@ -302,6 +302,7 @@ fn draw_backdrop(frame: &mut Frame, zone: Zone, w: f32, h: f32, ground_y: f32, t
         Zone::Darkwood => backdrop_darkwood(frame, w, h, ground_y, t),
         Zone::SunkenRuins => backdrop_sunken_ruins(frame, w, h, ground_y, t),
         Zone::GlowcapHollow => backdrop_glowcap_hollow(frame, w, h, ground_y, t),
+        Zone::WindscourMesa => backdrop_windscour_mesa(frame, w, h, ground_y, t),
         // No monsters roam Saltmarrow, but if a fight ever happens there, it looks like the beach around it.
         Zone::SaltglassCoast | Zone::Saltmarrow => backdrop_saltglass_coast(frame, w, h, ground_y, t),
         // Bouts in the Pit are fought underground too.
@@ -798,6 +799,31 @@ fn backdrop_starfall_crater(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t:
     }
 }
 
+fn backdrop_windscour_mesa(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32) {
+    // A wide, wind-scoured sky, and clouds racing past.
+    sky_bands(frame, w, ground_y, &[rgb(0x3b82c4), rgb(0x6aa6d8), rgb(0xa6c9e6), rgb(0xf2d6b0)]);
+    for i in 0..3 {
+        let x = ((t * (28.0 + i as f32 * 9.0) + i as f32 * 260.0) % (w + 200.0)) - 100.0;
+        pixel_cloud(frame, x, ground_y * (0.12 + 0.12 * i as f32), rgb(0xf8fafc));
+    }
+    // Flat-topped red buttes on the horizon.
+    for &(frac, width, tall) in &[(0.05, 120.0, 70.0), (0.3, 80.0, 46.0), (0.62, 150.0, 84.0), (0.88, 90.0, 52.0)] {
+        let x = w * frac;
+        frame.fill_rectangle(Point::new(x, ground_y - tall), Size::new(width, tall), rgb(0xa8492a));
+        frame.fill_rectangle(Point::new(x, ground_y - tall), Size::new(width, 6.0), rgb(0xe8c9a0));
+        frame.fill_rectangle(Point::new(x, ground_y - tall * 0.55), Size::new(width, 4.0), rgb(0x8a3a1f));
+    }
+    // Red rock underfoot.
+    frame.fill_rectangle(Point::new(0.0, ground_y), Size::new(w, h - ground_y), rgb(0xb4532a));
+    frame.fill_rectangle(Point::new(0.0, ground_y), Size::new(w, 4.0), rgb(0x8f3f1f));
+    // Wind streaks and dust tearing across the scene.
+    for i in 0..10 {
+        let x = ((t * (220.0 + (i % 3) as f32 * 60.0) + i as f32 * 137.0) % (w + 160.0)) - 80.0;
+        let y = 20.0 + ((i * 53) % ((h - 30.0).max(1.0) as usize)) as f32;
+        frame.fill_rectangle(Point::new(x, y), Size::new(40.0 + (i % 4) as f32 * 14.0, 2.0), rgba(0xfef3c7, 0.22));
+    }
+}
+
 fn backdrop_glowcap_hollow(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32) {
     // Near-black cave air, with a ceiling of rock hanging low overhead.
     sky_bands(frame, w, ground_y, &[rgb(0x05040a), rgb(0x0a0814), rgb(0x110d1e), rgb(0x18132a)]);
@@ -1035,6 +1061,8 @@ fn draw_intent_cue(frame: &mut Frame, intent: Intent, cx: f32, y: f32, t: f32) {
         Intent::Shell | Intent::Burrow => rgb(0x60a5fa),
         Intent::Erupt => rgb(0xef4444),
         Intent::Warp => rgb(0xa78bfa),
+        Intent::Charge => rgb(0xfacc15),
+        Intent::Lightning => rgb(0xef4444),
         Intent::Light | Intent::Advance => return,
     };
     let bob = (t * 6.5).sin().abs() * 4.0;

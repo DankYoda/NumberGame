@@ -38,6 +38,7 @@ enum Biome {
     Desert,
     Crater,
     Fungal,
+    Mesa,
 }
 
 impl Biome {
@@ -54,6 +55,7 @@ impl Biome {
                 Tile::Dune | Tile::Quicksand | Tile::Mirage => return Biome::Desert,
                 Tile::Starstone => return Biome::Crater,
                 Tile::Mycelium | Tile::Glowcap => return Biome::Fungal,
+                Tile::Redrock => return Biome::Mesa,
                 Tile::Forest => forest = true,
                 Tile::Ruins => ruins = true,
                 _ => {}
@@ -778,6 +780,22 @@ fn draw_biome_weather(frame: &mut Frame, biome: Biome, camera: (f32, f32), bound
                 frame.fill_rectangle(Point::new(x, y), Size::new(1.5 * scale, 1.5 * scale), Color { a: alpha, ..color });
             }
         }
+        Biome::Mesa => {
+            // Wind streaks racing east, with red dust caught in them.
+            for i in 0..14 {
+                let seed = i as f32;
+                let x = wrap(seed * 173.0 + t * (160.0 + (i % 3) as f32 * 50.0) - cam_x * 0.9, w + 120.0) - 60.0;
+                let y = wrap(seed * 61.0 + (t * 0.7 + seed).sin() * 10.0 - cam_y * 0.9, h);
+                let alpha = 0.10 + 0.12 * (t * 1.3 + seed).sin().abs();
+                frame.fill_rectangle(Point::new(x, y), Size::new((18.0 + (i % 4) as f32 * 8.0) * scale, 0.8 * scale), Color { a: alpha, ..rgb(0xfef3c7) });
+            }
+            for i in 0..18 {
+                let seed = i as f32;
+                let x = wrap(seed * 97.0 + t * (110.0 + (i % 4) as f32 * 30.0) - cam_x * 0.8, w);
+                let y = wrap(seed * 83.0 + (t * 2.0 + seed).sin() * 6.0 - cam_y * 0.8, h);
+                frame.fill_rectangle(Point::new(x, y), Size::new(1.2 * scale, 1.2 * scale), Color { a: 0.5, ..rgb(0xd97745) });
+            }
+        }
     }
 }
 
@@ -794,6 +812,7 @@ fn draw_biome_vignette(frame: &mut Frame, biome: Biome, bounds: Size) {
         Biome::Desert => (rgb(0x291808), 0.14),
         Biome::Crater => (rgb(0x120824), 0.28),
         Biome::Fungal => (rgb(0x05040a), 0.30),
+        Biome::Mesa => (rgb(0x2a1008), 0.14),
     };
     let edge = bounds.width.min(bounds.height) * 0.08;
     for step in 0..3 {
@@ -1129,6 +1148,7 @@ fn map_color(tile: Tile) -> Color {
         Tile::Mycelium => 0x3a3448,
         Tile::Glowcap => 0x2dd4bf,
         Tile::Hollow => 0x4a2e17,
+        Tile::Redrock => 0xb4532a,
         // From afar, a mirage looks just like a waystone, on the maps too.
         Tile::Mirage => 0x67e8f9,
         Tile::Lava => 0xea580c,
@@ -1432,6 +1452,7 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, (hi
             if p.biome == Biome::Forest { forest_floor(&mut p) } else { mycelium(&mut p) }
             p.grid(&HOLLOW, HOLLOW_LEGEND);
         }
+        Tile::Redrock => redrock(&mut p),
         Tile::Lava => draw_lava(&mut p),
         Tile::Road => draw_road(&mut p),
         Tile::Bridge => draw_bridge(&mut p),
@@ -1636,6 +1657,7 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
         Tile::Quicksand => (rgb(0xb8925a), rgb(0x9a7746)),
         Tile::Starstone => (rgb(0x2e2440), rgb(0x221a31)),
         Tile::Mycelium | Tile::Glowcap => (rgb(0x3a3448), rgb(0x2c2738)),
+        Tile::Redrock => (rgb(0xb4532a), rgb(0x8f3f1f)),
         Tile::Grass | Tile::Lawn | Tile::Flowers | Tile::FlowerBed | Tile::Fence => (rgb(0x5b9a35), rgb(0x4a8229)),
         Tile::Forest => (rgb(0x2f5d22), rgb(0x244a1a)),
         Tile::Ruins | Tile::Wall => (rgb(0x8a8580), rgb(0x6e6a65)),
@@ -1656,6 +1678,7 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
             Biome::Desert => (rgb(0xe0b872), rgb(0xc99d58)),
             Biome::Crater => (rgb(0x2e2440), rgb(0x221a31)),
             Biome::Fungal => (rgb(0x3a3448), rgb(0x2c2738)),
+            Biome::Mesa => (rgb(0xb4532a), rgb(0x8f3f1f)),
             _ => (rgb(0x5b9a35), rgb(0x4a8229)),
         },
         Tile::Mountain => match biome {
@@ -1666,6 +1689,7 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
             Biome::Desert => (rgb(0xe0b872), rgb(0xc99d58)),
             Biome::Crater => (rgb(0x2e2440), rgb(0x221a31)),
             Biome::Fungal => (rgb(0x3a3448), rgb(0x2c2738)),
+            Biome::Mesa => (rgb(0xb4532a), rgb(0x8f3f1f)),
             _ => (rgb(0x6c6660), rgb(0x4e4944)),
         },
         _ => (rgb(0x93734a), rgb(0x7d613c)),
@@ -1860,6 +1884,7 @@ fn draw_water(p: &mut Painter) {
             Biome::Desert => rgb(0xe0b872),
             Biome::Crater => rgb(0x2e2440),
             Biome::Fungal => rgb(0x3a3448),
+            Biome::Mesa => rgb(0xb4532a),
             _ => rgb(0x5b9a35),
         };
         (land, rgb(0xa68b5b), rgb(0x755e3b))
@@ -2113,6 +2138,11 @@ fn draw_tree(p: &mut Painter) {
             dune(p);
             p.grid_flipped(&CACTUS, CACTUS_LEGEND, flipped);
         }
+        // Dead, wind-bleached scrub on the mesa.
+        Biome::Mesa => {
+            redrock(p);
+            p.grid_flipped(&SNAG, DRY_SNAG_LEGEND, flipped);
+        }
         // Giant mushrooms tower over the cave floor.
         Biome::Fungal => {
             mycelium(p);
@@ -2139,7 +2169,8 @@ fn draw_mountain(p: &mut Painter) {
     // Outdoor peaks rise over the biome's ground when exposed on the north side,
     // or merge into solid ridge rock when stacked behind another mountain row.
     if p.neighbor(0, -1) == Tile::Mountain {
-        p.fill(rgb(0x5e5954));
+        // Solid rock behind the ridge line: red sandstone on the mesa, grey stone everywhere else.
+        p.fill(if p.biome == Biome::Mesa { rgb(0x7a3318) } else { rgb(0x5e5954) });
     } else {
         match p.biome {
             Biome::Forest => forest_floor(p),
@@ -2150,6 +2181,7 @@ fn draw_mountain(p: &mut Painter) {
             Biome::Coast => sand(p),
             Biome::Desert => dune(p),
             Biome::Crater => starstone(p),
+            Biome::Mesa => redrock(p),
             _ => grass(p),
         }
     }
@@ -2158,6 +2190,7 @@ fn draw_mountain(p: &mut Painter) {
     let legend = match p.biome {
         Biome::Ash => BASALT_LEGEND,
         Biome::Coast | Biome::Desert => SANDSTONE_LEGEND,
+        Biome::Mesa => MESA_LEGEND,
         Biome::Crater => OBSIDIAN_LEGEND,
         _ => MOUNTAIN_LEGEND,
     };
@@ -2254,6 +2287,7 @@ fn draw_waystone(p: &mut Painter) {
             Biome::Desert => dune(p),
             Biome::Crater => starstone(p),
             Biome::Fungal => mycelium(p),
+            Biome::Mesa => redrock(p),
         }
     }
     // Small oval stone dais beneath the waystone.
@@ -2299,6 +2333,14 @@ fn starstone(p: &mut Painter) {
     if hash(p.pos, 93).is_multiple_of(4) {
         p.scatter(94, 1, 1, 1, rgb(0xfef3c7));
     }
+}
+
+/// The mesa's windswept red rock, streaked and cracked.
+fn redrock(p: &mut Painter) {
+    p.fill(rgb(0xb4532a));
+    p.scatter(98, 5, 4, 1, rgb(0x9a4522));
+    p.scatter(99, 3, 2, 1, rgb(0xd0703f));
+    p.scatter(100, 3, 1, 1, rgb(0x7c3518));
 }
 
 /// Glowcap Hollow's floor: dark earth woven with pale threads of fungus.
@@ -2555,6 +2597,22 @@ const SNOWY_TREE_LEGEND: Legend = &[
 ];
 
 /// The snag, burnt black with embers in its cracks.
+/// Dead scrub on the mesa, bleached by sun and wind.
+const DRY_SNAG_LEGEND: Legend = &[
+    ('t', rgb(0xa8916a)), // dry wood
+    ('T', rgb(0x7a6748)), // shaded wood
+    ('m', rgb(0x8a9a5b)), // a last few leaves
+    ('s', rgb(0x8f3f1f)), // shadow on the rock
+];
+
+/// Mesa buttes: layered red sandstone, bleached pale at the top.
+const MESA_LEGEND: Legend = &[
+    ('r', rgb(0x9a4522)), // red sandstone
+    ('R', rgb(0xc8693a)), // lit sandstone
+    ('w', rgb(0xe8c9a0)), // sun-bleached top
+    ('k', rgb(0x5e2a12)), // crevice
+];
+
 const CHARRED_LEGEND: Legend = &[
     ('t', rgb(0x2b2622)), // charred wood
     ('T', rgb(0x171412)), // shaded char
@@ -3007,6 +3065,7 @@ mod tests {
         assert_eq!(Biome::of(Zone::Emberhold.map()), Biome::Ash);
         assert_eq!(Biome::of(Zone::StarfallCrater.map()), Biome::Crater);
         assert_eq!(Biome::of(Zone::GlowcapHollow.map()), Biome::Fungal);
+        assert_eq!(Biome::of(Zone::WindscourMesa.map()), Biome::Mesa);
     }
 
     #[test]

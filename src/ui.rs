@@ -625,6 +625,7 @@ impl Game {
         match event {
             Event::Blocked | Event::Moved => {}
             Event::Mirage => self.notices.push("The waystone ahead wavers and melts into the heat haze. It was a mirage!", Instant::now()),
+            Event::Gust(dir) => self.notices.push(format!("A gust {} shoves you a step {}!", wind_from(dir), compass(dir)), Instant::now()),
             Event::Talk { speaker, line } => {
                 self.now = Instant::now();
                 self.screen = Screen::Talking(Dialogue::new(speaker, line, self.now));
@@ -1121,6 +1122,15 @@ fn world_view<'a>(
         };
         let fights = if left == 1 { "1 battle" } else { &format!("{left} battles") };
         place = place.push(text(format!("Blessing of {}: {} ({fights} left)", blessing.short_name(), blessing.description())).size(12).color(color));
+    }
+    if world.zone.windy() {
+        let (steps, dir) = world.next_gust();
+        let when = if steps == 1 { "next step".to_string() } else { format!("{steps} steps") };
+        place = place.push(
+            text(format!("Wind: a gust {} in {when}. Put rock or scrub at your back to shelter from it.", wind_from(dir)))
+                .size(12)
+                .color(Color::from_rgb8(0xfe, 0xd7, 0xaa)),
+        );
     }
     if world.tidal() {
         let turns = world.tide_turns_in();
@@ -1738,6 +1748,26 @@ fn arena_view<'a>(zone: Zone, hero: &'a Hero, streak: u32) -> Element<'a, Messag
     scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
 }
 
+/// Where a wind blowing `dir` comes from: "from the west" for a wind blowing east, and so on.
+fn wind_from(dir: Dir) -> &'static str {
+    match dir {
+        Dir::Right => "from the west",
+        Dir::Left => "from the east",
+        Dir::Down => "from the north",
+        Dir::Up => "from the south",
+    }
+}
+
+/// The compass direction `dir` points.
+fn compass(dir: Dir) -> &'static str {
+    match dir {
+        Dir::Right => "east",
+        Dir::Left => "west",
+        Dir::Down => "south",
+        Dir::Up => "north",
+    }
+}
+
 /// Beat a creature this many times and the bestiary records its full strength.
 const BESTIARY_STATS_AFTER: u32 = 5;
 
@@ -2128,6 +2158,8 @@ fn battle_view<'a>(
             Intent::Shell | Intent::Burrow => Color::from_rgb8(0x60, 0xa5, 0xfa),
             Intent::Erupt => Color::from_rgb8(0xef, 0x44, 0x44),
             Intent::Warp => Color::from_rgb8(0xa7, 0x8b, 0xfa),
+            Intent::Charge => Color::from_rgb8(0xfa, 0xcc, 0x15),
+            Intent::Lightning => Color::from_rgb8(0xef, 0x44, 0x44),
             Intent::Heavy | Intent::Pounce => Color::from_rgb8(0xef, 0x44, 0x44),
         };
         Some(text(format!("Next: {}", monster.telegraph(battle.intent))).size(13).color(color).into())
@@ -2186,6 +2218,8 @@ fn battle_view<'a>(
                 Intent::Burrow => "Nothing to hit: brace for the eruption",
                 Intent::Erupt => "Quarter damage, next strike x2",
                 Intent::Warp => "Hold steady: keep your stamina",
+                Intent::Charge => "It's only gathering: a free turn to strike",
+                Intent::Lightning => "Ground the lightning: no damage at all",
             };
             let defend_hint = format!("{defend_hint} · +{DEFEND_STAMINA_GAIN} stamina");
             let flee_chance = battle.flee_chance(hero);

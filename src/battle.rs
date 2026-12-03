@@ -55,6 +55,11 @@ const SPLIT_HP: f32 = 0.5;
 const SPLIT_ATTACK: f32 = 0.75;
 /// The smaller one is worth this much more XP, since the hero had to beat it twice.
 const SPLIT_XP: f32 = 1.5;
+/// How much an evasive monster takes off a power attack's accuracy.
+pub const EVASIVE_DODGE: u32 = 35;
+/// A thunderbird's gathered lightning.
+const LIGHTNING_POWER: f32 = 2.6;
+const LIGHTNING_ACCURACY: u32 = 95;
 /// A sandworm bursting up from underground.
 const ERUPT_POWER: f32 = 2.2;
 const ERUPT_ACCURACY: u32 = 90;
@@ -397,7 +402,8 @@ impl Battle {
                     let message = format!("You wind up a power attack with your {weapon_name}!");
                     let power = power * POWER_ATTACK_MULTIPLIER;
                     let kind = if ranged { HitKind::Ranged } else { HitKind::Power };
-                    self.hero_strike(message, power, POWER_ATTACK_ACCURACY, effectiveness, crit_chance, kind, rng)
+                    let accuracy = if self.monster.has(Quirk::Evasive) { POWER_ATTACK_ACCURACY - EVASIVE_DODGE } else { POWER_ATTACK_ACCURACY };
+                    self.hero_strike(message, power, accuracy, effectiveness, crit_chance, kind, rng)
                 };
                 if landed && !self.monster.is_defeated() {
                     let chance_multiplier = if action == Action::PowerAttack { POWER_ATTACK_EFFECT_MULTIPLIER } else { 1.0 };
@@ -531,7 +537,7 @@ impl Battle {
 
     /// Whether the monster's move this turn is a big telegraphed one, which guarding blunts most.
     fn heavy_intent(&self) -> bool {
-        matches!(self.intent, Intent::Heavy | Intent::Erupt)
+        matches!(self.intent, Intent::Heavy | Intent::Erupt | Intent::Lightning)
     }
 
     /// A free counterattack after guarding. Never misses.
@@ -600,6 +606,14 @@ impl Battle {
             }
             Intent::Shell => self.log.push(format!("The {name} stays tucked up in its shell.")),
             Intent::Burrow => self.log.push(format!("The {name} vanishes under the sand. The ground trembles...")),
+            Intent::Charge => self.log.push(format!("Lightning gathers around the {name}. It's going to strike next!")),
+            Intent::Lightning => {
+                if self.defending {
+                    self.log.push(format!("The {name} calls down the lightning, but your guard grounds it harmlessly!"));
+                } else {
+                    self.monster_hits(hero, "Lightning", power * LIGHTNING_POWER, LIGHTNING_ACCURACY, rng);
+                }
+            }
             Intent::Warp => {
                 if self.defending {
                     self.log.push("The starlight twists around you, but you hold steady.".to_string());
@@ -753,11 +767,15 @@ impl Battle {
             self.log.push(format!("The {} flies into a rage!", monster.name));
         }
 
-        let burrowed = self.intent == Intent::Burrow;
+        let (burrowed, charged) = (self.intent == Intent::Burrow, self.intent == Intent::Charge);
         self.intent = self.monster.choose_intent(self.potions_left(), self.distance, rng);
-        // Whatever goes down must come up: a burrowed monster always erupts next.
+        // Whatever goes down must come up: a burrowed monster always erupts next. Likewise,
+        // gathered lightning always strikes.
         if burrowed {
             self.intent = Intent::Erupt;
+        }
+        if charged {
+            self.intent = Intent::Lightning;
         }
         // An entranced hero can't guard, so a second song in a row would always land. The siren
         // presses her advantage with a plain attack instead.
@@ -1142,6 +1160,51 @@ mod tests {
         }
         assert_eq!(battle.hexed, MAX_HEX, "it stacks, but only so far");
         assert!(battle.strike_power(&hero) < power * 0.75);
+    }
+
+    #[test]
+    fn harpies_dodge_power_attacks_far_more_than_plain_ones() {
+        let mut rng = rand::rng();
+        let landed = |name: &str, action: Action, rng: &mut rand::rngs::ThreadRng| {
+            (0..400)
+                .filter(|_| {
+                    let mut hero = Hero::new(rng);
+                    let mut battle = sturdy_battle(&mut hero);
+                    battle.monster = Monster::spawn(&[name], 0, rng);
+                    battle.monster.max_hp = 10_000;
+                    battle.monster.hp = 10_000;
+                    battle.stamina = MAX_STAMINA;
+                    battle.intent = Intent::Light;
+                    battle.hero_acts(&mut hero, action, rng);
+                    battle.monster.hp < 10_000
+                })
+                .count()
+        };
+        let (harpy_power, goblin_power) = (landed("Harpy", Action::PowerAttack, &mut rng), landed("Goblin", Action::PowerAttack, &mut rng));
+        assert!(harpy_power < goblin_power * 2 / 3, "harpy {harpy_power}, goblin {goblin_power}");
+        assert!(landed("Harpy", Action::Attack, &mut rng) > 300, "plain attacks still land");
+    }
+
+    #[test]
+    fn a_thunderbird_charges_then_strikes_and_a_guard_grounds_it() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.monster = Monster::spawn(&["Thunderbird"], 0, &mut rng);
+        battle.intent = Intent::Charge;
+        let hp = hero.hp;
+        battle.monster_acts(&mut hero, &mut rng);
+        assert_eq!(hero.hp, hp, "gathering lightning, not attacking");
+        battle.end_turn(&mut hero, &mut rng);
+        assert_eq!(battle.intent, Intent::Lightning, "gathered lightning always strikes");
+        battle.defending = true;
+        battle.monster_acts(&mut hero, &mut rng);
+        assert_eq!(hero.hp, hp, "a guard grounds it completely");
+        battle.defending = false;
+        for _ in 0..10 {
+            battle.monster_acts(&mut hero, &mut rng);
+        }
+        assert!(hero.hp < hp, "unguarded, it hurts");
     }
 
     #[test]

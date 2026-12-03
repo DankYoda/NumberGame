@@ -1159,6 +1159,8 @@ pub fn monster(name: &str) -> Option<Sprite> {
         "Sandworm" => (&SANDWORM, SANDWORM_LEGEND),
         "Starspawn" => (&STARSPAWN, STARSPAWN_LEGEND),
         "Sporeling" => (&SPORELING, SPORELING_LEGEND),
+        "Harpy" => (&HARPY, HARPY_LEGEND),
+        "Thunderbird" => (&THUNDERBIRD, THUNDERBIRD_LEGEND),
         "Mycelid Shaman" => (&MYCELID, MYCELID_LEGEND),
         "Crater Golem" => (&CRATER_GOLEM, GOLEM_LEGEND),
         crate::monster::HEART => (&HEART, HEART_LEGEND),
@@ -1528,6 +1530,65 @@ const CROWN: Grid = [
     "................",
     "................",
     "................",
+    "................",
+    "................",
+];
+
+const HARPY_LEGEND: Legend = &[
+    ('h', rgb(0x7c2d12)), // wild hair
+    ('f', rgb(0xf2c9a0)), // face
+    ('k', rgb(0x111111)), // eyes
+    ('b', rgb(0x57534e)), // feathered body
+    ('w', rgb(0x6b7280)), // wings
+    ('W', rgb(0x9ca3af)), // lit wing feathers
+    ('t', rgb(0xfacc15)), // talons
+];
+
+#[rustfmt::skip]
+const HARPY: Grid = [
+    "................",
+    "......hhhh......",
+    ".....hffffh.....",
+    ".....fkffkf.....",
+    "w....hffffh....w",
+    "Ww....hbbh....wW",
+    "WWw..wbbbbw..wWW",
+    ".WWwwwbbbbwwwWW.",
+    "..WWwwbbbbwwWW..",
+    "....wwbbbbww....",
+    "......bbbb......",
+    ".....bb..bb.....",
+    ".....t....t.....",
+    "....tt....tt....",
+    "................",
+    "................",
+];
+
+const THUNDERBIRD_LEGEND: Legend = &[
+    ('d', rgb(0x1e3a8a)), // storm-blue feathers
+    ('D', rgb(0x2563eb)), // lit feathers
+    ('y', rgb(0xfacc15)), // lightning streaks and talons
+    ('Y', rgb(0xfef08a)), // brightest lightning
+    ('k', rgb(0xf8fafc)), // eye
+    ('b', rgb(0xf59e0b)), // beak
+];
+
+#[rustfmt::skip]
+const THUNDERBIRD: Grid = [
+    "................",
+    "..y.........y...",
+    "...y..dDDd..y...",
+    "..y..dDkDDbb.y..",
+    ".....dDDDDb.....",
+    "dd...ddDDdd...dd",
+    "DDd.dDDyDDDd.dDD",
+    "DDDddDDYyDDddDDD",
+    ".DDDddDyDDDddDD.",
+    "..DDDdDDyDDdDD..",
+    "....ddDDDDdd....",
+    "......dddd......",
+    ".....yy..yy.....",
+    "....yy....yy....",
     "................",
     "................",
 ];
@@ -2510,6 +2571,8 @@ mod tests {
             ("crown", &CROWN, CROWN_LEGEND),
             ("starspawn", &STARSPAWN, STARSPAWN_LEGEND),
             ("sporeling", &SPORELING, SPORELING_LEGEND),
+            ("harpy", &HARPY, HARPY_LEGEND),
+            ("thunderbird", &THUNDERBIRD, THUNDERBIRD_LEGEND),
             ("mycelid shaman", &MYCELID, MYCELID_LEGEND),
             ("crater golem", &CRATER_GOLEM, GOLEM_LEGEND),
             ("heart", &HEART, HEART_LEGEND),

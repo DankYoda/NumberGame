@@ -12,7 +12,7 @@
 ^ssowhwooooooooowhwooss^
 ^sTooooooooooooooooooTs^
 ^ssooooooooooooooooooss^
-^ssssssssssssssssssssss^
-^^sssssssTsssssTssssss^^
-^^^ssssssssssssssssss^^^
-^^^^^^^^^^^^^^^^^^^^^^^^
+^sssssssssss=ssssssssss^
+^^sssssssTss=ssTssssss^^
+^^^sssssssss=ssssssss^^^
+^^^^^^^^^^^^=^^^^^^^^^^^
