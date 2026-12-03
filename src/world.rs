@@ -14,6 +14,7 @@
 //! waystone the hero can travel to any other. The world also remembers every tile that has been on
 //! screen, for the minimap and the world map.
 
+use std::collections::{HashMap, VecDeque};
 use std::sync::LazyLock;
 
 use rand::Rng;
@@ -25,12 +26,18 @@ use crate::monster::{Monster, HEART};
 pub const VIEW_COLS: i32 = 17;
 pub const VIEW_ROWS: i32 = 11;
 
-/// Monsters within this many steps of the hero come after them.
+/// Monsters within this many steps of the hero spot them and give chase.
 const CHASE_RANGE: u32 = 4;
-/// Chance an idle monster takes a random step.
-const WANDER_CHANCE: f64 = 0.4;
-/// Every this many hero steps, if the zone is short of monsters, a new one turns up.
-const RESPAWN_STEPS: u32 = 10;
+/// Once alerted, a monster keeps chasing until the hero gets farther than this (or reaches safe ground).
+const LOSE_INTEREST_RANGE: u32 = 6;
+/// Brief reaction pause (ms) when a monster first spots the hero, so the `!` alert is readable.
+const ALERT_PAUSE_MS: u32 = 280;
+/// Chance an idle monster takes a random step when its wander timer fires.
+const WANDER_CHANCE: f64 = 0.65;
+/// Every this many milliseconds, if the zone is short of monsters, a new one turns up.
+const RESPAWN_INTERVAL_MS: u32 = 6000;
+/// Maximum tiles explored when routing a chasing monster around obstacles.
+const CHASE_SEARCH_LIMIT: usize = 48;
 /// The tide comes in and goes out on a cycle this many hero steps long...
 const TIDE_CYCLE: u32 = 24;
 /// ...and is in, flooding the tide flats, for the last this-many steps of it.
@@ -961,10 +968,35 @@ pub struct Npc {
     said: usize,
 }
 
+/// Milliseconds between steps when a monster is chasing, scaled by its speed stat.
+/// Fast predators (Dire Wolf, speed 18) move rapidly; heavy brutes (Cave Troll, speed 5) lumber.
+pub fn chase_interval_ms(speed: u32) -> u32 {
+    700_u32.saturating_sub(speed * 24).clamp(240, 620)
+}
+
+/// Milliseconds between idle wandering steps, with slight jitter so monsters move organically.
+fn wander_interval_ms(speed: u32, rng: &mut impl Rng) -> u32 {
+    let base = chase_interval_ms(speed) * 2;
+    let jitter = rng.random_range(80..=130);
+    (base * jitter) / 100
+}
+
 /// A monster roaming the hero's zone.
 pub struct Roamer {
+    pub id: u64,
     pub pos: Pos,
     pub monster: Monster,
+    /// Whether this monster has spotted the hero and is actively giving chase.
+    pub alerted: bool,
+    /// Milliseconds until this monster next moves.
+    cooldown_ms: u32,
+}
+
+impl Roamer {
+    /// How long one visual step glide should take for this monster, in milliseconds.
+    pub fn glide_ms(&self) -> u32 {
+        chase_interval_ms(self.monster.speed).clamp(160, 240)
+    }
 }
 
 /// What happened when the hero tried to take a step or interact with something.
@@ -981,9 +1013,9 @@ pub enum Event {
     Waystone { newly_lit: bool },
     /// The hero moved, and a waystone they were nearing turned out to be a mirage.
     Mirage,
-    /// A battle starts. `ambush` is true when the monster caught the hero, not the other way
-    /// around; `boss` is true when it's the zone's boss.
-    Encounter { monster: Monster, ambush: bool, boss: bool },
+    /// A battle starts. `ambush` is true when the monster caught the hero; `surprised` is true
+    /// when the hero walked into an unalerted monster; `boss` is true when it's the zone's boss.
+    Encounter { monster: Monster, ambush: bool, surprised: bool, boss: bool },
 }
 
 pub struct World {
@@ -993,6 +1025,10 @@ pub struct World {
     pub facing: Dir,
     /// The monsters in the hero's zone.
     pub roamers: Vec<Roamer>,
+    /// Next unique ID assigned to a spawned roamer.
+    next_roamer_id: u64,
+    /// Elapsed milliseconds waiting to respawn a missing monster in the current zone.
+    respawn_ms: u32,
     pub npcs: Vec<Npc>,
     /// Which zones' waystones have been lit, by [`Zone::index`].
     lit: [bool; Zone::ALL.len()],
@@ -1081,6 +1117,8 @@ impl World {
             hero: World::start(),
             facing: Dir::Up,
             roamers: Vec::new(),
+            next_roamer_id: 1,
+            respawn_ms: 0,
             npcs,
             lit: Default::default(),
             beaten: Default::default(),
@@ -1225,7 +1263,7 @@ impl World {
         Zone::ALL.into_iter().filter(|&zone| self.is_lit(zone)).collect()
     }
 
-    /// Whether the hero is wading through bog, so monsters get two moves for each of their steps.
+    /// Whether the hero is wading through bog, which slows their movement while monsters keep closing in.
     pub fn mired(&self) -> bool {
         self.tile(self.hero) == Tile::Bog
     }
@@ -1270,9 +1308,10 @@ impl World {
         }
     }
 
-    /// Turns the hero to face `dir` and moves them one step, then lets every monster move.
-    /// Villagers and other things just block the way; use [`World::interact`] on them. Stepping
-    /// off the map where a road leaves it takes the hero into the next zone.
+    /// Turns the hero to face `dir` and moves them one step. Monsters roam independently on their
+    /// own clock via [`World::tick_roamers`]. Villagers and other things just block the way; use
+    /// [`World::interact`] on them. Stepping off the map where a road leaves it takes the hero
+    /// into the next zone.
     pub fn step(&mut self, dir: Dir, rng: &mut impl Rng) -> Event {
         self.facing = dir;
         let target = self.hero.step(dir);
@@ -1293,7 +1332,8 @@ impl World {
             _ => {}
         }
         if let Some(i) = self.roamer_at(target) {
-            return Event::Encounter { monster: self.roamers.remove(i).monster, ambush: false, boss: false };
+            let roamer = self.roamers.remove(i);
+            return Event::Encounter { monster: roamer.monster, ambush: false, surprised: !roamer.alerted, boss: false };
         }
         if self.boss_at(target) {
             return self.boss_encounter(rng);
@@ -1308,7 +1348,8 @@ impl World {
                 break;
             }
             if let Some(i) = self.roamer_at(next) {
-                return Event::Encounter { monster: self.roamers.remove(i).monster, ambush: false, boss: false };
+                let roamer = self.roamers.remove(i);
+                return Event::Encounter { monster: roamer.monster, ambush: false, surprised: !roamer.alerted, boss: false };
             }
             if self.boss_at(next) {
                 return self.boss_encounter(rng);
@@ -1321,7 +1362,8 @@ impl World {
             let next = self.hero.step(dir);
             if self.tile(next).walkable() && !self.npc_at(next) {
                 if let Some(i) = self.roamer_at(next) {
-                    return Event::Encounter { monster: self.roamers.remove(i).monster, ambush: false, boss: false };
+                    let roamer = self.roamers.remove(i);
+                    return Event::Encounter { monster: roamer.monster, ambush: false, surprised: !roamer.alerted, boss: false };
                 }
                 if self.boss_at(next) {
                     return self.boss_encounter(rng);
@@ -1344,16 +1386,7 @@ impl World {
         }
         let mirage = self.dispel_mirages();
         self.steps += 1;
-
-        if self.steps.is_multiple_of(RESPAWN_STEPS) && self.roamers.len() < self.zone.population() {
-            self.spawn(rng);
-        }
-        let caught = self.move_roamers(rng).or_else(|| if self.mired() { self.move_roamers(rng) } else { None });
-        match caught {
-            Some(i) => Event::Encounter { monster: self.roamers.remove(i).monster, ambush: true, boss: false },
-            None if mirage => Event::Mirage,
-            None => Event::Moved,
-        }
+        if mirage { Event::Mirage } else { Event::Moved }
     }
 
     /// Where the quicksand drags the hero: one tile toward the middle of the pit they're in, if
@@ -1405,7 +1438,7 @@ impl World {
         let boss = self.boss_here().expect("there's a boss here");
         let danger = self.zone.danger();
         let monster = if boss.is_heart() { Monster::spawn_heart(danger, rng) } else { Monster::spawn_boss(boss.species, boss.name, danger, rng) };
-        Event::Encounter { monster, ambush: false, boss: true }
+        Event::Encounter { monster, ambush: false, surprised: false, boss: true }
     }
 
     /// Whether `zone`'s boss has been beaten.
@@ -1457,6 +1490,7 @@ impl World {
         self.zone = zone;
         self.hero = pos;
         self.roamers.clear();
+        self.respawn_ms = 0;
         self.sinking = false;
         self.vanished.clear();
         self.populate(rng);
@@ -1487,31 +1521,139 @@ impl World {
         }
     }
 
-    /// Each monster chases the hero if close, otherwise maybe wanders. Returns the index of a
-    /// monster that caught the hero.
-    fn move_roamers(&mut self, rng: &mut impl Rng) -> Option<usize> {
+    /// Briefly pauses all roaming monsters (for example, right after returning from a battle)
+    /// so the player isn't ambushed on the very first frame back on the map.
+    pub fn pause_roamers(&mut self, grace_ms: u32) {
+        for roamer in &mut self.roamers {
+            roamer.cooldown_ms = roamer.cooldown_ms.max(grace_ms);
+        }
+    }
+
+    /// Calms and pauses nearby roamers after fleeing a battle so the hero has room to reposition.
+    pub fn calm_roamers(&mut self, grace_ms: u32) {
+        for roamer in &mut self.roamers {
+            roamer.alerted = false;
+            roamer.cooldown_ms = roamer.cooldown_ms.max(grace_ms);
+        }
+    }
+
+    /// Advances autonomous monster roaming and respawning by `elapsed_ms` milliseconds.
+    /// Each monster moves on its own speed-based cadence, alerts with a short pause when spotting
+    /// the hero on wild ground, and routes around obstacles while chasing. Returns an ambush
+    /// encounter if a monster catches the hero.
+    pub fn tick_roamers(&mut self, elapsed_ms: u32, rng: &mut impl Rng) -> Option<Event> {
+        if self.zone.population() == 0 || elapsed_ms == 0 {
+            return None;
+        }
+        if self.roamers.len() < self.zone.population() {
+            self.respawn_ms = self.respawn_ms.saturating_add(elapsed_ms);
+            if self.respawn_ms >= RESPAWN_INTERVAL_MS {
+                self.respawn_ms = 0;
+                self.spawn(rng);
+            }
+        } else {
+            self.respawn_ms = 0;
+        }
+
+        // Roads, bridges, boardwalks and towns are safe: monsters lose interest if the hero retreats there.
+        let hero_in_wilds = self.map().tile(self.hero).wild();
+
         for i in 0..self.roamers.len() {
             let pos = self.roamers[i].pos;
-            let can_enter = |world: &World, to: Pos| world.tile(to).wild() && world.roamer_at(to).is_none() && !world.boss_at(to);
+            let dist = pos.distance(self.hero);
 
-            let next = if pos.distance(self.hero) <= CHASE_RANGE {
-                // Take whichever step gets closest, as long as it actually gets closer.
-                let mut options: Vec<Pos> = Dir::ALL.map(|d| pos.step(d)).into_iter().filter(|&to| to.distance(self.hero) < pos.distance(self.hero)).collect();
-                options.sort_by_key(|to| to.distance(self.hero));
-                options.into_iter().find(|&to| to == self.hero || can_enter(self, to))
-            } else if rng.random_bool(WANDER_CHANCE) {
-                Some(pos.step(Dir::ALL[rng.random_range(0..4)])).filter(|&to| to != self.hero && can_enter(self, to))
+            if !hero_in_wilds || dist > LOSE_INTEREST_RANGE {
+                self.roamers[i].alerted = false;
+            } else if !self.roamers[i].alerted && dist <= CHASE_RANGE {
+                // First time spotting the hero: flash `!` and hesitate briefly before charging.
+                self.roamers[i].alerted = true;
+                self.roamers[i].cooldown_ms = ALERT_PAUSE_MS;
+                continue;
+            }
+
+            if self.roamers[i].cooldown_ms > elapsed_ms {
+                self.roamers[i].cooldown_ms -= elapsed_ms;
+                continue;
+            }
+
+            let speed = self.roamers[i].monster.speed;
+            let alerted = self.roamers[i].alerted;
+
+            let next = if alerted && hero_in_wilds {
+                self.roamers[i].cooldown_ms = chase_interval_ms(speed);
+                self.chase_step(pos)
             } else {
-                None
+                self.roamers[i].cooldown_ms = wander_interval_ms(speed, rng);
+                if rng.random_bool(WANDER_CHANCE) {
+                    let options: Vec<Pos> = Dir::ALL
+                        .map(|d| pos.step(d))
+                        .into_iter()
+                        .filter(|&to| to != self.hero && self.can_roamer_enter(to))
+                        .collect();
+                    (!options.is_empty()).then(|| options[rng.random_range(0..options.len())])
+                } else {
+                    None
+                }
             };
 
             match next {
-                Some(to) if to == self.hero => return Some(i),
+                Some(to) if to == self.hero => {
+                    let monster = self.roamers.remove(i).monster;
+                    return Some(Event::Encounter { monster, ambush: true, surprised: false, boss: false });
+                }
                 Some(to) => self.roamers[i].pos = to,
                 None => {}
             }
         }
         None
+    }
+
+    /// Whether a roaming monster may step onto `to`.
+    fn can_roamer_enter(&self, to: Pos) -> bool {
+        self.tile(to).wild() && self.roamer_at(to).is_none() && !self.boss_at(to)
+    }
+
+    /// Picks the best next tile for a chasing monster at `from` to close in on `self.hero`,
+    /// using a small breadth-first search so monsters can route around trees and rocks.
+    fn chase_step(&self, from: Pos) -> Option<Pos> {
+        // Direct capture if already adjacent.
+        if from.distance(self.hero) == 1 {
+            return Some(self.hero);
+        }
+        // Bounded BFS over wild tiles to find the shortest path around obstacles.
+        let mut first_step: HashMap<Pos, Pos> = HashMap::new();
+        let mut queue = VecDeque::new();
+        for dir in Dir::ALL {
+            let step = from.step(dir);
+            if step == self.hero {
+                return Some(step);
+            }
+            if self.can_roamer_enter(step) {
+                first_step.insert(step, step);
+                queue.push_back(step);
+            }
+        }
+        let mut visited = queue.len();
+        while let Some(curr) = queue.pop_front() {
+            let origin_step = first_step[&curr];
+            for dir in Dir::ALL {
+                let next = curr.step(dir);
+                if next == self.hero {
+                    return Some(origin_step);
+                }
+                if visited < CHASE_SEARCH_LIMIT && !first_step.contains_key(&next) && self.can_roamer_enter(next) {
+                    first_step.insert(next, origin_step);
+                    queue.push_back(next);
+                    visited += 1;
+                }
+            }
+        }
+        // Fallback if blocked or out of search budget: take whichever valid step gets closest.
+        Dir::ALL
+            .map(|d| from.step(d))
+            .into_iter()
+            .filter(|&to| to.distance(self.hero) < from.distance(self.hero) && self.can_roamer_enter(to))
+            .min_by_key(|to| to.distance(self.hero))
     }
 
     /// Fills the hero's zone with its monsters.
@@ -1540,7 +1682,11 @@ impl World {
             Some(name) => Monster::spawn(&[name], zone.danger(), rng),
             None => Monster::spawn(zone.monsters(), zone.danger(), rng),
         };
-        self.roamers.push(Roamer { pos, monster });
+        let id = self.next_roamer_id;
+        self.next_roamer_id += 1;
+        let max_delay = wander_interval_ms(monster.speed, rng).max(250);
+        let cooldown_ms = rng.random_range(250..=max_delay);
+        self.roamers.push(Roamer { id, pos, monster, alerted: false, cooldown_ms });
     }
 
     fn roamer_at(&self, pos: Pos) -> Option<usize> {
@@ -1644,6 +1790,11 @@ mod tests {
         }
     }
 
+    /// Builds a roamer with `id` at `pos` for tests.
+    fn test_roamer(id: u64, pos: Pos, monster: Monster) -> Roamer {
+        Roamer { id, pos, monster, alerted: false, cooldown_ms: 0 }
+    }
+
     /// The hero standing on `hero` in Greenhollow, with one goblin at `monster`.
     fn world_with_one_monster(hero: Pos, monster: Pos) -> World {
         let mut world = World::new(&mut rand::rng());
@@ -1651,7 +1802,7 @@ mod tests {
         assert!(Zone::Greenhollow.map().tile(monster).wild(), "monster spot is wild");
         world.zone = Zone::Greenhollow;
         world.hero = hero;
-        world.roamers = vec![Roamer { pos: monster, monster: goblin }];
+        world.roamers = vec![test_roamer(1, monster, goblin)];
         world.steps = 1;
         world
     }
@@ -1659,16 +1810,73 @@ mod tests {
     #[test]
     fn walking_into_a_monster_starts_a_fight() {
         let mut world = world_with_one_monster(Pos { x: 5, y: 3 }, Pos { x: 6, y: 3 });
-        assert!(matches!(world.step(Dir::Right, &mut rand::rng()), Event::Encounter { ambush: false, .. }));
+        assert!(matches!(world.step(Dir::Right, &mut rand::rng()), Event::Encounter { ambush: false, surprised: true, .. }));
         assert!(world.roamers.is_empty());
         assert_eq!(world.hero, Pos { x: 5, y: 3 });
     }
 
     #[test]
-    fn nearby_monsters_chase_and_ambush() {
-        // Open meadow: the hero steps right, next to the goblin, and it pounces on them.
+    fn nearby_monsters_alert_then_chase_and_ambush_on_their_own() {
+        let mut rng = rand::rng();
+        // Open meadow: the hero steps right, next to the goblin, without moving again.
         let mut world = world_with_one_monster(Pos { x: 3, y: 3 }, Pos { x: 5, y: 3 });
-        assert!(matches!(world.step(Dir::Right, &mut rand::rng()), Event::Encounter { ambush: true, .. }));
+        assert!(matches!(world.step(Dir::Right, &mut rng), Event::Moved));
+        assert_eq!(world.hero, Pos { x: 4, y: 3 });
+        // First tick spots the hero and briefly telegraphs `!` before charging.
+        assert!(world.tick_roamers(50, &mut rng).is_none());
+        assert!(world.roamers[0].alerted);
+        assert_eq!(world.roamers[0].pos, Pos { x: 5, y: 3 });
+        // Once the alert pause elapses, the goblin lunges in and ambushes the hero on its own.
+        assert!(matches!(world.tick_roamers(ALERT_PAUSE_MS, &mut rng), Some(Event::Encounter { ambush: true, surprised: false, .. })));
+    }
+
+    #[test]
+    fn monsters_roam_autonomously_without_hero_input() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::Greenhollow, Zone::Greenhollow.waystone_arrival().0, &mut rng);
+        let before: Vec<Pos> = world.roamers.iter().map(|r| r.pos).collect();
+        for _ in 0..40 {
+            world.tick_roamers(100, &mut rng);
+        }
+        let after: Vec<Pos> = world.roamers.iter().map(|r| r.pos).collect();
+        assert_ne!(before, after, "monsters should wander on their own over time");
+    }
+
+    #[test]
+    fn fast_monsters_chase_quicker_than_slow_ones() {
+        let mut rng = rand::rng();
+        let wolf = Monster::spawn(&["Dire Wolf"], 0, &mut rng);
+        let troll = Monster::spawn(&["Cave Troll"], 0, &mut rng);
+        assert!(chase_interval_ms(wolf.speed) < chase_interval_ms(troll.speed));
+    }
+
+    #[test]
+    fn stepping_onto_a_road_shakes_off_pursuing_monsters() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::Greenhollow, Pos { x: 10, y: 5 }, &mut rng);
+        // (10, 5) is road; (9, 5) is wild meadow right beside it.
+        assert!(!world.tile(Pos { x: 10, y: 5 }).wild());
+        assert!(world.tile(Pos { x: 9, y: 5 }).wild());
+        let goblin = Monster::spawn(&["Goblin"], 0, &mut rng);
+        world.roamers = vec![Roamer { id: 1, pos: Pos { x: 9, y: 5 }, monster: goblin, alerted: true, cooldown_ms: 0 }];
+        // Standing on the road, monsters lose interest and never ambush you.
+        for _ in 0..20 {
+            assert!(world.tick_roamers(200, &mut rng).is_none());
+            assert!(!world.roamers[0].alerted);
+        }
+    }
+
+    #[test]
+    fn missing_monsters_respawn_over_time() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::Greenhollow, Zone::Greenhollow.waystone_arrival().0, &mut rng);
+        world.roamers.pop();
+        let reduced = world.roamers.len();
+        world.tick_roamers(RESPAWN_INTERVAL_MS, &mut rng);
+        assert_eq!(world.roamers.len(), reduced + 1);
     }
 
     fn has_a_troll(world: &World) -> bool {
@@ -1702,7 +1910,7 @@ mod tests {
         for zone in [Zone::Greenhollow, Zone::Darkwood, Zone::SunkenRuins, Zone::TrollCaverns] {
             world.enter(zone, zone.waystone_arrival().0, &mut rng);
             for _ in 0..200 {
-                world.move_roamers(&mut rng);
+                world.tick_roamers(1000, &mut rng);
                 assert!(world.roamers.iter().all(|m| world.tile(m.pos).wild()), "{}", zone.name());
             }
         }
@@ -1790,26 +1998,20 @@ mod tests {
     }
 
     #[test]
-    fn monsters_get_two_moves_while_the_hero_wades_through_bog() {
+    fn wading_into_bog_marks_the_hero_as_mired() {
         let mut rng = rand::rng();
         let mut world = World::new(&mut rng);
         world.enter(Zone::FenmireMarsh, Pos { x: 0, y: 10 }, &mut rng);
-        // The hero wades from (4, 4) to (5, 4), both bog, with a leech two steps south of (5, 4).
+        world.roamers.clear();
         assert_eq!((world.tile(Pos { x: 4, y: 4 }), world.tile(Pos { x: 5, y: 4 })), (Tile::Bog, Tile::Bog));
-        let leech = Monster::spawn(&["Marsh Leech"], 0, &mut rng);
-        world.roamers = vec![Roamer { pos: Pos { x: 5, y: 6 }, monster: leech }];
         world.hero = Pos { x: 4, y: 4 };
-        // On firm ground the leech would get one step and fall short. In the bog it gets two and
-        // catches the hero.
-        assert!(matches!(world.step(Dir::Right, &mut rng), Event::Encounter { ambush: true, .. }));
-
-        // Same setup, but stepping onto firm marsh grass: only one move, so no catch yet.
-        assert_eq!(world.tile(Pos { x: 3, y: 3 }), Tile::Marsh);
-        let leech = Monster::spawn(&["Marsh Leech"], 0, &mut rng);
-        world.roamers = vec![Roamer { pos: Pos { x: 3, y: 5 }, monster: leech }];
-        world.hero = Pos { x: 2, y: 3 };
+        assert!(world.mired());
         assert!(matches!(world.step(Dir::Right, &mut rng), Event::Moved));
-        assert_eq!(world.roamers[0].pos, Pos { x: 3, y: 4 });
+        assert!(world.mired());
+
+        assert_eq!(world.tile(Pos { x: 3, y: 3 }), Tile::Marsh);
+        world.hero = Pos { x: 3, y: 3 };
+        assert!(!world.mired());
     }
 
     /// The hero alone in the Frostspine, standing at `at`.
@@ -1845,7 +2047,7 @@ mod tests {
         let mut rng = rand::rng();
         let mut world = alone_in_the_frostspine(Pos { x: 18, y: 11 });
         let yeti = Monster::spawn(&["Yeti"], 0, &mut rng);
-        world.roamers = vec![Roamer { pos: Pos { x: 23, y: 11 }, monster: yeti }];
+        world.roamers = vec![test_roamer(1, Pos { x: 23, y: 11 }, yeti)];
         assert!(matches!(world.step(Dir::Right, &mut rng), Event::Encounter { ambush: false, .. }));
         assert_eq!(world.hero, Pos { x: 22, y: 11 });
     }
@@ -2018,14 +2220,14 @@ mod tests {
         world.hero = Pos { x: 10, y: 1 };
         // A crab on the beach right next to the flats, as the tide comes in.
         let crab = Monster::spawn(&["Reefclaw"], 0, &mut rng);
-        world.roamers.push(Roamer { pos: Pos { x: 4, y: 9 }, monster: crab });
+        world.roamers.push(test_roamer(99, Pos { x: 4, y: 9 }, crab));
         assert_eq!(world.map().tile(Pos { x: 5, y: 9 }), Tile::Shallows);
         world.steps = TIDE_CYCLE - HIGH_TIDE_STEPS;
         assert!(world.high_tide());
         // Monsters already out on the flats when the tide came in can stay there, but none wade in.
         let stranded: Vec<Pos> = world.roamers.iter().map(|r| r.pos).filter(|&pos| world.tile(pos) == Tile::Water).collect();
         for _ in 0..300 {
-            world.move_roamers(&mut rng);
+            world.tick_roamers(1000, &mut rng);
             for roamer in &world.roamers {
                 if world.tile(roamer.pos) == Tile::Water {
                     assert!(stranded.contains(&roamer.pos), "a monster waded into the flooded flats at {:?}", roamer.pos);
@@ -2202,14 +2404,14 @@ mod tests {
         let boss = world.boss_here().expect("a boss in Greenhollow");
         world.hero = boss.pos.step(Dir::Left);
         match world.step(Dir::Right, &mut rng) {
-            Event::Encounter { monster, boss: true, ambush: false } => assert_eq!(monster.name, "Goblin Chieftain"),
+            Event::Encounter { monster, boss: true, ambush: false, .. } => assert_eq!(monster.name, "Goblin Chieftain"),
             _ => panic!("expected a boss fight"),
         }
         assert_eq!(world.hero, boss.pos.step(Dir::Left), "the boss holds its ground");
         // Monsters never wander onto the boss's spot.
         for _ in 0..200 {
             world.spawn(&mut rng);
-            world.move_roamers(&mut rng);
+            world.tick_roamers(1000, &mut rng);
             assert!(world.roamers.iter().all(|r| r.pos != boss.pos));
             world.roamers.truncate(6);
         }

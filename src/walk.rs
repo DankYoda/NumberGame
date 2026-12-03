@@ -5,12 +5,16 @@
 //! and the camera between tiles instead of snapping. It also tracks which direction keys are held,
 //! so holding a key walks at a steady pace instead of at the operating system's key repeat rate.
 
+use std::collections::HashMap;
+
 use iced::time::{Duration, Instant};
 
 use crate::world::{Dir, Pos, World};
 
 /// How long one step from tile to tile takes.
 const STEP: Duration = Duration::from_millis(150);
+/// How long one step takes when wading through deep bog.
+const BOG_STEP: Duration = Duration::from_millis(320);
 /// How long each tile of a slide across ice takes. Faster than walking, since the hero is skidding.
 const SLIDE_TILE: Duration = Duration::from_millis(70);
 
@@ -32,10 +36,38 @@ impl Glide {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct RoamerGlide {
+    from: Pos,
+    to: Pos,
+    started: Instant,
+    duration: Duration,
+}
+
+impl RoamerGlide {
+    fn stationary(pos: Pos, now: Instant) -> Self {
+        RoamerGlide { from: pos, to: pos, started: now, duration: Duration::ZERO }
+    }
+
+    fn moving(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.started) < self.duration
+    }
+
+    fn at(&self, now: Instant) -> Glide {
+        let t = if self.duration.is_zero() {
+            1.0
+        } else {
+            (now.saturating_duration_since(self.started).as_secs_f32() / self.duration.as_secs_f32()).min(1.0)
+        };
+        let stride = (self.from != self.to && t < 1.0).then_some(t);
+        glide(self.from, self.to, t, stride)
+    }
+}
+
 pub struct Walk {
     hero_from: Pos,
-    /// Each roamer's position before the last step, matched to [`World::roamers`] by index.
-    roamers_from: Vec<Pos>,
+    /// Each roamer's independent glide state, keyed by [`crate::world::Roamer::id`].
+    roamers: HashMap<u64, RoamerGlide>,
     started: Instant,
     duration: Duration,
     /// Whether the hero slid across ice rather than walked.
@@ -48,9 +80,10 @@ pub struct Walk {
 
 impl Walk {
     pub fn new(world: &World, now: Instant) -> Self {
+        let roamers = world.roamers.iter().map(|r| (r.id, RoamerGlide::stationary(r.pos, now))).collect();
         Walk {
             hero_from: world.hero,
-            roamers_from: world.roamers.iter().map(|r| r.pos).collect(),
+            roamers,
             started: now,
             duration: Duration::ZERO,
             sliding: false,
@@ -59,14 +92,19 @@ impl Walk {
         }
     }
 
-    /// Whether a step is still being animated.
+    /// Whether the hero is still mid-step.
     pub fn moving(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.started) < self.duration
     }
 
-    /// Whether the map needs animation frames: a step is underway, or a key is waiting to take the next one.
+    /// Whether any roaming monster is currently gliding between tiles.
+    pub fn roamers_moving(&self, now: Instant) -> bool {
+        self.roamers.values().any(|g| g.moving(now))
+    }
+
+    /// Whether the map needs animation frames: the hero or any monster is gliding, or a key is held/queued.
     pub fn busy(&self, now: Instant) -> bool {
-        self.moving(now) || self.queued.is_some() || !self.held.is_empty()
+        self.moving(now) || self.roamers_moving(now) || self.queued.is_some() || !self.held.is_empty()
     }
 
     /// A direction key went down. Returns the direction to step in right away, if the hero is standing still.
@@ -102,24 +140,20 @@ impl Walk {
         self.queued.take().or_else(|| self.held.last().copied())
     }
 
-    /// Call just before the world takes a step, so the next frame can glide from here.
-    pub fn snapshot(world: &World) -> (Pos, Vec<Pos>) {
-        (world.hero, world.roamers.iter().map(|r| r.pos).collect())
-    }
-
-    /// Starts gliding from `before` (a [`Walk::snapshot`]) to wherever the world is now. Changing
-    /// zones or anything else that isn't a short move snaps straight there.
-    pub fn start(&mut self, before: (Pos, Vec<Pos>), changed_zone: bool, world: &World, now: Instant) {
-        let (hero_from, roamers_from) = before;
-        let tiles = hero_from.distance(world.hero);
-        if changed_zone || tiles == 0 {
-            self.snap(world);
+    /// Starts gliding the hero from `hero_from` to `world.hero`. Changing zones snaps everyone;
+    /// otherwise roaming monsters keep their own independent glides undisturbed.
+    pub fn start_hero(&mut self, hero_from: Pos, changed_zone: bool, world: &World, now: Instant) {
+        if changed_zone {
+            self.snap(world, now);
             return;
         }
-        // A monster that was caught or a new one appearing shifts the list; only glide when it still lines up.
-        let roamers_line_up = roamers_from.len() <= world.roamers.len()
-            && roamers_from.iter().zip(&world.roamers).all(|(from, now)| from.distance(now.pos) <= 2);
-        self.roamers_from = if roamers_line_up { roamers_from } else { world.roamers.iter().map(|r| r.pos).collect() };
+        self.sync_roamers(world, now);
+        let tiles = hero_from.distance(world.hero);
+        if tiles == 0 {
+            self.hero_from = world.hero;
+            self.duration = Duration::ZERO;
+            return;
+        }
         self.hero_from = hero_from;
         self.sliding = tiles > 1;
         // Steps taken back to back join up exactly, even though the next one only starts on the next
@@ -127,17 +161,47 @@ impl Walk {
         let previous_end = self.started + self.duration;
         let continuing = !self.duration.is_zero() && now.saturating_duration_since(previous_end) < CHAIN_WINDOW;
         self.started = if continuing { previous_end.min(now) } else { now };
-        self.duration = if self.sliding { SLIDE_TILE * tiles } else { STEP };
+        self.duration = if self.sliding {
+            SLIDE_TILE * tiles
+        } else if world.mired() {
+            BOG_STEP
+        } else {
+            STEP
+        };
+    }
+
+    /// Updates each roamer's independent glide state after [`World::tick_roamers`], starting a
+    /// smooth glide for any monster that just stepped onto an adjacent tile.
+    pub fn sync_roamers(&mut self, world: &World, now: Instant) {
+        self.roamers.retain(|id, _| world.roamers.iter().any(|r| r.id == *id));
+        for roamer in &world.roamers {
+            match self.roamers.get_mut(&roamer.id) {
+                Some(entry) if entry.to != roamer.pos => {
+                    if entry.to.distance(roamer.pos) == 1 {
+                        entry.from = entry.to;
+                        entry.to = roamer.pos;
+                        entry.started = now;
+                        entry.duration = Duration::from_millis(roamer.glide_ms() as u64);
+                    } else {
+                        *entry = RoamerGlide::stationary(roamer.pos, now);
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    self.roamers.insert(roamer.id, RoamerGlide::stationary(roamer.pos, now));
+                }
+            }
+        }
     }
 
     /// Draws everyone where they stand, with no gliding.
-    pub fn snap(&mut self, world: &World) {
+    pub fn snap(&mut self, world: &World, now: Instant) {
         self.hero_from = world.hero;
-        self.roamers_from = world.roamers.iter().map(|r| r.pos).collect();
         self.duration = Duration::ZERO;
+        self.roamers = world.roamers.iter().map(|r| (r.id, RoamerGlide::stationary(r.pos, now))).collect();
     }
 
-    /// How far through the current step, from 0 to 1.
+    /// How far through the current hero step, from 0 to 1.
     fn progress(&self, now: Instant) -> f32 {
         if self.duration.is_zero() {
             return 1.0;
@@ -153,15 +217,13 @@ impl Walk {
 
     /// Where to draw each of [`World::roamers`], in the same order.
     pub fn roamers(&self, world: &World, now: Instant) -> Vec<Glide> {
-        let t = self.progress(now);
         world
             .roamers
             .iter()
-            .enumerate()
-            .map(|(i, roamer)| {
-                let from = self.roamers_from.get(i).copied().unwrap_or(roamer.pos);
-                let stride = (from != roamer.pos && t < 1.0).then_some(t);
-                glide(from, roamer.pos, t, stride)
+            .map(|roamer| {
+                self.roamers
+                    .get(&roamer.id)
+                    .map_or_else(|| Glide::at(roamer.pos), |g| g.at(now))
             })
             .collect()
     }
@@ -204,5 +266,44 @@ mod tests {
         assert_eq!(walk.next_step(now + STEP), Some(Dir::Up), "then keep going while Up is held");
         walk.release(Dir::Up);
         assert_eq!(walk.next_step(now + STEP), None);
+    }
+
+    #[test]
+    fn roamers_glide_independently_of_the_hero() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.hero = Pos { x: 10, y: 17 };
+        world.step(Dir::Down, &mut rng); // enters Greenhollow
+        let now = Instant::now();
+        let mut walk = Walk::new(&world, now);
+        assert!(!walk.roamers_moving(now));
+
+        let old_pos = world.roamers[0].pos;
+        world.roamers[0].pos = Pos { x: old_pos.x + 1, y: old_pos.y };
+        walk.sync_roamers(&world, now);
+        assert!(walk.roamers_moving(now));
+        assert!(walk.busy(now));
+        assert!(!walk.moving(now), "hero is still standing still");
+
+        let mid = walk.roamers(&world, now + Duration::from_millis(80))[0];
+        assert!(mid.x > old_pos.x as f32 && mid.x < (old_pos.x + 1) as f32);
+        let done = walk.roamers(&world, now + Duration::from_millis(500))[0];
+        assert_eq!(done, Glide::at(world.roamers[0].pos));
+    }
+
+    #[test]
+    fn wading_through_bog_slows_the_hero_down() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.zone = crate::world::Zone::FenmireMarsh;
+        world.roamers.clear();
+        world.hero = Pos { x: 4, y: 4 }; // Bog
+        let now = Instant::now();
+        let mut walk = Walk::new(&world, now);
+        world.hero = Pos { x: 5, y: 4 }; // Bog
+        walk.start_hero(Pos { x: 4, y: 4 }, false, &world, now);
+        assert_eq!(walk.duration, BOG_STEP);
+        assert!(walk.moving(now + STEP), "still mid-step after a normal step's time");
+        assert!(!walk.moving(now + BOG_STEP));
     }
 }

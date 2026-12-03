@@ -68,8 +68,8 @@ pub struct MapView {
     /// Mirages the hero has seen through, drawn as plain sand.
     vanished: Vec<Pos>,
     hero: (Glide, Sprite),
-    /// Monsters and villagers.
-    others: Vec<(Glide, Sprite)>,
+    /// Monsters (with `alerted = true` when chasing) and villagers.
+    others: Vec<(Glide, Sprite, bool)>,
 }
 
 impl MapView {
@@ -83,10 +83,10 @@ impl MapView {
     /// The camera follows the hero.
     pub fn gliding(world: &World, hero_sprite: Sprite, hero: Glide, roamers: Vec<Glide>) -> Self {
         let map = world.map();
-        let monsters = world.roamers.iter().zip(roamers).filter_map(|(m, at)| Some((at, sprites::monster(m.monster.species)?)));
-        let boss = world.boss_here().and_then(|boss| Some((Glide::at(boss.pos), sprites::boss(boss.species)?)));
+        let monsters = world.roamers.iter().zip(roamers).filter_map(|(m, at)| Some((at, sprites::monster(m.monster.species)?, m.alerted)));
+        let boss = world.boss_here().and_then(|boss| Some((Glide::at(boss.pos), sprites::boss(boss.species)?, false)));
         let villagers =
-            world.npcs.iter().filter(|npc| npc.zone == world.zone).map(|npc| (Glide::at(npc.pos), sprites::villager(npc.villager)));
+            world.npcs.iter().filter(|npc| npc.zone == world.zone).map(|npc| (Glide::at(npc.pos), sprites::villager(npc.villager), false));
         MapView {
             map,
             biome: Biome::of(map),
@@ -146,13 +146,47 @@ impl<Message> canvas::Program<Message> for MapView {
                 }
             }
         }
-        for (at, sprite) in self.others.iter().chain([&self.hero]) {
+        for (at, sprite, _) in self.others.iter() {
             let origin = screen(camera, at.x, at.y);
             draw_entity_shadow(&mut frame, origin, TILE_SCALE);
             sprite.draw(&mut frame, Point::new(origin.x, origin.y - hop(at.stride) * TILE_SCALE), TILE_SCALE);
         }
+        {
+            let (at, sprite) = &self.hero;
+            let origin = screen(camera, at.x, at.y);
+            draw_entity_shadow(&mut frame, origin, TILE_SCALE);
+            sprite.draw(&mut frame, Point::new(origin.x, origin.y - hop(at.stride) * TILE_SCALE), TILE_SCALE);
+        }
+        // Alert `!` markers float cleanly above chasing monsters.
+        for (at, _, _) in self.others.iter().filter(|(_, _, alerted)| *alerted) {
+            let origin = screen(camera, at.x, at.y);
+            draw_alert_mark(&mut frame, Point::new(origin.x, origin.y - hop(at.stride) * TILE_SCALE), TILE_SCALE);
+        }
         vec![frame.into_geometry()]
     }
+}
+
+/// Draws a crisp pixel-art `!` badge above a monster that has spotted the hero.
+fn draw_alert_mark(frame: &mut Frame, origin: Point, scale: f32) {
+    let outline = rgb(0x181412);
+    let fill = rgb(0xef4444);
+    let highlight = rgb(0xfef08a);
+    let px = |frame: &mut Frame, gx: f32, gy: f32, w: f32, h: f32, color: Color| {
+        frame.fill_rectangle(
+            Point::new(origin.x + gx * scale, origin.y + gy * scale),
+            Size::new(w * scale, h * scale),
+            color,
+        );
+    };
+    // Centered over the 16px sprite, hovering slightly above its head.
+    // Dark outline behind stem and dot.
+    px(frame, 6.0, -7.0, 4.0, 5.0, outline);
+    px(frame, 6.0, -2.0, 4.0, 3.0, outline);
+    // Stem of `!`.
+    px(frame, 7.0, -6.0, 2.0, 3.0, fill);
+    px(frame, 7.0, -6.0, 1.0, 1.0, highlight);
+    // Dot of `!`.
+    px(frame, 7.0, -1.0, 2.0, 1.0, fill);
 }
 
 /// How many sprite pixels to lift a walker off the ground partway through a step, so walking has a
@@ -455,7 +489,7 @@ pub fn export_png(world: &World, hero: Sprite, path: &std::path::Path, scale: us
         }
     }
     let view = MapView::new(world, hero);
-    for (glide, sprite) in view.others.iter().chain([&view.hero]) {
+    for (glide, sprite) in view.others.iter().map(|(g, s, _)| (g, s)).chain([(&view.hero.0, &view.hero.1)]) {
         let origin = at(world.zone, Pos { x: glide.x as i32, y: glide.y as i32 });
         draw_entity_shadow(&mut image, origin, px);
         sprite.draw(&mut image, origin, px);

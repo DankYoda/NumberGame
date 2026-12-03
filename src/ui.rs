@@ -26,6 +26,12 @@ use crate::world::{Building, Dir, Event, World, WorldSave, Zone};
 const LOG_LINES_SHOWN: usize = 7;
 /// Screen pixels per sprite pixel.
 const SPRITE_SCALE: f32 = 5.0;
+/// How often the overworld ticks autonomous monster roaming while the hero is out on the map.
+const ROAM_TICK: Duration = Duration::from_millis(50);
+/// Brief breathing room (ms) after finishing a battle before nearby monsters resume moving.
+const POST_BATTLE_GRACE_MS: u32 = 750;
+/// Longer breathing room (ms) after fleeing a battle so the hero can reposition safely.
+const POST_FLEE_GRACE_MS: u32 = 1500;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -52,8 +58,10 @@ pub enum Message {
     TravelSelected,
     Travel(Zone),
     Act(Action),
-    /// After a win: collect the rewards and head back out into the world.
+    /// After a win or escape: collect any rewards and head back out into the world.
     Continue,
+    /// Space/Enter after a battle ends: continues after a win/escape, or climbs out of the Pit.
+    BattleConfirm,
     Equip(usize),
     Unequip(Slot),
     /// Sell a bag item to the shop.
@@ -99,6 +107,8 @@ pub enum Message {
     MapResized(iced::Size),
     /// Animation clock, only running while hit flashes, damage numbers or a step on the map are showing.
     Tick(Instant),
+    /// Autonomous monster roaming clock, active while out on the map in a wild zone.
+    RoamTick(Instant),
 }
 
 pub enum Screen {
@@ -138,6 +148,8 @@ pub struct Game {
     /// Gliding between tiles on the map, and which direction keys are held.
     walk: Walk,
     now: Instant,
+    /// When autonomous roaming last ticked, so elapsed time stays smooth across pauses.
+    last_roam_tick: Instant,
     /// Gold in the Deepcoin Vault. It outlives the hero: a new hero can draw on it.
     bank: u32,
     /// Waves of the Pit beaten in the current run. Leaving the Pit ends the run.
@@ -171,6 +183,7 @@ impl Default for Game {
             walk: Walk::new(&world, now),
             world,
             now,
+            last_roam_tick: now,
             bank: 0,
             arena_streak: 0,
             saves,
@@ -182,6 +195,7 @@ impl Default for Game {
 
 impl Game {
     pub fn update(&mut self, message: Message) {
+        let was_world = matches!(self.screen, Screen::World);
         match message {
             Message::Walk(dir) => {
                 if matches!(self.screen, Screen::World) {
@@ -275,8 +289,10 @@ impl Game {
                 if zone == self.world.zone {
                     self.screen = Screen::World;
                 } else if self.world.travel(zone, &mut rand::rng()) {
-                    self.walk.snap(&self.world);
-                    self.notices.push(format!("The waystone's light folds around you, and you step out in {}.", zone.name()), Instant::now());
+                    let now = Instant::now();
+                    self.walk.snap(&self.world, now);
+                    self.last_roam_tick = now;
+                    self.notices.push(format!("The waystone's light folds around you, and you step out in {}.", zone.name()), now);
                     self.screen = Screen::World;
                     self.autosave();
                 }
@@ -286,37 +302,75 @@ impl Game {
                     let prev_distance = battle.distance;
                     battle.take_turn(&mut self.hero, action);
                     self.now = Instant::now();
-                    self.popups.on_turn(&battle.hits, prev_distance, battle.distance, battle.outcome.is_some(), self.now);
+                    let ended = matches!(battle.outcome, Some(Outcome::Won | Outcome::Lost));
+                    self.popups.on_turn(&battle.hits, prev_distance, battle.distance, ended, self.now);
+                }
+            }
+            Message::BattleConfirm => {
+                let outcome = match &self.screen {
+                    Screen::Battle(battle) => (battle.outcome, battle.arena.is_some()),
+                    _ => return,
+                };
+                match outcome {
+                    (Some(Outcome::Won | Outcome::Fled), _) => self.update(Message::Continue),
+                    (Some(Outcome::Lost), true) => self.update(Message::ArenaYield),
+                    _ => {}
                 }
             }
             Message::Continue => {
                 if let Screen::Battle(battle) = &mut self.screen {
-                    if battle.outcome == Some(Outcome::Won) {
-                        let arena_wave = battle.arena;
-                        let (boss_zone, boss_name) = (battle.boss, battle.monster.name.clone());
-                        let found = std::mem::take(&mut battle.loot);
-                        let names: Vec<String> = found.iter().map(|item| item.name().to_string()).collect();
-                        self.notices.push(format!(
-                            "Defeated the {}: +{} XP, +{} gold. Found {}.",
-                            battle.monster.name,
-                            battle.monster.xp,
-                            battle.gold,
-                            names.join(" and ")
-                        ), Instant::now());
-                        self.hero.bag.extend(found);
-                        for level in self.hero.gain_xp(battle.monster.xp) {
-                            self.notices.push(format!("Level up! You reached level {level} (+{HP_PER_LEVEL} max HP, +{STRENGTH_PER_LEVEL} ATK)."), Instant::now());
+                    match battle.outcome {
+                        Some(Outcome::Won) => {
+                            let arena_wave = battle.arena;
+                            let (boss_zone, boss_name) = (battle.boss, battle.monster.name.clone());
+                            let found = std::mem::take(&mut battle.loot);
+                            let names: Vec<String> = found.iter().map(|item| item.name().to_string()).collect();
+                            self.notices.push(format!(
+                                "Defeated the {}: +{} XP, +{} gold. Found {}.",
+                                battle.monster.name,
+                                battle.monster.xp,
+                                battle.gold,
+                                names.join(" and ")
+                            ), Instant::now());
+                            self.hero.bag.extend(found);
+                            for level in self.hero.gain_xp(battle.monster.xp) {
+                                self.notices.push(format!("Level up! You reached level {level} (+{HP_PER_LEVEL} max HP, +{STRENGTH_PER_LEVEL} ATK)."), Instant::now());
+                            }
+                            self.hero.gold += battle.gold;
+                            self.hero.pack = std::mem::take(&mut battle.pack); // unused supplies come along
+                            self.wins += 1;
+                            self.popups.clear();
+                            match (arena_wave, boss_zone) {
+                                (Some(wave), _) => self.arena_won(wave),
+                                (None, Some(zone)) => {
+                                    self.boss_won(zone, &boss_name);
+                                    if matches!(self.screen, Screen::World) {
+                                        let now = Instant::now();
+                                        self.world.pause_roamers(POST_BATTLE_GRACE_MS);
+                                        self.walk.snap(&self.world, now);
+                                    }
+                                }
+                                (None, None) => {
+                                    let now = Instant::now();
+                                    self.world.pause_roamers(POST_BATTLE_GRACE_MS);
+                                    self.walk.snap(&self.world, now);
+                                    self.screen = Screen::World;
+                                }
+                            }
+                            self.autosave();
                         }
-                        self.hero.gold += battle.gold;
-                        self.hero.pack = std::mem::take(&mut battle.pack); // unused supplies come along
-                        self.wins += 1;
-                        self.popups.clear();
-                        match (arena_wave, boss_zone) {
-                            (Some(wave), _) => self.arena_won(wave),
-                            (None, Some(zone)) => self.boss_won(zone, &boss_name),
-                            (None, None) => self.screen = Screen::World,
+                        Some(Outcome::Fled) => {
+                            let now = Instant::now();
+                            let name = battle.monster.name.clone();
+                            self.hero.pack = std::mem::take(&mut battle.pack); // unused supplies come along
+                            self.popups.clear();
+                            self.world.calm_roamers(POST_FLEE_GRACE_MS);
+                            self.walk.snap(&self.world, now);
+                            self.notices.push(format!("You escaped from the {name}."), now);
+                            self.screen = Screen::World;
+                            self.autosave();
                         }
-                        self.autosave();
+                        _ => {}
                     }
                 }
             }
@@ -492,17 +546,33 @@ impl Game {
                     }
                 }
             }
+            Message::RoamTick(now) => {
+                if matches!(self.screen, Screen::World) {
+                    self.now = now;
+                    let elapsed_ms = now
+                        .saturating_duration_since(self.last_roam_tick)
+                        .min(Duration::from_millis(200))
+                        .as_millis() as u32;
+                    self.last_roam_tick = now;
+                    let event = self.world.tick_roamers(elapsed_ms, &mut rand::rng());
+                    self.walk.sync_roamers(&self.world, now);
+                    if let Some(event) = event {
+                        self.handle_world_event(event);
+                    }
+                }
+            }
         }
         // Once something else is on screen, key releases stop arriving, so don't keep walking afterwards.
         if !matches!(self.screen, Screen::World) {
             self.walk.let_go();
+        } else if !was_world {
+            self.last_roam_tick = Instant::now();
         }
     }
 
     /// Takes one step on the map and starts gliding there.
     fn take_step(&mut self, dir: Dir) {
         self.now = Instant::now();
-        let before = Walk::snapshot(&self.world);
         let (zone, hero) = (self.world.zone, self.world.hero);
         let event = self.world.step(dir, &mut rand::rng());
         if (self.world.zone, self.world.hero) != (zone, hero) {
@@ -515,7 +585,7 @@ impl Game {
                 self.notices.push("The poison has worn off.", Instant::now());
             }
         }
-        self.walk.start(before, self.world.zone != zone, &self.world, self.now);
+        self.walk.start_hero(hero, self.world.zone != zone, &self.world, self.now);
         self.handle_world_event(event);
     }
 
@@ -558,16 +628,23 @@ impl Game {
                 }
                 self.screen = Screen::Inside(building);
             }
-            Event::Encounter { monster, ambush, boss } => {
+            Event::Encounter { monster, ambush, surprised, boss } => {
                 let opener = if boss {
                     format!("The {} rises to meet you!", monster.name)
                 } else if ambush {
                     format!("The {} ambushes you!", monster.name)
+                } else if surprised {
+                    format!("You catch the {} off guard!", monster.name)
                 } else {
                     format!("You charge at the {}!", monster.name)
                 };
                 let pack = std::mem::take(&mut self.hero.pack);
                 let mut battle = Battle::new(&self.hero, monster, pack);
+                if ambush {
+                    battle.start_ambushed();
+                } else if surprised {
+                    battle.start_surprised();
+                }
                 battle.boss = boss.then_some(self.world.zone);
                 battle.log.insert(0, opener);
                 self.now = Instant::now();
@@ -640,6 +717,7 @@ impl Game {
         self.walk = Walk::new(&world, now);
         self.world = world;
         self.now = now;
+        self.last_roam_tick = now;
         self.active_slot = slot;
         self.notices = Notices::default();
         self.notices.push("You stumble through an old stone arch and land on cobbles. The air smells of woodsmoke and pine.", now);
@@ -689,6 +767,7 @@ impl Game {
         self.walk = Walk::new(&world, now);
         self.world = world;
         self.now = now;
+        self.last_roam_tick = now;
         self.active_slot = slot;
         self.slots[slot] = SlotState::Occupied(data);
         self.notices = Notices::default();
@@ -697,13 +776,19 @@ impl Game {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let walking = matches!(self.screen, Screen::World) && self.walk.busy(Instant::now());
+        let now = Instant::now();
+        let walking = matches!(self.screen, Screen::World) && self.walk.busy(now);
         let in_battle = matches!(self.screen, Screen::Battle(_));
-        let typing = matches!(&self.screen, Screen::Talking(talk) if !talk.typed(Instant::now()));
-        let fading = !in_battle && !matches!(self.screen, Screen::Title { .. } | Screen::NewHero { .. }) && self.notices.active(Instant::now());
+        let typing = matches!(&self.screen, Screen::Talking(talk) if !talk.typed(now));
+        let fading = !in_battle && !matches!(self.screen, Screen::Title { .. } | Screen::NewHero { .. }) && self.notices.active(now);
         let animation = if in_battle || self.popups.is_active() || walking || typing || fading {
             // About 60 frames a second.
             time::every(Duration::from_millis(16)).map(Message::Tick)
+        } else {
+            Subscription::none()
+        };
+        let roaming = if matches!(self.screen, Screen::World) && self.world.zone.population() > 0 {
+            time::every(ROAM_TICK).map(Message::RoamTick)
         } else {
             Subscription::none()
         };
@@ -716,9 +801,10 @@ impl Game {
             Screen::Help { .. } => keyboard::listen().filter_map(help_key),
             Screen::Inside(_) => keyboard::listen().filter_map(building_key),
             Screen::Talking(_) => keyboard::listen().filter_map(talk_key),
+            Screen::Battle(_) => keyboard::listen().filter_map(battle_key),
             _ => Subscription::none(),
         };
-        Subscription::batch([animation, movement])
+        Subscription::batch([animation, roaming, movement])
     }
 
     pub fn view(&self) -> Element<'_, Message> {
@@ -868,6 +954,29 @@ fn building_key(event: keyboard::Event) -> Option<Message> {
     matches!(key.as_ref(), Key::Named(Named::Escape)).then_some(Message::Leave)
 }
 
+/// In battle: Q/W/E/R/T/Y trigger combat actions, 1-5 trigger potions and supplies,
+/// and Space/Enter continues once the fight is over.
+fn battle_key(event: keyboard::Event) -> Option<Message> {
+    let keyboard::Event::KeyPressed { key, repeat: false, .. } = event else {
+        return None;
+    };
+    match key.as_ref() {
+        Key::Character("q" | "Q") => Some(Message::Act(Action::Attack)),
+        Key::Character("w" | "W") => Some(Message::Act(Action::PowerAttack)),
+        Key::Character("e" | "E") => Some(Message::Act(Action::Defend)),
+        Key::Character("r" | "R") => Some(Message::Act(Action::Advance)),
+        Key::Character("t" | "T") => Some(Message::Act(Action::Retreat)),
+        Key::Character("y" | "Y") => Some(Message::Act(Action::Flee)),
+        Key::Character("1") => Some(Message::Act(Action::Potion)),
+        Key::Character("2") => Some(Message::Act(Action::Use(Supply::Whetstone))),
+        Key::Character("3") => Some(Message::Act(Action::Use(Supply::IronbarkTonic))),
+        Key::Character("4") => Some(Message::Act(Action::Use(Supply::StaminaDraught))),
+        Key::Character("5") => Some(Message::Act(Action::Use(Supply::Antidote))),
+        Key::Named(Named::Space | Named::Enter) => Some(Message::BattleConfirm),
+        _ => None,
+    }
+}
+
 /// Floats a menu over the world: the map dims behind a see-through card, and clicks don't reach it.
 /// How wide the menu cards get. The world map scales to fill its card, so it gets a wider one.
 const MENU_WIDTH: f32 = 760.0;
@@ -925,7 +1034,7 @@ fn world_view<'a>(
     };
     let mut place = column![text(world.place_name()).size(22).color(Color::WHITE), danger].spacing(2);
     if world.mired() {
-        place = place.push(text("Wading through bog: monsters move twice as fast").size(12).color(Color::from_rgb8(0xc0, 0x8a, 0x4a)));
+        place = place.push(text("Wading through bog: slow going while monsters close in").size(12).color(Color::from_rgb8(0xc0, 0x8a, 0x4a)));
     }
     if world.scorching() {
         place = place.push(text("Scorching ash: every step burns you. The cinder road is cool.").size(12).color(Color::from_rgb8(0xf9, 0x73, 0x16)));
@@ -1391,12 +1500,15 @@ fn help_view<'a>() -> Element<'a, Message> {
 
     let controls = [
         ("Arrow keys / WASD", "Walk. Hold a direction to keep going."),
-        ("Space", "Talk to whoever you're facing, look at things, or light a waystone. In a conversation, show the rest of the page or carry on."),
+        ("Space", "Talk to whoever you're facing, look at things, or light a waystone. In a conversation or after a battle, carry on."),
         ("M", "World map. At a lit waystone, pick another with the arrow keys and press space to travel there."),
         ("I", "Your bag: equip gear and check your supplies."),
         ("H", "This help screen."),
         ("F5", "Quick save to your current save slot. Progress also autosaves as you play."),
         ("Esc", "Open the pause & save menu, close a menu, or step back out of a building."),
+        ("Q / W / E", "In battle: Attack, Power Attack, Defend."),
+        ("R / T / Y", "In battle: Advance, Retreat, Flee."),
+        ("1 – 5", "In battle: Potion, Whetstone, Ironbark Tonic, Stamina Draught, Antidote."),
     ]
     .map(|(keys, what)| -> Element<'a, Message> {
         row![container(keycap(keys)).width(170), text(what).size(14).width(Fill)].spacing(12).align_y(Center).into()
@@ -1404,14 +1516,15 @@ fn help_view<'a>() -> Element<'a, Message> {
 
     let tips = [
         "Walk into doors to go inside. Rest at an inn to heal fully. HP carries over between fights.",
-        "Walk into a monster to fight it. Monsters that spot you give chase, and if one catches you, it ambushes you.",
-        "Roads, bridges and towns are safe: monsters never set foot on them.",
+        "Monsters roam the wilds on their own. When one spots you (!), it gives chase — if it catches you, it ambushes you up close. Catch an unalerted one for +1 stamina.",
+        "Roads, bridges and towns are safe: monsters never set foot on them and break off pursuit.",
         "Follow a road off the edge of the map to reach the next area. Each is tougher than the last.",
         "Light the waystone in each area to travel between them.",
-        "Bog is slow going: monsters get two moves for each step you take through it.",
+        "Bog is slow going: your steps take longer while nearby monsters keep closing in.",
         "Ice is slippery: step onto it and you slide until something stops you.",
         "Ash is scorching: each step burns a little HP, though it never takes your last point. The cinder road is cool.",
-        "In battle, click an action each turn. Defending, potions and supplies always go first.",
+        "In battle, click an action or use Q/W/E/R/T/Y and 1–5. Defending, moving, fleeing, potions and supplies always go first.",
+        "Fleeing is easier from a distance (guaranteed at distance 3 or while the monster is stunned), but isn't allowed in the Pit.",
     ]
     .map(|tip| -> Element<'a, Message> { row![text("•").size(14), text(tip).size(14).width(Fill)].spacing(8).into() });
 
@@ -1858,11 +1971,17 @@ fn battle_view<'a>(
 
     let controls: Element<'_, Message> = match battle.outcome {
         None => {
-            let action = |label: &'a str, hint: String, msg: Option<Message>| {
-                button(column![text(label).size(16), text(hint).size(11)].spacing(2))
-                    .padding(10)
-                    .width(Fill)
-                    .on_press_maybe(msg)
+            let action = |key: &'a str, label: &'a str, hint: String, msg: Option<Message>| {
+                button(
+                    column![
+                        row![keycap(key), text(label).size(15)].spacing(6).align_y(Center),
+                        text(hint).size(11),
+                    ]
+                    .spacing(3),
+                )
+                .padding([8, 10])
+                .width(Fill)
+                .on_press_maybe(msg)
             };
             let attack = battle.strike_power(hero);
             let in_reach = battle.can_attack(hero);
@@ -1889,10 +2008,66 @@ fn battle_view<'a>(
                 Intent::Warp => "Hold steady: keep your stamina",
             };
             let defend_hint = format!("{defend_hint} · +{DEFEND_STAMINA_GAIN} stamina");
+            let flee_chance = battle.flee_chance(hero);
+            let flee_hint = if !battle.can_flee() {
+                "Can't flee the Pit".to_string()
+            } else if flee_chance >= 100 {
+                "100% chance · clear path!".to_string()
+            } else {
+                format!("{flee_chance}% chance · higher from a distance")
+            };
+            let supply_btn = |key: &'a str, label: String, hint: String, msg: Option<Message>| -> Element<'a, Message> {
+                button(
+                    column![
+                        row![keycap(key), text(label).size(13)].spacing(5).align_y(Center),
+                        text(hint).size(11),
+                    ]
+                    .spacing(3),
+                )
+                .padding([7, 8])
+                .width(Fill)
+                .style(button::secondary)
+                .on_press_maybe(msg)
+                .into()
+            };
+            let potion_hint = if battle.potions_left() == 0 {
+                "None left".to_string()
+            } else if hero.hp >= hero.max_hp {
+                "HP is full".to_string()
+            } else {
+                "Restore HP".to_string()
+            };
+            let mut supplies_row = vec![supply_btn(
+                "1",
+                format!("Potion ({})", battle.potions_left()),
+                potion_hint,
+                battle.can_use_potion(hero).then_some(Message::Act(Action::Potion)),
+            )];
+            for (key, supply) in ["2", "3", "4", "5"].into_iter().zip(Supply::USABLE) {
+                let count = battle.pack.count(supply);
+                let hint = match supply {
+                    _ if count == 0 => "None. Buy in town".to_string(),
+                    Supply::Whetstone if battle.sharpened => "Already sharpened".to_string(),
+                    Supply::IronbarkTonic if battle.fortified => "Already active".to_string(),
+                    Supply::StaminaDraught if battle.stamina == MAX_STAMINA => "Stamina is full".to_string(),
+                    Supply::Antidote if hero.poison == 0 => "Not poisoned".to_string(),
+                    Supply::Antidote => "Cure poison".to_string(),
+                    Supply::Whetstone => format!("+{:.0}% dmg rest of fight", (WHETSTONE_BONUS - 1.0) * 100.0),
+                    Supply::IronbarkTonic => format!("-{:.0}% dmg taken rest of fight", (1.0 - TONIC_DAMAGE_TAKEN) * 100.0),
+                    _ => "Refill stamina".to_string(),
+                };
+                supplies_row.push(supply_btn(
+                    key,
+                    format!("{} ({count})", supply.name()),
+                    hint,
+                    battle.can_use(hero, supply).then_some(Message::Act(Action::Use(supply))),
+                ));
+            }
             column![
                 row![
-                    action("Attack", attack_hint, in_reach.then_some(Message::Act(Action::Attack))),
+                    action("Q", "Attack", attack_hint, in_reach.then_some(Message::Act(Action::Attack))),
                     action(
+                        "W",
                         "Power Attack",
                         format!(
                             "~{:.0} dmg · {POWER_ATTACK_ACCURACY}% hit · costs {POWER_ATTACK_COST} stamina",
@@ -1900,45 +2075,21 @@ fn battle_view<'a>(
                         ),
                         (in_reach && battle.can_power_attack()).then_some(Message::Act(Action::PowerAttack))
                     ),
-                    action(
-                        "Potion",
-                        format!("{} left", battle.potions_left()),
-                        battle.can_use_potion(hero).then_some(Message::Act(Action::Potion))
-                    ),
+                    action("E", "Defend", defend_hint, Some(Message::Act(Action::Defend))),
                 ]
                 .spacing(10),
                 row![
-                    action("Defend", defend_hint, Some(Message::Act(Action::Defend))),
-                    action("Advance", "Step closer".to_string(), battle.can_advance().then_some(Message::Act(Action::Advance))),
+                    action("R", "Advance", "Step closer".to_string(), battle.can_advance().then_some(Message::Act(Action::Advance))),
                     action(
+                        "T",
                         "Retreat",
                         format!("Step back · costs {RETREAT_COST} stamina"),
                         battle.can_retreat().then_some(Message::Act(Action::Retreat))
                     ),
+                    action("Y", "Flee", flee_hint, battle.can_flee().then_some(Message::Act(Action::Flee))),
                 ]
                 .spacing(10),
-                row(Supply::USABLE.map(|supply| {
-                    let count = battle.pack.count(supply);
-                    let hint = match supply {
-                        _ if count == 0 => "None. Buy in town".to_string(),
-                        Supply::Whetstone if battle.sharpened => "Already sharpened".to_string(),
-                        Supply::IronbarkTonic if battle.fortified => "Already active".to_string(),
-                        Supply::StaminaDraught if battle.stamina == MAX_STAMINA => "Stamina is full".to_string(),
-                        Supply::Antidote if hero.poison == 0 => "Not poisoned".to_string(),
-                        Supply::Antidote => "Cure poison".to_string(),
-                        Supply::Whetstone => format!("+{:.0}% dmg rest of fight", (WHETSTONE_BONUS - 1.0) * 100.0),
-                        Supply::IronbarkTonic => format!("-{:.0}% dmg taken rest of fight", (1.0 - TONIC_DAMAGE_TAKEN) * 100.0),
-                        _ => "Refill stamina".to_string(),
-                    };
-                    let label = format!("{} ({count})", supply.name());
-                    button(column![text(label).size(14), text(hint).size(11)].spacing(2))
-                        .padding(8)
-                        .width(Fill)
-                        .style(button::secondary)
-                        .on_press_maybe(battle.can_use(hero, supply).then_some(Message::Act(Action::Use(supply))))
-                        .into()
-                }))
-                .spacing(10),
+                row(supplies_row).spacing(8),
             ]
             .spacing(10)
             .into()
@@ -1951,18 +2102,27 @@ fn battle_view<'a>(
                 text(battle.arena.map_or(String::new(), |wave| format!("Wave {wave} beaten: the Pit pays a purse of {} gold", arena::prize(wave))))
                     .size(14),
                 Column::with_children(loot).spacing(4).align_x(Center),
-                button("Continue").padding(10).on_press(Message::Continue),
+                button("Continue (Space)").padding(10).on_press(Message::Continue),
             ]
             .spacing(10)
             .align_x(Center)
             .width(Fill)
             .into()
         }
+        Some(Outcome::Fled) => column![
+            text("Escaped!").size(28),
+            text(format!("You slip away from the {} and catch your breath.", battle.monster.name)).size(14),
+            button("Return to map (Space)").padding(10).on_press(Message::Continue),
+        ]
+        .spacing(10)
+        .align_x(Center)
+        .width(Fill)
+        .into(),
         // Nobody dies in the Pit.
         Some(Outcome::Lost) if battle.arena.is_some() => column![
             text("You yield!").size(28),
             text("The crowd groans, then cheers you anyway. A pair of burly moles haul you out of the Pit.").size(14),
-            button("Climb out").padding(10).on_press(Message::ArenaYield),
+            button("Climb out (Space)").padding(10).on_press(Message::ArenaYield),
         ]
         .spacing(10)
         .align_x(Center)
@@ -2091,5 +2251,47 @@ pub fn rarity_color(rarity: Rarity) -> Color {
         Rarity::Rare => Color::from_rgb8(0x3b, 0x82, 0xf6),
         Rarity::Legendary => Color::from_rgb8(0xf5, 0x9e, 0x0b),
         Rarity::Mythic => Color::from_rgb8(0xa8, 0x55, 0xf7),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::keyboard::{Location, Modifiers};
+
+    fn key_press(key: Key) -> keyboard::Event {
+        keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+            location: Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: false,
+        }
+    }
+
+    #[test]
+    fn battle_shortcuts_map_qwerty_and_numbers() {
+        let cases = [
+            ("q", Action::Attack),
+            ("Q", Action::Attack),
+            ("w", Action::PowerAttack),
+            ("e", Action::Defend),
+            ("r", Action::Advance),
+            ("t", Action::Retreat),
+            ("y", Action::Flee),
+            ("1", Action::Potion),
+            ("2", Action::Use(Supply::Whetstone)),
+            ("3", Action::Use(Supply::IronbarkTonic)),
+            ("4", Action::Use(Supply::StaminaDraught)),
+            ("5", Action::Use(Supply::Antidote)),
+        ];
+        for (ch, expected) in cases {
+            let msg = battle_key(key_press(Key::Character(ch.into())));
+            assert!(matches!(msg, Some(Message::Act(act)) if act == expected), "key {ch:?}");
+        }
+        assert!(matches!(battle_key(key_press(Key::Named(Named::Space))), Some(Message::BattleConfirm)));
+        assert!(matches!(battle_key(key_press(Key::Named(Named::Enter))), Some(Message::BattleConfirm)));
     }
 }

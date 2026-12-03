@@ -59,6 +59,8 @@ pub enum Action {
     Advance,
     /// Fall back a step, out of reach of a melee attack. Costs stamina. Always goes first.
     Retreat,
+    /// Attempt to escape back to the overworld. Always goes first. Not allowed in the Pit.
+    Flee,
     /// Use a supply from your pack. Always goes first.
     Use(Supply),
 }
@@ -67,6 +69,7 @@ pub enum Action {
 pub enum Outcome {
     Won,
     Lost,
+    Fled,
 }
 
 /// Who took a hit.
@@ -163,6 +166,21 @@ impl Battle {
         battle
     }
 
+    /// Starts the fight at melee range because a chasing monster caught the hero on the map.
+    pub fn start_ambushed(&mut self) {
+        let mut rng = rand::rng();
+        self.distance = 0;
+        self.intent = self.monster.choose_intent(self.potions_left(), self.distance, &mut rng);
+        self.log.pop();
+        self.log.push("It's right on top of you! Raise your guard or strike back.".to_string());
+    }
+
+    /// Rewards catching an unalerted monster off guard with bonus opening stamina.
+    pub fn start_surprised(&mut self) {
+        self.gain_stamina(1);
+        self.log.push("Caught off guard! +1 stamina.".to_string());
+    }
+
     /// How far away the hero can attack from: the bow's range, or 0 for melee.
     pub fn reach(hero: &Hero) -> u32 {
         hero.weapon.as_ref().map_or(0, |w| w.range.max(0.0) as u32)
@@ -178,6 +196,29 @@ impl Battle {
 
     pub fn can_retreat(&self) -> bool {
         self.distance < MAX_DISTANCE && self.stamina >= RETREAT_COST
+    }
+
+    /// Whether fleeing is allowed (everywhere outside the Pit).
+    pub fn can_flee(&self) -> bool {
+        self.arena.is_none()
+    }
+
+    /// Percentage chance (0..=100) of escaping this turn: higher from a distance, faster when you
+    /// outpace the monster, and guaranteed at distance 3+ or while the monster is stunned/pinned.
+    pub fn flee_chance(&self, hero: &Hero) -> u32 {
+        if !self.can_flee() {
+            return 0;
+        }
+        if self.distance >= 3 || self.monster.statuses.stunned || (self.monster.statuses.pinned > 0 && self.distance > 0) {
+            return 100;
+        }
+        let base: i32 = match self.distance {
+            0 => 45,
+            1 => 65,
+            _ => 85,
+        };
+        let speed_bonus = ((hero.stats().speed as i32 - self.monster.speed as i32) * 3).clamp(-20, 25);
+        (base + speed_bonus).clamp(25, 95) as u32
     }
 
     /// True when firing a bow at a monster in melee range.
@@ -244,6 +285,7 @@ impl Battle {
             Action::PowerAttack => self.can_attack(hero) && self.can_power_attack(),
             Action::Advance => self.can_advance(),
             Action::Retreat => self.can_retreat(),
+            Action::Flee => self.can_flee(),
             Action::Use(supply) => self.can_use(hero, supply),
             Action::Defend => true,
         };
@@ -265,10 +307,10 @@ impl Battle {
             return;
         }
 
-        // Defending, potions and moving always go first; otherwise the faster side acts first.
+        // Defending, potions, moving and fleeing always go first; otherwise the faster side acts first.
         let hero_speed = hero.stats().speed;
         let hero_first = match action {
-            Action::Defend | Action::Potion | Action::Advance | Action::Retreat | Action::Use(_) => true,
+            Action::Defend | Action::Potion | Action::Advance | Action::Retreat | Action::Flee | Action::Use(_) => true,
             _ if hero_speed == self.monster.speed => rng.random_bool(0.5),
             _ => hero_speed > self.monster.speed,
         };
@@ -350,6 +392,15 @@ impl Battle {
                 self.stamina -= RETREAT_COST;
                 self.distance += 1;
                 self.log.push("You fall back a step.".to_string());
+            }
+            Action::Flee => {
+                let chance = self.flee_chance(hero);
+                if rng.random_range(1..=100) <= chance {
+                    self.outcome = Some(Outcome::Fled);
+                    self.log.push("You break away and escape!".to_string());
+                } else {
+                    self.log.push(format!("You try to flee, but the {} cuts off your escape!", self.monster.name));
+                }
             }
             Action::Use(supply) => {
                 self.pack.take(supply);
@@ -739,7 +790,7 @@ mod tests {
 
         match battle.outcome {
             Some(Outcome::Won) => assert!(!battle.loot.is_empty()),
-            Some(Outcome::Lost) => assert!(battle.loot.is_empty()),
+            Some(Outcome::Lost | Outcome::Fled) => assert!(battle.loot.is_empty()),
             None => panic!("battle never ended"),
         }
     }
@@ -1229,5 +1280,50 @@ mod tests {
         battle.inflict(Effect::Pin, 10);
         battle.monster_acts(&mut hero, &mut rng);
         assert_eq!(battle.distance, 2);
+    }
+
+    #[test]
+    fn ambush_starts_in_melee_and_surprise_grants_stamina() {
+        let mut rng = rand::rng();
+        let hero = Hero::new(&mut rng);
+        let mut ambushed = Battle::new(&hero, Monster::spawn(&["Goblin"], 0, &mut rng), Pack::default());
+        ambushed.start_ambushed();
+        assert_eq!(ambushed.distance, 0);
+        assert_ne!(ambushed.intent, Intent::Advance);
+
+        let mut surprised = Battle::new(&hero, Monster::spawn(&["Goblin"], 0, &mut rng), Pack::default());
+        let before = surprised.stamina;
+        surprised.start_surprised();
+        assert_eq!(surprised.stamina, before + 1);
+    }
+
+    #[test]
+    fn fleeing_scales_with_distance_and_is_blocked_in_the_pit() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.distance = 0;
+        let melee_chance = battle.flee_chance(&hero);
+        battle.distance = 2;
+        let mid_chance = battle.flee_chance(&hero);
+        battle.distance = 3;
+        let far_chance = battle.flee_chance(&hero);
+        assert!(melee_chance < mid_chance && mid_chance < far_chance);
+        assert_eq!(far_chance, 100);
+
+        // At distance 3+, fleeing always escapes immediately without taking damage.
+        let hp_before = hero.hp;
+        battle.take_turn(&mut hero, Action::Flee);
+        assert_eq!(battle.outcome, Some(Outcome::Fled));
+        assert_eq!(hero.hp, hp_before);
+        assert!(battle.loot.is_empty());
+
+        // In the Pit, fleeing is disallowed.
+        let mut arena_battle = sturdy_battle(&mut hero);
+        arena_battle.arena = Some(1);
+        assert!(!arena_battle.can_flee());
+        assert_eq!(arena_battle.flee_chance(&hero), 0);
+        arena_battle.take_turn(&mut hero, Action::Flee);
+        assert_eq!(arena_battle.outcome, None);
     }
 }

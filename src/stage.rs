@@ -1042,6 +1042,7 @@ fn draw_stage_hud(
     let (label, accent) = match outcome {
         Some(Outcome::Won) => (format!("{monster_name} defeated!"), rgb(0x4ade80)),
         Some(Outcome::Lost) => ("Fallen in battle...".to_string(), rgb(0xef4444)),
+        Some(Outcome::Fled) => ("Escaped!".to_string(), rgb(0x60a5fa)),
         None if distance == 0 => ("Melee range".to_string(), rgb(0xf97316)),
         None if in_reach && ranged_weapon => (format!("Distance {distance} · In bow range"), rgb(0xfacc15)),
         None => (format!("Distance {distance} · Out of reach"), rgb(0xcbd5e1)),
