@@ -613,22 +613,31 @@ impl Zone {
 
     /// The zone's boss: a mini boss guarding each wild zone, and The Crater's Heart in the crater.
     pub fn boss(self) -> Option<Boss> {
-        const fn boss(x: i32, y: i32, species: &'static str, name: &'static str) -> Option<Boss> {
-            Some(Boss { pos: Pos { x, y }, species, name })
+        // `hp` and `attack`: how many times tougher each mini boss is than the usual kind. Tuned with
+        // the balance report (`cargo test balance_report -- --ignored --nocapture`).
+        const fn boss(x: i32, y: i32, species: &'static str, name: &'static str, hp: f32, attack: f32) -> Option<Boss> {
+            Some(Boss { pos: Pos { x, y }, species, name, strength: (hp, attack) })
         }
         match self {
-            Zone::Greenhollow => boss(31, 15, "Goblin", "Goblin Chieftain"),
-            Zone::Darkwood => boss(27, 15, "Dire Wolf", "Alpha Dire Wolf"),
-            Zone::SunkenRuins => boss(4, 15, "Skeleton", "Skeleton Warden"),
-            Zone::SaltglassCoast => boss(33, 12, "Reefclaw", "Reefclaw Matriarch"),
-            Zone::TrollCaverns => boss(3, 3, "Cave Troll", "Elder Cave Troll"),
-            Zone::FenmireMarsh => boss(31, 4, "Bog Wraith", "Elder Bog Wraith"),
-            Zone::FrostspinePeaks => boss(31, 7, "Yeti", "Great Yeti"),
-            Zone::AshenWastes => boss(2, 13, "Salamander", "Elder Salamander"),
-            Zone::SunscorchDunes => boss(37, 16, "Sandworm", "Great Sandworm"),
-            Zone::StarfallCrater => boss(24, 8, HEART, HEART),
+            Zone::Greenhollow => boss(31, 15, "Goblin", "Goblin Chieftain", 5.0, 1.6),
+            Zone::Darkwood => boss(27, 15, "Dire Wolf", "Alpha Dire Wolf", 2.4, 1.25),
+            Zone::SunkenRuins => boss(4, 15, "Skeleton", "Skeleton Warden", 2.5, 1.25),
+            Zone::SaltglassCoast => boss(33, 12, "Reefclaw", "Reefclaw Matriarch", 1.6, 1.0),
+            Zone::TrollCaverns => boss(3, 3, "Cave Troll", "Elder Cave Troll", 1.5, 0.95),
+            Zone::FenmireMarsh => boss(31, 4, "Bog Wraith", "Elder Bog Wraith", 1.8, 1.15),
+            Zone::FrostspinePeaks => boss(31, 7, "Yeti", "Great Yeti", 1.6, 1.1),
+            Zone::AshenWastes => boss(2, 13, "Salamander", "Elder Salamander", 1.35, 0.8),
+            Zone::SunscorchDunes => boss(37, 16, "Sandworm", "Great Sandworm", 1.6, 0.95),
+            Zone::StarfallCrater => boss(24, 8, HEART, HEART, 0.8, 0.9),
             _ => None,
         }
+    }
+
+    /// A fresh copy of the zone's boss, ready to fight.
+    pub fn boss_monster(self, rng: &mut impl Rng) -> Option<Monster> {
+        let boss = self.boss()?;
+        let danger = self.danger();
+        Some(if boss.is_heart() { Monster::spawn_heart(danger, boss.strength, rng) } else { Monster::spawn_boss(boss.species, boss.name, danger, boss.strength, rng) })
     }
 
     /// A monster that always lives here. Whenever the zone gets a new monster and this one isn't
@@ -727,12 +736,14 @@ pub struct Shrine {
 
 /// A boss standing guard somewhere in its zone. Bosses never wander: the hero walks up to one
 /// when they're ready.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Boss {
     pub pos: Pos,
     /// Which bestiary monster it is.
     pub species: &'static str,
     pub name: &'static str,
+    /// How many times tougher than the usual kind it is: (HP, attack).
+    pub strength: (f32, f32),
 }
 
 impl Boss {
@@ -1618,9 +1629,7 @@ impl World {
 
     /// The hero walks up to the zone's boss, and the fight begins.
     fn boss_encounter(&self, rng: &mut impl Rng) -> Event {
-        let boss = self.boss_here().expect("there's a boss here");
-        let danger = self.zone.danger();
-        let monster = if boss.is_heart() { Monster::spawn_heart(danger, rng) } else { Monster::spawn_boss(boss.species, boss.name, danger, rng) };
+        let monster = self.zone.boss_monster(rng).expect("there's a boss here");
         Event::Encounter { monster, ambush: false, surprised: false, boss: true }
     }
 

@@ -1058,7 +1058,7 @@ mod tests {
         let mut hero = Hero::new(&mut rng);
         hero.max_hp = 10_000;
         hero.hp = 10_000;
-        let mut battle = Battle::new(&hero, Monster::spawn_heart(0, &mut rng), Pack::default());
+        let mut battle = Battle::new(&hero, Monster::spawn_heart(0, (1.0, 1.0), &mut rng), Pack::default());
         battle.distance = 0;
         assert_eq!(battle.monster.phase, 1);
         battle.stamina = 0;

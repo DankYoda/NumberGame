@@ -24,8 +24,6 @@ const BURROW_CHANCE: f64 = 0.3;
 /// Chance a warping monster bends the stars around the hero instead of attacking.
 const WARP_CHANCE: f64 = 0.3;
 /// A mini boss next to an ordinary monster of its kind.
-const BOSS_HP: f32 = 3.0;
-const BOSS_ATTACK: f32 = 1.25;
 const BOSS_ARMOR: f32 = 1.0;
 const BOSS_REWARD: u32 = 4;
 /// A shimmering Rare Elite roamer next to an ordinary monster of its kind.
@@ -144,7 +142,7 @@ const BESTIARY: [Template; 18] = [
     Template { name: "Dune Scorpion", hp: 54, attack: 14, armor: 3.0, speed: 13, xp: 58, gold: 44, attack_name: "Pincer", heavy_name: "Venom Sting", quirk: Quirk::Venom },
     Template { name: "Sandworm", hp: 90, attack: 16, armor: 2.0, speed: 7, xp: 64, gold: 48, attack_name: "Bite", heavy_name: "Thrash", quirk: Quirk::Burrower },
     Template { name: "Starspawn", hp: 70, attack: 18, armor: 1.0, speed: 15, xp: 80, gold: 60, attack_name: "Starbite", heavy_name: "Nova", quirk: Quirk::Warp },
-    Template { name: "Crater Golem", hp: 120, attack: 19, armor: 6.0, speed: 5, xp: 90, gold: 66, attack_name: "Slam", heavy_name: "Meteor Fist", quirk: Quirk::Berserker },
+    Template { name: "Crater Golem", hp: 100, attack: 18, armor: 4.0, speed: 5, xp: 90, gold: 66, attack_name: "Slam", heavy_name: "Meteor Fist", quirk: Quirk::Berserker },
     Template { name: HEART, hp: 160, attack: 18, armor: 4.0, speed: 10, xp: 400, gold: 400, attack_name: "Starlash", heavy_name: "Collapse", quirk: Quirk::Shellbound },
     Template { name: "Salamander", hp: 80, attack: 15, armor: 4.0, speed: 8, xp: 55, gold: 42, attack_name: "Searing Bite", heavy_name: "Tail Lash", quirk: Quirk::Regenerates },
 ];
@@ -230,12 +228,13 @@ impl Monster {
 
     /// A zone's mini boss: a `species` monster named `name`, far tougher than the usual kind, and
     /// far more rewarding.
-    pub fn spawn_boss(species: &str, name: &str, danger: u32, rng: &mut impl Rng) -> Self {
+    /// `hp` and `attack` say how many times tougher it is than the usual kind.
+    pub fn spawn_boss(species: &str, name: &str, danger: u32, (hp, attack): (f32, f32), rng: &mut impl Rng) -> Self {
         let mut boss = Monster::spawn(&[species], danger, rng);
         boss.name = name.to_string();
-        boss.max_hp = (boss.max_hp as f32 * BOSS_HP).round() as u32;
+        boss.max_hp = (boss.max_hp as f32 * hp).round() as u32;
         boss.hp = boss.max_hp;
-        boss.attack = (boss.attack as f32 * BOSS_ATTACK).round() as u32;
+        boss.attack = (boss.attack as f32 * attack).round() as u32;
         boss.armor += BOSS_ARMOR;
         boss.xp *= BOSS_REWARD;
         boss.gold *= BOSS_REWARD;
@@ -244,8 +243,12 @@ impl Monster {
     }
 
     /// The Crater's Heart, at the start of its first phase.
-    pub fn spawn_heart(danger: u32, rng: &mut impl Rng) -> Self {
+    /// `hp` and `attack` scale it, like a mini boss's.
+    pub fn spawn_heart(danger: u32, (hp, attack): (f32, f32), rng: &mut impl Rng) -> Self {
         let mut heart = Monster::spawn(&[HEART], danger, rng);
+        heart.max_hp = (heart.max_hp as f32 * hp).round() as u32;
+        heart.hp = heart.max_hp;
+        heart.attack = (heart.attack as f32 * attack).round() as u32;
         heart.enter_phase(1);
         heart
     }
@@ -421,7 +424,7 @@ mod tests {
     fn mini_bosses_are_tougher_and_richer_than_their_kind() {
         let mut rng = rand::rng();
         let goblin = Monster::spawn(&["Goblin"], 0, &mut rng);
-        let chief = Monster::spawn_boss("Goblin", "Goblin Chieftain", 0, &mut rng);
+        let chief = Monster::spawn_boss("Goblin", "Goblin Chieftain", 0, (3.0, 1.25), &mut rng);
         assert_eq!((chief.name.as_str(), chief.species), ("Goblin Chieftain", "Goblin"));
         assert!(chief.boss && chief.max_hp > goblin.max_hp * 2 && chief.attack > goblin.attack);
         assert!(chief.xp > goblin.xp * 2 && chief.gold > goblin.gold * 2);
@@ -431,7 +434,7 @@ mod tests {
     #[test]
     fn the_hearts_phases_follow_its_hp() {
         let mut rng = rand::rng();
-        let mut heart = Monster::spawn_heart(0, &mut rng);
+        let mut heart = Monster::spawn_heart(0, (1.0, 1.0), &mut rng);
         assert_eq!((heart.phase, heart.quirk), (1, Quirk::Shellbound));
         heart.hp = heart.max_hp * 2 / 3;
         assert_eq!(heart.phase_for_hp(), 2);

@@ -1,4 +1,6 @@
 mod arena;
+#[cfg(test)]
+mod balance;
 mod battle;
 mod dialogue;
 mod gear;
