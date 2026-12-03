@@ -266,6 +266,8 @@ fn draw_backdrop(frame: &mut Frame, zone: Zone, w: f32, h: f32, ground_y: f32, t
         Zone::Greenhollow => backdrop_greenhollow(frame, w, h, ground_y, t),
         Zone::Darkwood => backdrop_darkwood(frame, w, h, ground_y, t),
         Zone::SunkenRuins => backdrop_sunken_ruins(frame, w, h, ground_y, t),
+        // No monsters roam Saltmarrow, but if a fight ever happens there, it looks like the beach around it.
+        Zone::SaltglassCoast | Zone::Saltmarrow => backdrop_saltglass_coast(frame, w, h, ground_y, t),
         Zone::TrollCaverns => backdrop_troll_caverns(frame, w, h, ground_y, t),
         // No monsters roam Croakwater, but if a fight ever happens there, it looks like the marsh around it.
         Zone::FenmireMarsh | Zone::Croakwater => backdrop_fenmire_marsh(frame, w, h, ground_y, t),
@@ -549,6 +551,48 @@ fn backdrop_fenmire_marsh(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f
     }
 }
 
+fn backdrop_saltglass_coast(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32) {
+    sky_bands(frame, w, ground_y, &[rgb(0x4f9bd9), rgb(0x76b4e3), rgb(0xa2cdeb), rgb(0xcfe6f3)]);
+    pixel_cloud(frame, w * 0.18 + (t * 4.0) % 40.0, ground_y * 0.22, rgb(0xf8fafc));
+    pixel_cloud(frame, w * 0.66 + (t * 3.0) % 40.0, ground_y * 0.12, rgb(0xf1f5f9));
+
+    // The open sea along the horizon, with a few glints and a slow swell.
+    let sea_top = ground_y - 40.0;
+    frame.fill_rectangle(Point::new(0.0, sea_top), Size::new(w, 40.0), rgb(0x2a66b8));
+    frame.fill_rectangle(Point::new(0.0, sea_top), Size::new(w, 4.0), rgb(0x1f4f91));
+    for i in 0..9 {
+        let gx = ((i * 137 + 30) as f32 + (t * 6.0 + i as f32).sin() * 10.0) % w;
+        let gy = sea_top + 8.0 + ((i * 11) % 24) as f32;
+        frame.fill_rectangle(Point::new(gx, gy), Size::new(10.0, 2.0), rgb(0x9cc3f0));
+    }
+    // Surf breaking on the beach.
+    let surf = (t * 1.6).sin() * 6.0;
+    frame.fill_rectangle(Point::new(0.0, ground_y - 8.0 + surf * 0.3), Size::new(w, 6.0), rgb(0x6fa8dc));
+    frame.fill_rectangle(Point::new(0.0, ground_y - 4.0 + surf * 0.3), Size::new(w, 4.0), rgb(0xf1f5f9));
+
+    // Leaning palms at the edges.
+    for &(frac, lean) in &[(0.07, 1.0), (0.93, -1.0)] {
+        let x = w * frac;
+        let trunk = rgb(0x9a6b3c);
+        for i in 0..8 {
+            let fi = i as f32;
+            frame.fill_rectangle(Point::new(x + lean * fi * 2.0, ground_y + 6.0 - fi * 10.0), Size::new(8.0, 10.0), trunk);
+        }
+        let top = Point::new(x + lean * 16.0, ground_y - 76.0);
+        for &(dx, dy, fw) in &[(-30.0, 4.0, 28.0), (4.0, 4.0, 28.0), (-22.0, -6.0, 20.0), (6.0, -6.0, 20.0), (-6.0, -10.0, 16.0)] {
+            frame.fill_rectangle(Point::new(top.x + dx, top.y + dy), Size::new(fw, 6.0), rgb(0x3f9a3a));
+        }
+        frame.fill_rectangle(Point::new(top.x - 2.0, top.y + 6.0), Size::new(6.0, 6.0), rgb(0x6b4423));
+    }
+
+    // The beach, with damp sand near the water, pebbles and shells.
+    frame.fill_rectangle(Point::new(0.0, ground_y), Size::new(w, h - ground_y), rgb(0xe6d3a3));
+    frame.fill_rectangle(Point::new(0.0, ground_y), Size::new(w, 8.0), rgb(0xb9a47a));
+    for &(frac, dy, color) in &[(0.22, 18.0, 0xa8916a), (0.41, 30.0, 0xf9d5c9), (0.58, 14.0, 0xa8916a), (0.77, 26.0, 0xf4e7c3)] {
+        frame.fill_rectangle(Point::new(w * frac, ground_y + dy), Size::new(6.0, 4.0), rgb(color));
+    }
+}
+
 fn backdrop_frostspine_peaks(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32) {
     sky_bands(frame, w, ground_y, &[rgb(0x5288ba), rgb(0x78aad4), rgb(0xa3cbe8), rgb(0xd0e7f7)]);
 
@@ -748,7 +792,8 @@ fn draw_weaken_arrows(frame: &mut Frame, x: f32, y: f32, t: f32) {
 fn draw_intent_cue(frame: &mut Frame, intent: Intent, cx: f32, y: f32, t: f32) {
     let color = match intent {
         Intent::Heavy | Intent::Pounce => rgb(0xef4444),
-        Intent::Steal => rgb(0xf59e0b),
+        Intent::Steal | Intent::Song => rgb(0xf59e0b),
+        Intent::Shell => rgb(0x60a5fa),
         Intent::Light | Intent::Advance => return,
     };
     let bob = (t * 6.5).sin().abs() * 4.0;

@@ -295,6 +295,7 @@ impl Game {
                     Zone::Bramblewick => "You're back in Bramblewick.".to_string(),
                     Zone::Croakwater => "You reach Croakwater, a town of stilt-houses above the bog. Frogs peer at you from every porch.".to_string(),
                     Zone::Quillhaven => "You pass through the gate of Quillhaven. Chimney smoke curls over the palisade, and a porcupine salutes you.".to_string(),
+                    Zone::Saltmarrow => "You walk into Saltmarrow. Gulls wheel over the harbor, and the air smells of salt and tar.".to_string(),
                     _ => format!("You enter {}. {}.", zone.name(), zone.danger_label()),
                 };
                 self.notices.push(line, Instant::now());
@@ -525,6 +526,16 @@ fn world_view<'a>(
     }
     if world.scorching() {
         place = place.push(text("Scorching ash: every step burns you. The cinder road is cool.").size(12).color(Color::from_rgb8(0xf9, 0x73, 0x16)));
+    }
+    if world.tidal() {
+        let turns = world.tide_turns_in();
+        let steps = if turns == 1 { "step".to_string() } else { format!("{turns} steps") };
+        let tide = if world.high_tide() {
+            format!("High tide: the flats are flooded. It goes out in {steps}.")
+        } else {
+            format!("Low tide: the flats are walkable. It comes in in {steps}.")
+        };
+        place = place.push(text(tide).size(12).color(Color::from_rgb8(0x7d, 0xd3, 0xfc)));
     }
     let xp_needed = hero.xp_to_next_level();
     let vitals = column![
@@ -970,6 +981,9 @@ fn battle_view<'a>(zone: Zone, hero: &'a Hero, battle: &'a Battle, wins: u32, po
     if battle.braced {
         hero_info += &format!("\nBraced: next strike +{:.0}%", (BRACE_BONUS - 1.0) * 100.0);
     }
+    if battle.entranced {
+        hero_info += "\nENTRANCED: you'll lose your next turn";
+    }
     let buffs: Vec<&str> = [(battle.sharpened, Supply::Whetstone), (battle.fortified, Supply::IronbarkTonic)]
         .into_iter()
         .filter_map(|(active, supply)| active.then_some(supply.name()))
@@ -992,7 +1006,8 @@ fn battle_view<'a>(zone: Zone, hero: &'a Hero, battle: &'a Battle, wins: u32, po
         let color = match battle.intent {
             _ if monster.statuses.stunned => Color::from_rgb8(0x3f, 0xb9, 0x50),
             Intent::Light | Intent::Advance => Color::from_rgb8(0x9a, 0x9a, 0x9a),
-            Intent::Steal => Color::from_rgb8(0xf5, 0x9e, 0x0b),
+            Intent::Steal | Intent::Song => Color::from_rgb8(0xf5, 0x9e, 0x0b),
+            Intent::Shell => Color::from_rgb8(0x60, 0xa5, 0xfa),
             Intent::Heavy | Intent::Pounce => Color::from_rgb8(0xef, 0x44, 0x44),
         };
         Some(text(format!("Next: {}", monster.telegraph(battle.intent))).size(13).color(color).into())
@@ -1020,6 +1035,8 @@ fn battle_view<'a>(zone: Zone, hero: &'a Hero, battle: &'a Battle, wins: u32, po
             let in_reach = battle.can_attack(hero);
             let attack_hint = if !in_reach {
                 "Out of reach. Advance or wait".to_string()
+            } else if battle.shelled() {
+                format!("It's in its shell: blows glance off · +{ATTACK_STAMINA_GAIN} stamina")
             } else if battle.point_blank(hero) {
                 format!("~{:.0} dmg (point blank) · 95% hit · +{ATTACK_STAMINA_GAIN} stamina", attack)
             } else {
@@ -1030,6 +1047,8 @@ fn battle_view<'a>(zone: Zone, hero: &'a Hero, battle: &'a Battle, wins: u32, po
                 Intent::Light | Intent::Advance | Intent::Pounce => "Half damage, then riposte",
                 Intent::Heavy => "Quarter damage, next strike x2",
                 Intent::Steal => "Guard your potions, then riposte",
+                Intent::Shell => "Nothing to block: get your breath back",
+                Intent::Song => "Resist the song",
             };
             let defend_hint = format!("{defend_hint} · +{DEFEND_STAMINA_GAIN} stamina");
             column![

@@ -25,6 +25,8 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 | Greenhollow Meadow (south gate) | Goblin, Skeleton | base |
 | Darkwood (east, across the Old Bridge) | Dire Wolf, Goblin | +20% |
 | Sunken Ruins (south of the Darkwood, or east along the meadow road) | Skeleton, Orc Brute | +40% |
+| Saltglass Coast (south of Greenhollow, down the meadow road) | Reefclaw, Siren | +50% |
+| Saltmarrow (east along the coast road) | none | safe |
 | Troll Caverns (north of the Darkwood, through the mountains) | Cave Troll, Orc Brute | +70% |
 | Fenmire Marsh (east of the Darkwood) | Marsh Leech, Bog Wraith | +90% |
 | Croakwater (east of Fenmire, along the boardwalk) | none | safe |
@@ -49,6 +51,13 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 | Rare | 100 |
 | Legendary | 220 |
 | Mythic | 400 |
+- On the Saltglass Coast, the tide comes and goes. At low tide you can wade across the tide flats to the
+  sandbars; at high tide the flats are sea and nobody can step onto them, so watch the tide note on the map or
+  you may be stranded until it goes out. Reefclaws sometimes pull into their shells, and while they're in,
+  nothing gets through. Sirens sing: Defend to resist the song, or lose your next turn.
+- **Saltmarrow** is a harbor town of otters and seabirds east along the coast, with an inn (**The Gull's
+  Rest**), a shop (**The Salted Net**), a waystone, and villagers (Nell Saltwhisker the otter, Captain Squall
+  the gull, and Pelly the pelican).
 - In Fenmire Marsh, keep to the boardwalks if you can. Wading through bog is so slow that monsters
   get two moves for every step you take. Marsh Leeches heal by draining you, and a quarter of your
   blows pass straight through a Bog Wraith.

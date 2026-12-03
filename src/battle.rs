@@ -117,6 +117,8 @@ pub struct Battle {
     pub distance: u32,
     /// Every hit landed during the latest turn: strikes, ripostes, and bleeding.
     pub hits: Vec<Hit>,
+    /// The hero fell under a siren's song and will lose their next turn.
+    pub entranced: bool,
     defending: bool,
 }
 
@@ -140,6 +142,7 @@ impl Battle {
             stamina: STARTING_STAMINA,
             distance: START_DISTANCE,
             hits: Vec::new(),
+            entranced: false,
             defending: false,
         };
         if Battle::reach(hero) >= START_DISTANCE {
@@ -241,6 +244,15 @@ impl Battle {
         self.hits.clear();
         self.turn += 1;
         self.log.push(format!("--- Turn {} ---", self.turn));
+
+        // Entranced by a song, the hero just stands there while the monster acts.
+        if std::mem::take(&mut self.entranced) {
+            self.log.push("You stand entranced by the song, and can't move!".to_string());
+            self.monster_acts(hero, &mut rng);
+            self.check_outcome(hero, &mut rng);
+            self.end_turn(hero, &mut rng);
+            return;
+        }
 
         // Defending, potions and moving always go first; otherwise the faster side acts first.
         let hero_speed = hero.stats().speed;
@@ -357,6 +369,10 @@ impl Battle {
             self.log.push("You miss!".to_string());
             return false;
         }
+        if self.shelled() {
+            self.log.push(format!("Your blow glances off the {}'s shell!", self.monster.name));
+            return false;
+        }
         if self.monster.quirk == Quirk::Ethereal && rng.random_bool(ETHEREAL_DODGE) {
             self.log.push(format!("Your blow passes straight through the {}!", self.monster.name));
             return false;
@@ -404,6 +420,11 @@ impl Battle {
             }
         };
         self.log.push(message);
+    }
+
+    /// Whether the monster is tucked up in its shell this turn, so nothing gets through.
+    pub fn shelled(&self) -> bool {
+        self.intent == Intent::Shell && self.distance == 0 && !self.monster.statuses.stunned
     }
 
     /// A free counterattack after guarding. Never misses.
@@ -468,6 +489,15 @@ impl Battle {
                 }
                 if self.defending {
                     self.riposte(hero, rng);
+                }
+            }
+            Intent::Shell => self.log.push(format!("The {name} stays tucked up in its shell.")),
+            Intent::Song => {
+                if self.defending {
+                    self.log.push(format!("The {name} sings, but you steel yourself against the song."));
+                } else {
+                    self.entranced = true;
+                    self.log.push(format!("The {name}'s song washes over you. You're entranced, and will lose your next turn!"));
                 }
             }
             Intent::Steal => {
@@ -555,6 +585,11 @@ impl Battle {
         }
 
         self.intent = self.monster.choose_intent(self.potions_left(), self.distance, rng);
+        // An entranced hero can't guard, so a second song in a row would always land. The siren
+        // presses her advantage with a plain attack instead.
+        if self.entranced && self.intent == Intent::Song {
+            self.intent = Intent::Light;
+        }
     }
 
     /// Ends the battle if someone is down. Returns true if it's over.
@@ -773,6 +808,58 @@ mod tests {
         battle.defending = false;
         battle.monster_acts(&mut hero, &mut rng);
         assert_eq!(battle.potions, STARTING_POTIONS - 1);
+    }
+
+    #[test]
+    fn nothing_gets_through_a_shell() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.monster = Monster::spawn(&["Reefclaw"], 0, &mut rng);
+        battle.monster.max_hp = 10_000;
+        battle.monster.hp = 10_000;
+        battle.intent = Intent::Shell;
+        let hp = hero.hp;
+        for _ in 0..20 {
+            battle.hero_acts(&mut hero, Action::Attack, &mut rng);
+        }
+        assert_eq!(battle.monster.hp, 10_000);
+        battle.monster_acts(&mut hero, &mut rng);
+        assert_eq!(hero.hp, hp, "a crab in its shell doesn't attack");
+
+        // Once it comes out, blows land again.
+        battle.intent = Intent::Light;
+        for _ in 0..20 {
+            battle.hero_acts(&mut hero, Action::Attack, &mut rng);
+        }
+        assert!(battle.monster.hp < 10_000);
+    }
+
+    #[test]
+    fn a_siren_song_costs_a_turn_unless_you_guard() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.monster = Monster::spawn(&["Siren"], 0, &mut rng);
+        battle.monster.max_hp = 10_000;
+        battle.monster.hp = 10_000;
+
+        battle.intent = Intent::Song;
+        battle.defending = true;
+        battle.monster_acts(&mut hero, &mut rng);
+        assert!(!battle.entranced, "guarding resists the song");
+
+        battle.defending = false;
+        battle.monster_acts(&mut hero, &mut rng);
+        assert!(battle.entranced);
+        battle.end_turn(&mut hero, &mut rng);
+        assert_ne!(battle.intent, Intent::Song, "no second song while the hero is still entranced");
+        // The entranced turn passes without the hero acting: no stamina from attacking, no damage dealt.
+        let stamina = battle.stamina;
+        battle.take_turn(&mut hero, Action::Attack);
+        assert!(!battle.entranced);
+        assert_eq!(battle.monster.hp, 10_000);
+        assert_eq!(battle.stamina, stamina);
     }
 
     #[test]

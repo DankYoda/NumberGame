@@ -30,6 +30,10 @@ const CHASE_RANGE: u32 = 4;
 const WANDER_CHANCE: f64 = 0.4;
 /// Every this many hero steps, if the zone is short of monsters, a new one turns up.
 const RESPAWN_STEPS: u32 = 10;
+/// The tide comes in and goes out on a cycle this many hero steps long...
+const TIDE_CYCLE: u32 = 24;
+/// ...and is in, flooding the tide flats, for the last this-many steps of it.
+const HIGH_TIDE_STEPS: u32 = 8;
 /// New monsters appear at least this far from the hero.
 const SPAWN_DISTANCE: u32 = 7;
 
@@ -97,6 +101,10 @@ pub enum Tile {
     Ice,
     /// Scorching: every step across it burns the hero a little.
     Ash,
+    /// Beach sand.
+    Sand,
+    /// Tide flats: wet sand at low tide, sea at high tide.
+    Shallows,
     Road,
     Bridge,
     Boardwalk,
@@ -124,7 +132,7 @@ impl Tile {
     /// The zone map legend.
     ///
     /// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns, `m` marsh, `b` bog, `s` snow,
-    /// `i` ice, `a` ash: wild ground, where monsters roam.
+    /// `i` ice, `a` ash, `n` sand, `t` tide flats: wild ground, where monsters roam.
     /// `=` road, `H` bridge, `B` boardwalk, `o` cobbles, `g` lawn, `p` flower bed: safe ground.
     /// `I` inn door, `S` shop door, `K` forge door: walk in (or press the action button) to go inside.
     /// `h` cottage door, `A` the Waking Door, `O` well, `W` waystone: face them and press the action button.
@@ -141,6 +149,8 @@ impl Tile {
             's' => Tile::Snow,
             'i' => Tile::Ice,
             'a' => Tile::Ash,
+            'n' => Tile::Sand,
+            't' => Tile::Shallows,
             '=' => Tile::Road,
             'H' => Tile::Bridge,
             'B' => Tile::Boardwalk,
@@ -179,6 +189,8 @@ impl Tile {
                 | Tile::Snow
                 | Tile::Ice
                 | Tile::Ash
+                | Tile::Sand
+                | Tile::Shallows
                 | Tile::Road
                 | Tile::Bridge
                 | Tile::Boardwalk
@@ -190,7 +202,21 @@ impl Tile {
 
     /// Ground where monsters roam. Everywhere else that's walkable is safe.
     pub fn wild(self) -> bool {
-        matches!(self, Tile::Grass | Tile::Flowers | Tile::Forest | Tile::Ruins | Tile::Cave | Tile::Marsh | Tile::Bog | Tile::Snow | Tile::Ice | Tile::Ash)
+        matches!(
+            self,
+            Tile::Grass
+                | Tile::Flowers
+                | Tile::Forest
+                | Tile::Ruins
+                | Tile::Cave
+                | Tile::Marsh
+                | Tile::Bog
+                | Tile::Snow
+                | Tile::Ice
+                | Tile::Ash
+                | Tile::Sand
+                | Tile::Shallows
+        )
     }
 
     /// Part of Bramblewick.
@@ -284,6 +310,10 @@ pub enum Zone {
     Greenhollow,
     Darkwood,
     SunkenRuins,
+    /// A beach where the tide comes and goes, south of Greenhollow.
+    SaltglassCoast,
+    /// A harbor town of otters and seabirds, east along the coast.
+    Saltmarrow,
     TrollCaverns,
     FenmireMarsh,
     /// A town of frogs on stilts, east of the marsh.
@@ -296,11 +326,13 @@ pub enum Zone {
 
 impl Zone {
     /// Roughly in the order the hero should take them on.
-    pub const ALL: [Zone; 10] = [
+    pub const ALL: [Zone; 12] = [
         Zone::Bramblewick,
         Zone::Greenhollow,
         Zone::Darkwood,
         Zone::SunkenRuins,
+        Zone::SaltglassCoast,
+        Zone::Saltmarrow,
         Zone::TrollCaverns,
         Zone::FenmireMarsh,
         Zone::Croakwater,
@@ -319,6 +351,8 @@ impl Zone {
             Zone::Greenhollow => "Greenhollow Meadow",
             Zone::Darkwood => "Darkwood",
             Zone::SunkenRuins => "Sunken Ruins",
+            Zone::SaltglassCoast => "Saltglass Coast",
+            Zone::Saltmarrow => "Saltmarrow",
             Zone::TrollCaverns => "Troll Caverns",
             Zone::FenmireMarsh => "Fenmire Marsh",
             Zone::Croakwater => "Croakwater",
@@ -351,6 +385,8 @@ impl Zone {
             Zone::Greenhollow => zone_file!("greenhollow.txt"),
             Zone::Darkwood => zone_file!("darkwood.txt"),
             Zone::SunkenRuins => zone_file!("sunken-ruins.txt"),
+            Zone::SaltglassCoast => zone_file!("saltglass-coast.txt"),
+            Zone::Saltmarrow => zone_file!("saltmarrow.txt"),
             Zone::TrollCaverns => zone_file!("troll-caverns.txt"),
             Zone::FenmireMarsh => zone_file!("fenmire-marsh.txt"),
             Zone::Croakwater => zone_file!("croakwater.txt"),
@@ -368,6 +404,8 @@ impl Zone {
             Zone::Greenhollow => (0, 40),
             Zone::Darkwood => (36, 20),
             Zone::SunkenRuins => (36, 42),
+            Zone::SaltglassCoast => (0, 60),
+            Zone::Saltmarrow => (36, 62),
             Zone::TrollCaverns => (39, 2),
             Zone::FenmireMarsh => (70, 20),
             Zone::Croakwater => (104, 20),
@@ -391,7 +429,10 @@ impl Zone {
             Exit { from: Pos { x, y }, to, arrive: Pos { x: arrive_x, y: arrive_y } }
         }
         const BRAMBLEWICK: &[Exit] = &[exit(25, 9, Zone::Darkwood, 0, 9), exit(10, 17, Zone::Greenhollow, 10, 0)];
-        const GREENHOLLOW: &[Exit] = &[exit(10, 0, Zone::Bramblewick, 10, 17), exit(33, 11, Zone::SunkenRuins, 0, 10)];
+        const GREENHOLLOW: &[Exit] =
+            &[exit(10, 0, Zone::Bramblewick, 10, 17), exit(33, 11, Zone::SunkenRuins, 0, 10), exit(10, 19, Zone::SaltglassCoast, 10, 0)];
+        const SALTGLASS_COAST: &[Exit] = &[exit(10, 0, Zone::Greenhollow, 10, 19), exit(35, 14, Zone::Saltmarrow, 0, 12)];
+        const SALTMARROW: &[Exit] = &[exit(0, 12, Zone::SaltglassCoast, 35, 14)];
         const DARKWOOD: &[Exit] = &[
             exit(0, 9, Zone::Bramblewick, 25, 9),
             exit(15, 0, Zone::TrollCaverns, 12, 15),
@@ -415,6 +456,8 @@ impl Zone {
             Zone::Greenhollow => GREENHOLLOW,
             Zone::Darkwood => DARKWOOD,
             Zone::SunkenRuins => SUNKEN_RUINS,
+            Zone::SaltglassCoast => SALTGLASS_COAST,
+            Zone::Saltmarrow => SALTMARROW,
             Zone::TrollCaverns => TROLL_CAVERNS,
             Zone::FenmireMarsh => FENMIRE_MARSH,
             Zone::Croakwater => CROAKWATER,
@@ -445,9 +488,10 @@ impl Zone {
     /// Monsters here are 10% tougher per point.
     pub fn danger(self) -> u32 {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Greenhollow => 0,
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow | Zone::Greenhollow => 0,
             Zone::Darkwood => 2,
             Zone::SunkenRuins => 4,
+            Zone::SaltglassCoast => 5,
             Zone::TrollCaverns => 7,
             Zone::FenmireMarsh => 9,
             Zone::FrostspinePeaks => 11,
@@ -457,10 +501,11 @@ impl Zone {
 
     pub fn danger_label(self) -> &'static str {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven => "Safe",
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow => "Safe",
             Zone::Greenhollow => "Danger: low",
             Zone::Darkwood => "Danger: moderate",
             Zone::SunkenRuins => "Danger: high",
+            Zone::SaltglassCoast => "Danger: high",
             Zone::TrollCaverns => "Danger: deadly",
             Zone::FenmireMarsh => "Danger: dire",
             Zone::FrostspinePeaks => "Danger: extreme",
@@ -471,10 +516,11 @@ impl Zone {
     /// Bestiary names of the monsters that live here.
     pub fn monsters(self) -> &'static [&'static str] {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven => &[],
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow => &[],
             Zone::Greenhollow => &["Goblin", "Skeleton"],
             Zone::Darkwood => &["Dire Wolf", "Goblin"],
             Zone::SunkenRuins => &["Skeleton", "Orc Brute"],
+            Zone::SaltglassCoast => &["Reefclaw", "Siren"],
             Zone::TrollCaverns => &["Cave Troll", "Orc Brute"],
             Zone::FenmireMarsh => &["Marsh Leech", "Bog Wraith"],
             Zone::FrostspinePeaks => &["Yeti", "Ice Wyrm"],
@@ -494,10 +540,11 @@ impl Zone {
     /// How many monsters roam here at once.
     fn population(self) -> usize {
         match self {
-            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven => 0,
+            Zone::Bramblewick | Zone::Croakwater | Zone::Quillhaven | Zone::Saltmarrow => 0,
             Zone::Greenhollow => 6,
             Zone::Darkwood => 6,
             Zone::SunkenRuins => 6,
+            Zone::SaltglassCoast => 6,
             Zone::TrollCaverns => 3,
             Zone::FenmireMarsh => 6,
             Zone::FrostspinePeaks => 5,
@@ -523,6 +570,8 @@ impl Building {
         match (self, zone) {
             (Building::Inn, Zone::Croakwater) => "The Drowsy Lily",
             (Building::Shop, Zone::Croakwater) => "The Reed Basket",
+            (Building::Inn, Zone::Saltmarrow) => "The Gull's Rest",
+            (Building::Shop, Zone::Saltmarrow) => "The Salted Net",
             (Building::Forge, _) => "The Quillforge",
             (Building::Inn, Zone::Quillhaven) => "The Hearthstone",
             (Building::Shop, Zone::Quillhaven) => "Prickle's Provisions",
@@ -549,6 +598,14 @@ impl Building {
             (Building::Shop, Zone::Quillhaven) => {
                 "Shelves of jars and bundles climb to the rafters. A porcupine in fingerless gloves looks up from the counter. \
                  \"Careful where you lean. Buying or selling?\""
+            }
+            (Building::Inn, Zone::Saltmarrow) => {
+                "Nell Saltwhisker hands you a bowl of chowder and a blanket that smells of the sea. The window looks out over \
+                 the harbor, and the waves rock you to sleep. You wake fully healed."
+            }
+            (Building::Shop, Zone::Saltmarrow) => {
+                "Nets, floats and coils of rope hang everywhere. A grey seal in an oilskin coat leans on the counter. \
+                 \"Fresh in off the boats. Buying or selling?\""
             }
             (Building::Forge, _) => {
                 "Heat rolls out of the doorway. A broad-shouldered hedgehog in a scorched leather apron sets down her hammer. \
@@ -586,6 +643,12 @@ pub enum Villager {
     Porcupine,
     /// Wisp, an ermine who scouts the snowfields.
     Ermine,
+    /// Nell Saltwhisker, the otter who keeps the inn in Saltmarrow.
+    Otter,
+    /// Captain Squall, a gull who says he's a sea captain.
+    Gull,
+    /// Pelly, a pelican who fishes off the end of the pier.
+    Pelican,
 }
 
 impl Villager {
@@ -600,6 +663,9 @@ impl Villager {
             Villager::Hedgehog => "Old Nettle",
             Villager::Porcupine => "Sergeant Spindle",
             Villager::Ermine => "Wisp",
+            Villager::Otter => "Nell Saltwhisker",
+            Villager::Gull => "Captain Squall",
+            Villager::Pelican => "Pelly",
         }
     }
 
@@ -660,6 +726,22 @@ impl Villager {
                 "Out on the ice, a boulder's your best friend. Aim for one and you'll stop right where you meant to.",
                 "Snow shows tracks. If you see big ones, go the other way. I always do.",
                 "In winter my coat turns white so I can't be seen. In summer I just have to hide behind things like everyone else.",
+            ],
+            Villager::Otter => &[
+                "Salt in your hair and sand in your boots! You've come up the coast road, haven't you? Come in and dry off.",
+                "Mind the tide out on the flats. It comes in fast, and it doesn't care who's standing there.",
+                "The Gull's Rest has the best view in Saltmarrow. Well, the only view. It's all sea.",
+            ],
+            Villager::Gull => &[
+                "Captain Squall, at your service! Twenty years at sea. Well, above the sea. Same thing.",
+                "Watch the tide, landlubber. When it's in, the flats are sea. When it's out, you can walk to the sandbars.",
+                "Reefclaws pull into their shells when they're scared. Hit a shell and you'll only hurt your hand. Wait for them to come out.",
+                "Hear singing out on the water? Don't listen! Cover your ears, raise your guard, anything. Lose yourself to that song and you'll stand there gawping while she strikes.",
+            ],
+            Villager::Pelican => &[
+                "...",
+                "Mmf. Sorry. Mouth full. Fishing's good today.",
+                "When the tide goes out, the flats are full of crabs. Big ones. I don't eat those.",
             ],
         }
     }
@@ -725,6 +807,9 @@ impl World {
             (Zone::Quillhaven, Villager::Hedgehog, Pos { x: 10, y: 6 }),
             (Zone::Quillhaven, Villager::Porcupine, Pos { x: 7, y: 11 }),
             (Zone::Quillhaven, Villager::Ermine, Pos { x: 18, y: 8 }),
+            (Zone::Saltmarrow, Villager::Otter, Pos { x: 6, y: 5 }),
+            (Zone::Saltmarrow, Villager::Gull, Pos { x: 26, y: 5 }),
+            (Zone::Saltmarrow, Villager::Pelican, Pos { x: 11, y: 16 }),
         ]
         .map(|(zone, villager, pos)| Npc { zone, pos, villager, said: 0 })
         .into();
@@ -755,9 +840,30 @@ impl World {
         self.zone.map()
     }
 
-    /// The tile at `pos` in the hero's zone.
+    /// The tile at `pos` in the hero's zone, as it is right now: at high tide, the tide flats are sea.
     pub fn tile(&self, pos: Pos) -> Tile {
-        self.map().tile(pos)
+        match self.map().tile(pos) {
+            Tile::Shallows if self.high_tide() => Tile::Water,
+            tile => tile,
+        }
+    }
+
+    /// Whether the tide is in, flooding the tide flats so nobody can wade onto them.
+    pub fn high_tide(&self) -> bool {
+        self.steps % TIDE_CYCLE >= TIDE_CYCLE - HIGH_TIDE_STEPS
+    }
+
+    /// Steps until the tide turns, coming in or going out.
+    pub fn tide_turns_in(&self) -> u32 {
+        let into_cycle = self.steps % TIDE_CYCLE;
+        let turn = if self.high_tide() { TIDE_CYCLE } else { TIDE_CYCLE - HIGH_TIDE_STEPS };
+        turn - into_cycle
+    }
+
+    /// Whether the hero's zone has tide flats, so the tide matters here.
+    pub fn tidal(&self) -> bool {
+        let map = self.map();
+        map.positions().any(|pos| map.tile(pos) == Tile::Shallows)
     }
 
     /// Name of the place the hero is standing.
@@ -770,7 +876,8 @@ impl World {
 
     /// The zone, if the hero is standing where monsters roam.
     pub fn wilds(&self) -> Option<Zone> {
-        (self.tile(self.hero).wild() && self.zone.population() > 0).then_some(self.zone)
+        // The ground underneath, tide or no tide: monsters still roam the flats around a hero caught by the tide.
+        (self.map().tile(self.hero).wild() && self.zone.population() > 0).then_some(self.zone)
     }
 
     /// Which of a zone's tiles have been on screen, in [`ZoneMap::index`] order.
@@ -1410,6 +1517,82 @@ mod tests {
         let forge = town.find(Tile::ForgeDoor).expect("Quillhaven has a forge");
         world.hero = forge.step(Dir::Down);
         assert!(matches!(world.step(Dir::Up, &mut rng), Event::Enter(Building::Forge)));
+    }
+
+    #[test]
+    fn the_tide_floods_the_flats_and_then_drains_them() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::SaltglassCoast, Pos { x: 10, y: 0 }, &mut rng);
+        world.roamers.clear();
+        assert!(world.tidal());
+        // The sandbar at (6, 14) is ringed by tide flats; (5, 14) is one of them.
+        let (flats, sandbar) = (Pos { x: 5, y: 14 }, Pos { x: 6, y: 14 });
+        assert_eq!(world.map().tile(flats), Tile::Shallows);
+
+        world.steps = 0;
+        assert!(!world.high_tide());
+        assert_eq!(world.tile(flats), Tile::Shallows);
+        assert_eq!(world.tide_turns_in(), TIDE_CYCLE - HIGH_TIDE_STEPS);
+
+        world.steps = TIDE_CYCLE - HIGH_TIDE_STEPS;
+        assert!(world.high_tide());
+        assert_eq!(world.tile(flats), Tile::Water);
+        assert_eq!(world.tide_turns_in(), HIGH_TIDE_STEPS);
+        // Stranded on the sandbar: the way back across the flats is flooded.
+        world.hero = sandbar;
+        assert!(matches!(world.step(Dir::Left, &mut rng), Event::Blocked));
+        assert_eq!(world.hero, sandbar);
+
+        // Wait out the tide: once it's out, the flats can be crossed again.
+        world.steps = TIDE_CYCLE - 1;
+        world.step(Dir::Down, &mut rng);
+        world.hero = sandbar;
+        assert!(!world.high_tide());
+        assert!(matches!(world.step(Dir::Left, &mut rng), Event::Moved));
+        assert_eq!(world.hero, flats);
+    }
+
+    #[test]
+    fn monsters_never_wade_into_a_flooded_flat() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::SaltglassCoast, Pos { x: 10, y: 0 }, &mut rng);
+        world.hero = Pos { x: 10, y: 1 };
+        // A crab on the beach right next to the flats, as the tide comes in.
+        let crab = Monster::spawn(&["Reefclaw"], 0, &mut rng);
+        world.roamers.push(Roamer { pos: Pos { x: 4, y: 9 }, monster: crab });
+        assert_eq!(world.map().tile(Pos { x: 5, y: 9 }), Tile::Shallows);
+        world.steps = TIDE_CYCLE - HIGH_TIDE_STEPS;
+        assert!(world.high_tide());
+        // Monsters already out on the flats when the tide came in can stay there, but none wade in.
+        let stranded: Vec<Pos> = world.roamers.iter().map(|r| r.pos).filter(|&pos| world.tile(pos) == Tile::Water).collect();
+        for _ in 0..300 {
+            world.move_roamers(&mut rng);
+            for roamer in &world.roamers {
+                if world.tile(roamer.pos) == Tile::Water {
+                    assert!(stranded.contains(&roamer.pos), "a monster waded into the flooded flats at {:?}", roamer.pos);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn saltmarrow_is_a_safe_town_east_along_the_coast() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::SaltglassCoast, Pos { x: 35, y: 14 }, &mut rng);
+        world.roamers.clear();
+        assert!(matches!(world.step(Dir::Right, &mut rng), Event::Arrived(Zone::Saltmarrow)));
+        assert!(world.roamers.is_empty());
+        assert_eq!(world.wilds(), None);
+
+        let town = Zone::Saltmarrow.map();
+        let inn = town.find(Tile::InnDoor).expect("Saltmarrow has an inn");
+        assert!(town.find(Tile::ShopDoor).is_some(), "Saltmarrow has a shop");
+        world.hero = inn.step(Dir::Down);
+        assert!(matches!(world.step(Dir::Up, &mut rng), Event::Enter(Building::Inn)));
+        assert_ne!(Building::Inn.name(Zone::Saltmarrow), Building::Inn.name(Zone::Bramblewick));
     }
 
     #[test]

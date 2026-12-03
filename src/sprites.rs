@@ -679,6 +679,8 @@ pub fn monster(name: &str) -> Option<Sprite> {
         "Ice Wyrm" => (&ICE_WYRM, WYRM_LEGEND),
         "Fire Imp" => (&FIRE_IMP, IMP_LEGEND),
         "Salamander" => (&SALAMANDER, SALAMANDER_LEGEND),
+        "Reefclaw" => (&REEFCLAW, REEFCLAW_LEGEND),
+        "Siren" => (&SIREN, SIREN_LEGEND),
         _ => return None,
     };
     Some(Sprite::blank().paint(grid, legend, Color::BLACK))
@@ -1015,6 +1017,9 @@ pub fn villager(villager: Villager) -> Sprite {
         Villager::Hedgehog => (&HEDGEHOG, HEDGEHOG_LEGEND),
         Villager::Porcupine => (&PORCUPINE, PORCUPINE_LEGEND),
         Villager::Ermine => (&ERMINE, ERMINE_LEGEND),
+        Villager::Otter => (&OTTER, OTTER_LEGEND),
+        Villager::Gull => (&GULL, GULL_LEGEND),
+        Villager::Pelican => (&PELICAN, PELICAN_LEGEND),
     };
     Sprite::blank().paint(grid, legend, Color::BLACK)
 }
@@ -1288,6 +1293,158 @@ const ERMINE: Grid = [
     "................",
 ];
 
+const REEFCLAW_LEGEND: Legend = &[
+    ('r', rgb(0xc2410c)), // shell
+    ('R', rgb(0xf97316)), // lit shell
+    ('d', rgb(0x7c2d12)), // legs and shadow
+    ('b', rgb(0xd6d3d1)), // barnacles
+    ('w', rgb(0xf5f5f4)), // eyestalk
+    ('k', rgb(0x111111)), // eye
+];
+
+#[rustfmt::skip]
+const REEFCLAW: Grid = [
+    "................",
+    "................",
+    ".RR..........RR.",
+    "RrrR........RrrR",
+    "Rr.r..w..w..r.rR",
+    ".Rrr..k..k..rrR.",
+    "..dr..d..d..rd..",
+    "...drRRRRRRrd...",
+    "...rRRbRRbRRr...",
+    "..rrRRRRRRRRrr..",
+    ".d.rrrrrrrrrr.d.",
+    "d..drrrrrrrrd..d",
+    "..d..dddddd..d..",
+    ".d..d......d..d.",
+    "................",
+    "................",
+];
+
+const SIREN_LEGEND: Legend = &[
+    ('h', rgb(0x0f766e)), // hair
+    ('H', rgb(0x14b8a6)), // lit hair
+    ('s', rgb(0xbfe3ea)), // pale skin
+    ('k', rgb(0x1e3a8a)), // eyes
+    ('m', rgb(0x7dd3fc)), // singing mouth
+    ('t', rgb(0x0e7490)), // tail
+    ('T', rgb(0x22d3ee)), // tail scales
+    ('f', rgb(0x67e8f9)), // fins
+];
+
+#[rustfmt::skip]
+const SIREN: Grid = [
+    "......HHHH......",
+    ".....HhhhhH.....",
+    "....Hhsssshh....",
+    "....hsksskshh...",
+    "...hhssmmsshh...",
+    "...hh.ssss.hh...",
+    "..hh.ssssss.hh..",
+    "..h.ss.ss.ss.h..",
+    "....s.tTTt.s....",
+    ".......tTTt.....",
+    "......tTTt......",
+    ".....tTTt.......",
+    ".....tTt........",
+    "......tTt.......",
+    ".......ftf......",
+    "......ff.ff.....",
+];
+
+const OTTER_LEGEND: Legend = &[
+    ('b', rgb(0x7a5233)), // fur
+    ('l', rgb(0xd9b991)), // pale face and belly
+    ('k', rgb(0x111111)), // eye
+    ('n', rgb(0x2b1d14)), // nose
+    ('w', rgb(0xf5f5f4)), // whiskers
+    ('a', rgb(0x3b82f6)), // apron
+    ('p', rgb(0x5c3d24)), // paws
+];
+
+#[rustfmt::skip]
+const OTTER: Grid = [
+    "................",
+    "....bb....bb....",
+    "...bbbbbbbbbb...",
+    "...bbllllllbb...",
+    "...blkllllklb...",
+    "..wblllnnlllbw..",
+    "...bllllllllb...",
+    "....bbllllbb....",
+    "...bbaaaaaabb...",
+    "..bbaaaaaaaabb..",
+    "..p.aaaaaaaa.p..",
+    "....aaaaaaaa....",
+    "....bbbbbbbb....",
+    "....bb....bb....",
+    "...ppp....ppp...",
+    "................",
+];
+
+const GULL_LEGEND: Legend = &[
+    ('w', rgb(0xf5f5f4)), // white feathers
+    ('g', rgb(0x9ca3af)), // grey wings
+    ('G', rgb(0x6b7280)), // wingtips
+    ('y', rgb(0xfacc15)), // beak
+    ('o', rgb(0xf97316)), // beak tip
+    ('k', rgb(0x111111)), // eye
+    ('h', rgb(0x1e3a5f)), // captain's hat
+    ('e', rgb(0xfacc15)), // hat badge
+    ('f', rgb(0xf59e0b)), // feet
+];
+
+#[rustfmt::skip]
+const GULL: Grid = [
+    "....hhhhhh......",
+    "...hhhehhhh.....",
+    "..hhhhhhhhhh....",
+    "....wwwwww......",
+    "...wwkwwwwyy....",
+    "...wwwwwwwyyo...",
+    "....wwwwww......",
+    "...gwwwwwwg.....",
+    "..ggwwwwwwgg....",
+    ".Gggwwwwwwgg....",
+    ".G.gwwwwwwgG....",
+    "...gwwwwwwg.G...",
+    "....wwwwww......",
+    ".....f..f.......",
+    "....ff..ff......",
+    "................",
+];
+
+const PELICAN_LEGEND: Legend = &[
+    ('w', rgb(0xf1f5f9)), // white feathers
+    ('g', rgb(0xcbd5e1)), // grey wings
+    ('G', rgb(0x64748b)), // wingtips
+    ('k', rgb(0x111111)), // eye
+    ('y', rgb(0xfbbf24)), // beak
+    ('o', rgb(0xf59e0b)), // full pouch
+    ('f', rgb(0xea580c)), // feet
+];
+
+#[rustfmt::skip]
+const PELICAN: Grid = [
+    "................",
+    ".....www........",
+    "....wwwww.......",
+    "....wkwwyyyyyy..",
+    "....wwwwyyyyyyy.",
+    ".....wwooooooy..",
+    ".....wwoooooo...",
+    "....wwwoooo.....",
+    "...gwwwwww......",
+    "..ggwwwwwwg.....",
+    ".Gggwwwwwwgg....",
+    ".G.gwwwwwwg.....",
+    "....wwwwww......",
+    ".....f..f.......",
+    "....ff..ff......",
+    "................",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1334,6 +1491,11 @@ mod tests {
             ("hedgehog", &HEDGEHOG, HEDGEHOG_LEGEND),
             ("porcupine", &PORCUPINE, PORCUPINE_LEGEND),
             ("ermine", &ERMINE, ERMINE_LEGEND),
+            ("reefclaw", &REEFCLAW, REEFCLAW_LEGEND),
+            ("siren", &SIREN, SIREN_LEGEND),
+            ("otter", &OTTER, OTTER_LEGEND),
+            ("gull", &GULL, GULL_LEGEND),
+            ("pelican", &PELICAN, PELICAN_LEGEND),
         ]
     }
 
