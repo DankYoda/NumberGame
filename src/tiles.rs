@@ -14,7 +14,7 @@ use crate::monster::Quirk;
 use crate::png;
 use crate::sprites::{self, rgb, Grid, Legend, Sprite, Surface, SIZE, TRANSPARENT};
 use crate::walk::Glide;
-use crate::world::{Dir, Pos, RoamerMood, Tile, World, Zone, ZoneMap};
+use crate::world::{light_level, Dir, Pos, RoamerMood, Tile, World, Zone, ZoneMap, SEEN_LIGHT};
 /// Minimum screen pixels per tile pixel. Larger windows step up in whole pixels so the camera
 /// stays cozy and never reveals an entire zone at once.
 pub const TILE_SCALE: f32 = 3.0;
@@ -37,6 +37,7 @@ enum Biome {
     Coast,
     Desert,
     Crater,
+    Fungal,
 }
 
 impl Biome {
@@ -52,6 +53,7 @@ impl Biome {
                 Tile::Sand | Tile::Shallows => return Biome::Coast,
                 Tile::Dune | Tile::Quicksand | Tile::Mirage => return Biome::Desert,
                 Tile::Starstone => return Biome::Crater,
+                Tile::Mycelium | Tile::Glowcap => return Biome::Fungal,
                 Tile::Forest => forest = true,
                 Tile::Ruins => ruins = true,
                 _ => {}
@@ -97,6 +99,8 @@ pub struct MapView {
     props: Vec<(Pos, Sprite, Option<Color>)>,
     /// Monsters, zone boss, and villagers.
     others: Vec<MapActor>,
+    /// In a dark zone, where the glowcaps are; `None` everywhere that's lit.
+    darkness: Option<Vec<Pos>>,
 }
 
 impl MapView {
@@ -173,6 +177,7 @@ impl MapView {
             elapsed,
             props: chests.chain(shrines).collect(),
             others: monsters.chain(boss).chain(villagers).collect(),
+            darkness: world.zone.dark().then(|| map.glowcaps()),
         }
     }
 
@@ -340,8 +345,29 @@ impl<Message> canvas::Program<Message> for MapView {
             }
         }
 
-        // 4. Overworld awareness badges (`!` spotted/chasing, `?` searching, cyan `!!` fleeing).
-        for actor in self.others.iter().filter(|a| a.mood != RoamerMood::Idle) {
+        // 3b. In the dark, everything beyond the hero's light and the glowcaps' sinks into black,
+        // creatures included.
+        let hero_at = (self.hero.0.x, self.hero.0.y);
+        if let Some(glowcaps) = &self.darkness {
+            for y in top..=bottom {
+                for x in left..=right {
+                    let pos = Pos { x, y };
+                    let light = if self.map.contains(pos) { light_level(glowcaps, pos, hero_at) } else { 0.0 };
+                    if light < 1.0 {
+                        let origin = screen(camera, scale, x as f32, y as f32);
+                        frame.fill_rectangle(origin, Size::new(tile + 1.0, tile + 1.0), Color { a: (1.0 - light) * 0.94, ..rgb(0x05040a) });
+                    }
+                }
+            }
+        }
+        let in_light = |at: &Glide| match &self.darkness {
+            Some(glowcaps) => light_level(glowcaps, Pos { x: at.x.round() as i32, y: at.y.round() as i32 }, hero_at) >= SEEN_LIGHT,
+            None => true,
+        };
+
+        // 4. Overworld awareness badges (`!` spotted/chasing, `?` searching, cyan `!!` fleeing), but not
+        // for creatures hidden in the dark.
+        for actor in self.others.iter().filter(|a| a.mood != RoamerMood::Idle && in_light(&a.at)) {
             let origin = screen(camera, scale, actor.at.x, actor.at.y);
             let lift = entity_lift(actor.at.stride, self.elapsed, actor.phase, actor.ethereal);
             draw_mood_badge(&mut frame, Point::new(origin.x, (origin.y - lift * scale).round()), actor.mood, scale);
@@ -584,6 +610,11 @@ fn draw_tile_light_halos(
                     glow(frame, pos, 20.0, rgb(0x38bdf8), pulse);
                     glow(frame, pos, 11.0, rgb(0xa5f3fc), pulse * 0.9);
                 }
+                Tile::Glowcap => {
+                    let pulse = 0.18 + 0.06 * (t * 1.8 + (x * 3 + y) as f32).sin();
+                    glow(frame, pos, 22.0, rgb(0x2dd4bf), pulse);
+                    glow(frame, pos, 12.0, rgb(0x99f6e4), pulse * 0.9);
+                }
                 Tile::WakingDoor => {
                     let pulse = 0.16 + 0.06 * (t * 2.2).sin();
                     glow(frame, pos, 22.0, rgb(0xa78bfa), pulse);
@@ -736,6 +767,17 @@ fn draw_biome_weather(frame: &mut Frame, biome: Biome, camera: (f32, f32), bound
                 frame.fill_rectangle(Point::new(x, y), Size::new(1.5 * scale, 1.5 * scale), Color { a: alpha, ..color });
             }
         }
+        Biome::Fungal => {
+            // Glowing spores drifting slowly upward through the dark.
+            for i in 0..20 {
+                let seed = i as f32;
+                let x = wrap(seed * 131.0 + (t * 0.8 + seed).sin() * 18.0 - cam_x * 0.7, w);
+                let y = wrap(seed * 97.0 - t * (6.0 + (i % 4) as f32 * 3.0) - cam_y * 0.7, h);
+                let alpha = 0.25 + 0.45 * (t * 1.6 + seed * 0.7).sin().abs();
+                let color = if i % 4 == 0 { rgb(0xc4b5fd) } else { rgb(0x99f6e4) };
+                frame.fill_rectangle(Point::new(x, y), Size::new(1.5 * scale, 1.5 * scale), Color { a: alpha, ..color });
+            }
+        }
     }
 }
 
@@ -751,6 +793,7 @@ fn draw_biome_vignette(frame: &mut Frame, biome: Biome, bounds: Size) {
         Biome::Ash => (rgb(0x240b06), 0.22),
         Biome::Desert => (rgb(0x291808), 0.14),
         Biome::Crater => (rgb(0x120824), 0.28),
+        Biome::Fungal => (rgb(0x05040a), 0.30),
     };
     let edge = bounds.width.min(bounds.height) * 0.08;
     for step in 0..3 {
@@ -1083,6 +1126,9 @@ fn map_color(tile: Tile) -> Color {
         Tile::Dune => 0xe0b872,
         Tile::Quicksand => 0xb8925a,
         Tile::Starstone => 0x2e2440,
+        Tile::Mycelium => 0x3a3448,
+        Tile::Glowcap => 0x2dd4bf,
+        Tile::Hollow => 0x4a2e17,
         // From afar, a mirage looks just like a waystone, on the maps too.
         Tile::Mirage => 0x67e8f9,
         Tile::Lava => 0xea580c,
@@ -1377,6 +1423,15 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, (hi
         Tile::Mirage if p.vanished => dune(&mut p),
         Tile::Mirage => draw_mirage(&mut p),
         Tile::Starstone => starstone(&mut p),
+        Tile::Mycelium => mycelium(&mut p),
+        Tile::Glowcap => {
+            mycelium(&mut p);
+            p.grid(&GLOWCAP, GLOWCAP_LEGEND);
+        }
+        Tile::Hollow => {
+            if p.biome == Biome::Forest { forest_floor(&mut p) } else { mycelium(&mut p) }
+            p.grid(&HOLLOW, HOLLOW_LEGEND);
+        }
         Tile::Lava => draw_lava(&mut p),
         Tile::Road => draw_road(&mut p),
         Tile::Bridge => draw_bridge(&mut p),
@@ -1580,6 +1635,7 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
         Tile::Dune | Tile::Mirage => (rgb(0xe0b872), rgb(0xc99d58)),
         Tile::Quicksand => (rgb(0xb8925a), rgb(0x9a7746)),
         Tile::Starstone => (rgb(0x2e2440), rgb(0x221a31)),
+        Tile::Mycelium | Tile::Glowcap => (rgb(0x3a3448), rgb(0x2c2738)),
         Tile::Grass | Tile::Lawn | Tile::Flowers | Tile::FlowerBed | Tile::Fence => (rgb(0x5b9a35), rgb(0x4a8229)),
         Tile::Forest => (rgb(0x2f5d22), rgb(0x244a1a)),
         Tile::Ruins | Tile::Wall => (rgb(0x8a8580), rgb(0x6e6a65)),
@@ -1599,6 +1655,7 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
             Biome::Coast => (rgb(0xe6d3a3), rgb(0xcdb787)),
             Biome::Desert => (rgb(0xe0b872), rgb(0xc99d58)),
             Biome::Crater => (rgb(0x2e2440), rgb(0x221a31)),
+            Biome::Fungal => (rgb(0x3a3448), rgb(0x2c2738)),
             _ => (rgb(0x5b9a35), rgb(0x4a8229)),
         },
         Tile::Mountain => match biome {
@@ -1608,6 +1665,7 @@ fn edge_ground_colors(neighbor: Tile, biome: Biome) -> (Color, Color) {
             Biome::Coast => (rgb(0xe6d3a3), rgb(0xcdb787)),
             Biome::Desert => (rgb(0xe0b872), rgb(0xc99d58)),
             Biome::Crater => (rgb(0x2e2440), rgb(0x221a31)),
+            Biome::Fungal => (rgb(0x3a3448), rgb(0x2c2738)),
             _ => (rgb(0x6c6660), rgb(0x4e4944)),
         },
         _ => (rgb(0x93734a), rgb(0x7d613c)),
@@ -1801,6 +1859,7 @@ fn draw_water(p: &mut Painter) {
             Biome::Coast => rgb(0xe6d3a3),
             Biome::Desert => rgb(0xe0b872),
             Biome::Crater => rgb(0x2e2440),
+            Biome::Fungal => rgb(0x3a3448),
             _ => rgb(0x5b9a35),
         };
         (land, rgb(0xa68b5b), rgb(0x755e3b))
@@ -2054,6 +2113,11 @@ fn draw_tree(p: &mut Painter) {
             dune(p);
             p.grid_flipped(&CACTUS, CACTUS_LEGEND, flipped);
         }
+        // Giant mushrooms tower over the cave floor.
+        Biome::Fungal => {
+            mycelium(p);
+            p.grid_flipped(&MUSHROOM, MUSHROOM_LEGEND, flipped);
+        }
         // Glowing crystal spires grow out of the crater floor.
         Biome::Crater => {
             starstone(p);
@@ -2067,7 +2131,7 @@ fn draw_tree(p: &mut Painter) {
 }
 
 fn draw_mountain(p: &mut Painter) {
-    if p.biome == Biome::Cavern {
+    if matches!(p.biome, Biome::Cavern | Biome::Fungal) {
         draw_cavern_wall(p);
         return;
     }
@@ -2189,6 +2253,7 @@ fn draw_waystone(p: &mut Painter) {
             Biome::Coast => sand(p),
             Biome::Desert => dune(p),
             Biome::Crater => starstone(p),
+            Biome::Fungal => mycelium(p),
         }
     }
     // Small oval stone dais beneath the waystone.
@@ -2234,6 +2299,14 @@ fn starstone(p: &mut Painter) {
     if hash(p.pos, 93).is_multiple_of(4) {
         p.scatter(94, 1, 1, 1, rgb(0xfef3c7));
     }
+}
+
+/// Glowcap Hollow's floor: dark earth woven with pale threads of fungus.
+fn mycelium(p: &mut Painter) {
+    p.fill(rgb(0x3a3448));
+    p.scatter(95, 5, 3, 1, rgb(0x2c2738));
+    p.scatter(96, 4, 2, 1, rgb(0x6b6480));
+    p.scatter(97, 2, 1, 1, rgb(0x99f6e4));
 }
 
 /// Warm, wind-rippled desert sand.
@@ -2529,6 +2602,90 @@ const SANDSTONE_LEGEND: Legend = &[
     ('R', rgb(0xcdb083)), // lit sandstone
     ('w', rgb(0xe9dcc0)), // salt-bleached top
     ('k', rgb(0x6e573a)), // crevice
+];
+
+const GLOWCAP_LEGEND: Legend = &[
+    ('c', rgb(0x2dd4bf)), // glowing caps
+    ('C', rgb(0x99f6e4)), // brightest caps
+    ('s', rgb(0xccfbf1)), // pale stalks
+    ('d', rgb(0x0f766e)), // shaded caps
+];
+
+#[rustfmt::skip]
+const GLOWCAP: Grid = [
+    "................",
+    "................",
+    "....dccd........",
+    "...dcCCcd.......",
+    "...ccCCcc.......",
+    ".....ss...dccd..",
+    ".....ss..dcCCcd.",
+    ".....ss..ccCCcc.",
+    "..dcd.s....ss...",
+    ".dcCcd.s...ss...",
+    ".ccCcc.s...ss...",
+    "...s...s...ss...",
+    "...s...ss..ss...",
+    "...ss..ss.sss...",
+    "................",
+    "................",
+];
+
+const MUSHROOM_LEGEND: Legend = &[
+    ('r', rgb(0x7c3aed)), // cap
+    ('R', rgb(0xa78bfa)), // lit cap
+    ('w', rgb(0xede9fe)), // spots
+    ('s', rgb(0xd6d3d1)), // stalk
+    ('S', rgb(0xa8a29e)), // shaded stalk
+    ('g', rgb(0x4c1d95)), // gills
+];
+
+#[rustfmt::skip]
+const MUSHROOM: Grid = [
+    "................",
+    ".....rrrrrr.....",
+    "...rrRRrrwrrr...",
+    "..rRRwRrrrrrrr..",
+    ".rRRRrrrrwrrrrr.",
+    ".rrwrrrrrrrrwrr.",
+    ".rrrrrrrrrrrrrr.",
+    "..gggggggggggg..",
+    "......sSSs......",
+    "......sSSs......",
+    "......sSSs......",
+    "......sSSs......",
+    ".....ssSSss.....",
+    ".....ssSSSs.....",
+    "....sssSSSss....",
+    "................",
+];
+
+const HOLLOW_LEGEND: Legend = &[
+    ('b', rgb(0x6b4423)), // bark
+    ('B', rgb(0x8b5a2b)), // lit bark
+    ('k', rgb(0x0c0a08)), // the dark inside
+    ('r', rgb(0x4a2e17)), // roots
+    ('m', rgb(0x4f7d2a)), // moss
+];
+
+#[rustfmt::skip]
+const HOLLOW: Grid = [
+    "................",
+    "................",
+    "................",
+    "...mmbbbbbbmm...",
+    "..bBBbbbbbbBBb..",
+    "..bBkkkkkkkkBb..",
+    "..bkkkkkkkkkkb..",
+    "..bkkkkkkkkkkb..",
+    "..bkkkkkkkkkkb..",
+    "..bBkkkkkkkkBb..",
+    "..bBBkkkkkkBBb..",
+    ".rbBBbbbbbbBBbr.",
+    "rr.rbb....bbr.rr",
+    "r...r......r...r",
+    "................",
+    "................",
 ];
 
 const OBSIDIAN_LEGEND: Legend = &[
@@ -2849,6 +3006,7 @@ mod tests {
         assert_eq!(Biome::of(Zone::SunscorchDunes.map()), Biome::Desert);
         assert_eq!(Biome::of(Zone::Emberhold.map()), Biome::Ash);
         assert_eq!(Biome::of(Zone::StarfallCrater.map()), Biome::Crater);
+        assert_eq!(Biome::of(Zone::GlowcapHollow.map()), Biome::Fungal);
     }
 
     #[test]

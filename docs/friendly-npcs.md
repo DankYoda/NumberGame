@@ -11,7 +11,7 @@ There are **21 named friendly villagers** standing across Eldmere's **7 safe tow
 | Name | Species | Coordinates | Role & Notes |
 | --- | --- | --- | --- |
 | **Mother Brisk** | Badger | `(4, 7)` | Innkeeper of *The Sleeping Stag* (also greets you inside). Welcomes travellers arriving through the Waking Door with stew and a feather bed. |
-| **Pip Thistledown** | Hare | `(15, 10)` | Just back from the Darkwood. Warns about the wolves and the Hush, and explains safe roads and waystones. |
+| **Pip Thistledown** | Hare | `(15, 10)` | Just back from the Darkwood. Warns about the wolves and the Hush, explains safe roads and waystones, and mentions the hollow stump in the Darkwood that leads down to Glowcap Hollow. |
 | **Elder Ashgrove** | Owl | `(12, 7)` | Oldest owl in Eldmere. Shares lore about the Waking Door, the Great Stag Aurelion, the Hush, the Troll King, Sunken Ruins (Castle Velmora), Fenmire Marsh, Frostspine Peaks, and Ashen Wastes. |
 
 ### Saltmarrow

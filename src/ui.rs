@@ -8,7 +8,7 @@ use crate::arena;
 use crate::dialogue::Dialogue;
 use crate::notices::Notices;
 use crate::battle::{
-    Action, Battle, Outcome, ATTACK_STAMINA_GAIN, BRACE_BONUS, DEFEND_STAMINA_GAIN, MAX_STAMINA, POWER_ATTACK_ACCURACY,
+    Action, HEX_WEAKEN, Battle, Outcome, ATTACK_STAMINA_GAIN, BRACE_BONUS, DEFEND_STAMINA_GAIN, MAX_STAMINA, POWER_ATTACK_ACCURACY,
     POWER_ATTACK_COST, POWER_ATTACK_MULTIPLIER, RETREAT_COST,
 };
 use crate::gear::{Item, Rarity, Slot};
@@ -636,6 +636,7 @@ impl Game {
                     Zone::Quillhaven => "You pass through the gate of Quillhaven. Chimney smoke curls over the palisade, and a porcupine salutes you.".to_string(),
                     Zone::Saltmarrow => "You walk into Saltmarrow. Gulls wheel over the harbor, and the air smells of salt and tar.".to_string(),
                     Zone::Highroost => "You climb onto the summit of Highroost. Wings beat overhead, and the clouds are below you.".to_string(),
+                    Zone::GlowcapHollow => "You drop into Glowcap Hollow. It's pitch dark beyond your own light, and only the glowcaps shine. Danger: high.".to_string(),
                     Zone::Emberhold => "You cross into Emberhold. Lava glows between the basalt walls, and the lizardfolk barely look up from their work.".to_string(),
                     _ => format!("You enter {}. {}.", zone.name(), zone.danger_label()),
                 };
@@ -2091,6 +2092,9 @@ fn battle_view<'a>(
     }
     if battle.entranced {
         hero_info += "\nENTRANCED: you'll lose your next turn";
+    }
+    if battle.hexed > 0 {
+        hero_info += &format!("\nHEXED: your blows are {:.0}% weaker", HEX_WEAKEN * battle.hexed as f32 * 100.0);
     }
     let buffs: Vec<&str> = [(battle.sharpened, Supply::Whetstone), (battle.fortified, Supply::IronbarkTonic)]
         .into_iter()

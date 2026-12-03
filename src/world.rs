@@ -132,6 +132,12 @@ pub enum Tile {
     Mirage,
     /// The crater floor. Gravity is weak here: every step carries the hero a second tile.
     Starstone,
+    /// The floor of Glowcap Hollow: soft, pale threads of fungus.
+    Mycelium,
+    /// A cluster of glowing mushrooms: the only light in Glowcap Hollow besides the hero's own.
+    Glowcap,
+    /// A hollow stump, or the root tunnel beneath it: walk in to climb between the Darkwood and Glowcap Hollow.
+    Hollow,
     Road,
     Bridge,
     Boardwalk,
@@ -162,7 +168,7 @@ impl Tile {
     /// The zone map legend.
     ///
     /// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns, `m` marsh, `b` bog, `s` snow,
-    /// `i` ice, `a` ash, `n` sand, `t` tide flats, `u` dunes, `q` quicksand, `M` a mirage, `z` starstone: wild ground, where monsters roam.
+    /// `i` ice, `a` ash, `n` sand, `t` tide flats, `u` dunes, `q` quicksand, `M` a mirage, `z` starstone, `k` mycelium: wild ground, where monsters roam.
     /// `=` road, `H` bridge, `B` boardwalk, `o` cobbles, `g` lawn, `p` flower bed: safe ground.
     /// `I` inn door, `S` shop door, `K` forge door, `X` arena door, `V` bank door, `Y` library door: walk in (or press the action button) to go inside.
     /// `h` cottage door, `A` the Waking Door, `O` well, `W` waystone: face them and press the action button.
@@ -185,6 +191,9 @@ impl Tile {
             'q' => Tile::Quicksand,
             'M' => Tile::Mirage,
             'z' => Tile::Starstone,
+            'k' => Tile::Mycelium,
+            'G' => Tile::Glowcap,
+            'U' => Tile::Hollow,
             '=' => Tile::Road,
             'H' => Tile::Bridge,
             'B' => Tile::Boardwalk,
@@ -232,6 +241,7 @@ impl Tile {
                 | Tile::Quicksand
                 | Tile::Mirage
                 | Tile::Starstone
+                | Tile::Mycelium
                 | Tile::Road
                 | Tile::Bridge
                 | Tile::Boardwalk
@@ -261,6 +271,7 @@ impl Tile {
                 | Tile::Quicksand
                 | Tile::Mirage
                 | Tile::Starstone
+                | Tile::Mycelium
         )
     }
 
@@ -329,6 +340,11 @@ impl ZoneMap {
         (0..height).flat_map(move |y| (0..width).map(move |x| Pos { x, y }))
     }
 
+    /// Where the glowcaps are: the light sources of a dark zone.
+    pub fn glowcaps(&self) -> Vec<Pos> {
+        self.positions().filter(|&pos| self.tile(pos) == Tile::Glowcap).collect()
+    }
+
     fn find(&self, tile: Tile) -> Option<Pos> {
         self.positions().find(|&pos| self.tile(pos) == tile)
     }
@@ -343,6 +359,22 @@ impl ZoneMap {
         };
         (follow(x, view.0, self.width), follow(y, view.1, self.height))
     }
+}
+
+/// How far the hero's own light reaches in the dark: fully lit within the first distance, fading
+/// to nothing at the second.
+const HERO_LIGHT: (f32, f32) = (2.0, 4.0);
+/// The same for a glowcap.
+const GLOWCAP_LIGHT: (f32, f32) = (1.0, 3.0);
+/// Tiles at least this well lit count as seen.
+pub const SEEN_LIGHT: f32 = 0.35;
+
+/// How brightly lit `at` is in a dark zone, from 0 (pitch black) to 1, with the hero standing (or
+/// partway through a step) at `hero` and glowcaps at `glowcaps`.
+pub fn light_level(glowcaps: &[Pos], at: Pos, hero: (f32, f32)) -> f32 {
+    let falloff = |dx: f32, dy: f32, (full, none): (f32, f32)| ((none - (dx * dx + dy * dy).sqrt()) / (none - full)).clamp(0.0, 1.0);
+    let from_hero = falloff(at.x as f32 - hero.0, at.y as f32 - hero.1, HERO_LIGHT);
+    glowcaps.iter().fold(from_hero, |light, glow| light.max(falloff((at.x - glow.x) as f32, (at.y - glow.y) as f32, GLOWCAP_LIGHT)))
 }
 
 /// A way out of a zone: walking off the map from `from` leads to `arrive` in zone `to`.
@@ -362,6 +394,8 @@ pub enum Zone {
     SaltglassCoast,
     /// A harbor town of otters and seabirds, east along the coast.
     Saltmarrow,
+    /// Pitch-dark mushroom caves beneath the Darkwood, reached through a hollow stump.
+    GlowcapHollow,
     TrollCaverns,
     /// A mole city in a great cavern, west through a tunnel from the Troll Caverns.
     Burrowdeep,
@@ -385,13 +419,14 @@ pub enum Zone {
 
 impl Zone {
     /// Roughly in the order the hero should take them on.
-    pub const ALL: [Zone; 17] = [
+    pub const ALL: [Zone; 18] = [
         Zone::Bramblewick,
         Zone::Greenhollow,
         Zone::Darkwood,
         Zone::SunkenRuins,
         Zone::SaltglassCoast,
         Zone::Saltmarrow,
+        Zone::GlowcapHollow,
         Zone::TrollCaverns,
         Zone::Burrowdeep,
         Zone::FenmireMarsh,
@@ -417,6 +452,7 @@ impl Zone {
             Zone::SunkenRuins => "Sunken Ruins",
             Zone::SaltglassCoast => "Saltglass Coast",
             Zone::Saltmarrow => "Saltmarrow",
+            Zone::GlowcapHollow => "Glowcap Hollow",
             Zone::TrollCaverns => "Troll Caverns",
             Zone::Burrowdeep => "Burrowdeep",
             Zone::FenmireMarsh => "Fenmire Marsh",
@@ -456,6 +492,7 @@ impl Zone {
             Zone::SunkenRuins => zone_file!("sunken-ruins.txt"),
             Zone::SaltglassCoast => zone_file!("saltglass-coast.txt"),
             Zone::Saltmarrow => zone_file!("saltmarrow.txt"),
+            Zone::GlowcapHollow => zone_file!("glowcap-hollow.txt"),
             Zone::TrollCaverns => zone_file!("troll-caverns.txt"),
             Zone::Burrowdeep => zone_file!("burrowdeep.txt"),
             Zone::FenmireMarsh => zone_file!("fenmire-marsh.txt"),
@@ -480,6 +517,8 @@ impl Zone {
             Zone::SunkenRuins => (36, 42),
             Zone::SaltglassCoast => (0, 60),
             Zone::Saltmarrow => (36, 62),
+            // Underground, so it doesn't border anything: it sits below the world, under the Darkwood's columns.
+            Zone::GlowcapHollow => (36, 80),
             Zone::TrollCaverns => (39, 2),
             Zone::Burrowdeep => (13, 0),
             Zone::FenmireMarsh => (70, 20),
@@ -541,6 +580,7 @@ impl Zone {
             Zone::SunkenRuins => SUNKEN_RUINS,
             Zone::SaltglassCoast => SALTGLASS_COAST,
             Zone::Saltmarrow => SALTMARROW,
+            Zone::GlowcapHollow => &[],
             Zone::TrollCaverns => TROLL_CAVERNS,
             Zone::Burrowdeep => BURROWDEEP,
             Zone::FenmireMarsh => FENMIRE_MARSH,
@@ -580,6 +620,7 @@ impl Zone {
             Zone::Darkwood => 2,
             Zone::SunkenRuins => 4,
             Zone::SaltglassCoast => 5,
+            Zone::GlowcapHollow => 6,
             Zone::TrollCaverns => 7,
             Zone::FenmireMarsh => 9,
             Zone::FrostspinePeaks => 11,
@@ -596,6 +637,7 @@ impl Zone {
             Zone::Darkwood => "Danger: moderate",
             Zone::SunkenRuins => "Danger: high",
             Zone::SaltglassCoast => "Danger: high",
+            Zone::GlowcapHollow => "Danger: high",
             Zone::TrollCaverns => "Danger: deadly",
             Zone::FenmireMarsh => "Danger: dire",
             Zone::FrostspinePeaks => "Danger: extreme",
@@ -613,6 +655,7 @@ impl Zone {
             Zone::Darkwood => &["Dire Wolf", "Goblin"],
             Zone::SunkenRuins => &["Skeleton", "Orc Brute"],
             Zone::SaltglassCoast => &["Reefclaw", "Siren"],
+            Zone::GlowcapHollow => &["Sporeling", "Mycelid Shaman"],
             Zone::TrollCaverns => &["Cave Troll", "Orc Brute"],
             Zone::FenmireMarsh => &["Marsh Leech", "Bog Wraith"],
             Zone::FrostspinePeaks => &["Yeti", "Ice Wyrm"],
@@ -639,6 +682,7 @@ impl Zone {
             Zone::FrostspinePeaks => boss(31, 7, "Yeti", "Great Yeti", 1.6, 1.1),
             Zone::AshenWastes => boss(2, 13, "Salamander", "Elder Salamander", 1.35, 0.8),
             Zone::SunscorchDunes => boss(37, 16, "Sandworm", "Great Sandworm", 1.6, 0.95),
+            Zone::GlowcapHollow => boss(23, 15, "Mycelid Shaman", "Elder Mycelid", 1.7, 0.9),
             Zone::StarfallCrater => boss(24, 8, HEART, HEART, 0.8, 0.9),
             _ => None,
         }
@@ -668,6 +712,7 @@ impl Zone {
             Zone::Darkwood => 6,
             Zone::SunkenRuins => 6,
             Zone::SaltglassCoast => 6,
+            Zone::GlowcapHollow => 6,
             Zone::TrollCaverns => 3,
             Zone::FenmireMarsh => 6,
             Zone::FrostspinePeaks => 5,
@@ -692,6 +737,7 @@ impl Zone {
         const ASHEN_WASTES: &[Pos] = &[at(30, 17), at(14, 11)];
         const SUNSCORCH_DUNES: &[Pos] = &[at(36, 10), at(3, 19)];
         const STARFALL_CRATER: &[Pos] = &[at(3, 2), at(33, 13)];
+        const GLOWCAP_HOLLOW: &[Pos] = &[at(3, 13), at(26, 6)];
         match self {
             Zone::Greenhollow => GREENHOLLOW,
             Zone::Darkwood => DARKWOOD,
@@ -703,6 +749,7 @@ impl Zone {
             Zone::AshenWastes => ASHEN_WASTES,
             Zone::SunscorchDunes => SUNSCORCH_DUNES,
             Zone::StarfallCrater => STARFALL_CRATER,
+            Zone::GlowcapHollow => GLOWCAP_HOLLOW,
             _ => &[],
         }
     }
@@ -722,6 +769,7 @@ impl Zone {
         const ASHEN_WASTES: &[Shrine] = &[shrine(16, 2, Blessing::Mending)];
         const SUNSCORCH_DUNES: &[Shrine] = &[shrine(19, 19, Blessing::Wind)];
         const STARFALL_CRATER: &[Shrine] = &[shrine(31, 3, Blessing::Keenness)];
+        const GLOWCAP_HOLLOW: &[Shrine] = &[shrine(15, 6, Blessing::Ward)];
         match self {
             Zone::Greenhollow => GREENHOLLOW,
             Zone::Darkwood => DARKWOOD,
@@ -733,8 +781,29 @@ impl Zone {
             Zone::AshenWastes => ASHEN_WASTES,
             Zone::SunscorchDunes => SUNSCORCH_DUNES,
             Zone::StarfallCrater => STARFALL_CRATER,
+            Zone::GlowcapHollow => GLOWCAP_HOLLOW,
             _ => &[],
         }
+    }
+
+    /// Ways down (or up) that aren't at the edge of the map: walk into `from` to come out at
+    /// `arrive` in `to`.
+    pub fn portals(self) -> &'static [Exit] {
+        const fn portal(x: i32, y: i32, to: Zone, arrive_x: i32, arrive_y: i32) -> Exit {
+            Exit { from: Pos { x, y }, to, arrive: Pos { x: arrive_x, y: arrive_y } }
+        }
+        const DARKWOOD: &[Exit] = &[portal(6, 12, Zone::GlowcapHollow, 3, 4)];
+        const GLOWCAP_HOLLOW: &[Exit] = &[portal(3, 3, Zone::Darkwood, 6, 13)];
+        match self {
+            Zone::Darkwood => DARKWOOD,
+            Zone::GlowcapHollow => GLOWCAP_HOLLOW,
+            _ => &[],
+        }
+    }
+
+    /// Whether it's pitch dark here, so the hero only sees what their own light or a glowcap reaches.
+    pub fn dark(self) -> bool {
+        self == Zone::GlowcapHollow
     }
 }
 
@@ -971,6 +1040,7 @@ impl Villager {
                 "The wolves used to be beasts like us, you know. Then the Hush came. They stopped speaking, and then they stopped remembering.",
                 "Keep to the road if you're tired. Nothing wild will set paw on it. Old magic, that.",
                 "See the old stone by the well? There's one like it in every corner of Eldmere. Wake them up and they'll carry you between each other.",
+                "There's a hollow stump deep in the Darkwood, west of the road, that goes down and down. Glowing mushrooms grow at the bottom, they say. I've never been brave enough to look.",
             ],
             Villager::Owl => &[
                 "Hoo. So the Door has opened again. It has not opened since the Great Stag Aurelion walked these lands.",
@@ -1575,6 +1645,13 @@ impl World {
         match self.tile(target) {
             // Shop, inn, forge, arena and bank doors open as you walk into them.
             Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::ArenaDoor | Tile::BankDoor | Tile::LibraryDoor => return self.interact(),
+            Tile::Hollow => {
+                let Some(portal) = self.zone.portals().iter().find(|portal| portal.from == target) else {
+                    return Event::Blocked;
+                };
+                self.enter(portal.to, portal.arrive, rng);
+                return Event::Arrived(portal.to);
+            }
             tile if !tile.walkable() => return Event::Blocked,
             _ => {}
         }
@@ -1762,10 +1839,17 @@ impl World {
         let map = self.map();
         let (left, top) = map.view_corner((self.hero.x as f32, self.hero.y as f32), self.view);
         let (right, bottom) = ((left + self.view.0).ceil() as i32, (top + self.view.1).ceil() as i32);
+        // In the dark, only what's lit gets remembered: around the hero, and around glowcaps on screen.
+        let glowcaps = if self.zone.dark() { map.glowcaps() } else { Vec::new() };
+        let hero = (self.hero.x as f32, self.hero.y as f32);
+        let dark = self.zone.dark();
         let explored = &mut self.explored[self.zone.index()];
         for y in (top.floor() as i32).max(0)..bottom.min(map.height) {
             for x in (left.floor() as i32).max(0)..right.min(map.width) {
-                explored[map.index(Pos { x, y })] = true;
+                let pos = Pos { x, y };
+                if !dark || light_level(&glowcaps, pos, hero) >= SEEN_LIGHT {
+                    explored[map.index(pos)] = true;
+                }
             }
         }
     }
@@ -2894,6 +2978,50 @@ mod tests {
             world.hero = at.step(Dir::Down);
             assert!(matches!(world.step(Dir::Up, &mut rng), Event::Enter(b) if b == building));
         }
+    }
+
+    #[test]
+    fn a_hollow_stump_leads_down_to_glowcap_hollow_and_back() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.enter(Zone::Darkwood, Pos { x: 0, y: 9 }, &mut rng);
+        world.roamers.clear();
+        world.hero = Pos { x: 6, y: 13 };
+        assert_eq!(world.tile(Pos { x: 6, y: 12 }), Tile::Hollow);
+        assert!(matches!(world.step(Dir::Up, &mut rng), Event::Arrived(Zone::GlowcapHollow)));
+        assert_eq!(world.hero, Pos { x: 3, y: 4 });
+        world.roamers.clear();
+        assert!(matches!(world.step(Dir::Up, &mut rng), Event::Arrived(Zone::Darkwood)));
+        assert_eq!(world.hero, Pos { x: 6, y: 13 });
+    }
+
+    #[test]
+    fn every_portal_has_a_way_back() {
+        for zone in Zone::ALL {
+            for portal in zone.portals() {
+                assert_eq!(zone.map().tile(portal.from), Tile::Hollow, "{} portal at {:?}", zone.name(), portal.from);
+                assert!(portal.to.map().tile(portal.arrive).walkable(), "{} portal lands somewhere solid", zone.name());
+                let back = portal.to.portals().iter().find(|p| p.to == zone).unwrap_or_else(|| panic!("no way back to {}", zone.name()));
+                assert_eq!(back.from.distance(portal.arrive), 1, "the way back is right beside where you land");
+            }
+        }
+    }
+
+    #[test]
+    fn in_the_dark_you_only_remember_what_was_lit() {
+        let mut rng = rand::rng();
+        let mut world = World::new(&mut rng);
+        world.set_view((17.0, 11.0));
+        world.enter(Zone::GlowcapHollow, Pos { x: 3, y: 4 }, &mut rng);
+        let map = Zone::GlowcapHollow.map();
+        let seen = |world: &World, pos: Pos| world.explored(Zone::GlowcapHollow)[map.index(pos)];
+        assert!(seen(&world, Pos { x: 4, y: 4 }), "right beside the hero");
+        assert!(!seen(&world, Pos { x: 11, y: 5 }), "eight tiles away, in the dark");
+        assert!(seen(&world, Pos { x: 7, y: 3 }), "a glowcap on screen lights itself up");
+        // Lit by the hero, fully; far off, not at all; next to a glowcap, brightly.
+        assert_eq!(light_level(&[], Pos { x: 1, y: 1 }, (0.0, 0.0)), 1.0);
+        assert_eq!(light_level(&[], Pos { x: 9, y: 9 }, (0.0, 0.0)), 0.0);
+        assert!(light_level(&[Pos { x: 9, y: 8 }], Pos { x: 9, y: 9 }, (0.0, 0.0)) >= 0.9);
     }
 
     #[test]

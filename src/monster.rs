@@ -67,6 +67,10 @@ pub enum Quirk {
     Burrower,
     /// Sometimes bends the stars around the hero, draining their stamina unless they guard.
     Warp,
+    /// Splits in two when it dies: a smaller one carries on the fight.
+    Splits,
+    /// Each unguarded hit hexes the hero, weakening their blows for the rest of the fight.
+    Hex,
 }
 
 impl Quirk {
@@ -86,6 +90,8 @@ impl Quirk {
             Quirk::Venom => "Venomous: its hits poison you unless you Defend",
             Quirk::Burrower => "Burrower: dives out of reach, then erupts beneath you",
             Quirk::Warp => "Starwarped: drains your stamina unless you Defend",
+            Quirk::Splits => "Splits: a smaller one bursts out when it falls",
+            Quirk::Hex => "Hexer: its hits weaken your blows unless you Defend",
         }
     }
 }
@@ -132,11 +138,13 @@ pub fn bestiary() -> &'static [Template] {
     &BESTIARY
 }
 
-const BESTIARY: [Template; 18] = [
+const BESTIARY: [Template; 20] = [
     Template { name: "Goblin", hp: 30, attack: 7, armor: 0.0, speed: 12, xp: 10, gold: 12, attack_name: "Stab", heavy_name: "Frenzied Stab", quirk: Quirk::Thief },
     Template { name: "Skeleton", hp: 36, attack: 8, armor: 2.0, speed: 9, xp: 12, gold: 8, attack_name: "Rusty Slash", heavy_name: "Bone Crush", quirk: Quirk::Brittle },
     Template { name: "Dire Wolf", hp: 32, attack: 9, armor: 0.0, speed: 18, xp: 15, gold: 10, attack_name: "Bite", heavy_name: "Savage Maul", quirk: Quirk::Pouncer },
     Template { name: "Orc Brute", hp: 50, attack: 11, armor: 3.0, speed: 7, xp: 22, gold: 16, attack_name: "Club", heavy_name: "Overhead Smash", quirk: Quirk::Berserker },
+    Template { name: "Sporeling", hp: 34, attack: 9, armor: 1.0, speed: 10, xp: 18, gold: 12, attack_name: "Spore Puff", heavy_name: "Spore Burst", quirk: Quirk::Splits },
+    Template { name: "Mycelid Shaman", hp: 40, attack: 10, armor: 2.0, speed: 9, xp: 22, gold: 16, attack_name: "Staff Rap", heavy_name: "Rot Curse", quirk: Quirk::Hex },
     Template { name: "Cave Troll", hp: 60, attack: 12, armor: 4.0, speed: 5, xp: 35, gold: 25, attack_name: "Punch", heavy_name: "Boulder Toss", quirk: Quirk::Regenerates },
     Template { name: "Marsh Leech", hp: 40, attack: 9, armor: 1.0, speed: 8, xp: 24, gold: 14, attack_name: "Latch", heavy_name: "Deep Drain", quirk: Quirk::Drains },
     Template { name: "Bog Wraith", hp: 34, attack: 11, armor: 0.0, speed: 14, xp: 28, gold: 18, attack_name: "Chill Touch", heavy_name: "Drowning Wail", quirk: Quirk::Ethereal },
@@ -186,6 +194,8 @@ pub struct Monster {
     pub elite: bool,
     /// Which of its three phases The Crater's Heart is in; 0 for every other monster.
     pub phase: u8,
+    /// A splitting monster that has already split once, so this is the smaller one.
+    pub split: bool,
 }
 
 impl Monster {
@@ -214,6 +224,7 @@ impl Monster {
             boss: false,
             elite: false,
             phase: 0,
+            split: false,
             statuses: Statuses::default(),
         }
     }

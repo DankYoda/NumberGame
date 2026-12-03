@@ -1158,6 +1158,8 @@ pub fn monster(name: &str) -> Option<Sprite> {
         "Dune Scorpion" => (&DUNE_SCORPION, SCORPION_LEGEND),
         "Sandworm" => (&SANDWORM, SANDWORM_LEGEND),
         "Starspawn" => (&STARSPAWN, STARSPAWN_LEGEND),
+        "Sporeling" => (&SPORELING, SPORELING_LEGEND),
+        "Mycelid Shaman" => (&MYCELID, MYCELID_LEGEND),
         "Crater Golem" => (&CRATER_GOLEM, GOLEM_LEGEND),
         crate::monster::HEART => (&HEART, HEART_LEGEND),
         _ => return None,
@@ -1527,6 +1529,70 @@ const CROWN: Grid = [
     "................",
     "................",
     "................",
+    "................",
+];
+
+const SPORELING_LEGEND: Legend = &[
+    ('p', rgb(0x8b5cf6)), // puffball cap
+    ('P', rgb(0xc4b5fd)), // lit cap
+    ('w', rgb(0xf5f3ff)), // spots and mouth
+    ('s', rgb(0xe7e5e4)), // body
+    ('k', rgb(0x111111)), // eyes
+    ('g', rgb(0x99f6e4)), // drifting spores
+    ('d', rgb(0x57534e)), // little feet
+];
+
+#[rustfmt::skip]
+const SPORELING: Grid = [
+    "................",
+    "..g..........g..",
+    "......pppp......",
+    "....pPPpppwp....",
+    "...pPPpwpppppp..",
+    "..pPPppppppwppp.",
+    "..ppppppppppppp.",
+    "...ssssssssss...",
+    "...ssksssskss...",
+    "...sssswwssss...",
+    "....ssssssss....",
+    ".....d....d.....",
+    "....dd....dd....",
+    "................",
+    "................",
+    "................",
+];
+
+const MYCELID_LEGEND: Legend = &[
+    ('p', rgb(0x7c3aed)), // cap
+    ('P', rgb(0xa78bfa)), // lit cap
+    ('w', rgb(0xede9fe)), // spots
+    ('g', rgb(0x4c1d95)), // gills
+    ('f', rgb(0xd6d3d1)), // pale face, hands and feet
+    ('k', rgb(0x2dd4bf)), // glowing eyes
+    ('r', rgb(0x3f3a56)), // robe
+    ('R', rgb(0x57507a)), // lit robe
+    ('t', rgb(0x78350f)), // staff
+    ('o', rgb(0x2dd4bf)), // glowing orb
+    ('O', rgb(0xccfbf1)), // orb's bright heart
+];
+
+#[rustfmt::skip]
+const MYCELID: Grid = [
+    "...........ooo..",
+    "....pppppp.oOo..",
+    "..pPPwpppppp.t..",
+    ".pPPppppwppp.t..",
+    "..gggggggggg.t..",
+    "....ffffff...t..",
+    "....fkffkf...t..",
+    "....ffffff...t..",
+    "...rrrrrrrr.ft..",
+    "..rrRrrrrRrrrt..",
+    "..rRrrrrrrRr.t..",
+    "...rrrrrrrrr.t..",
+    "...rrrrrrrrr.t..",
+    "....rrr..rrr.t..",
+    "....ff....ff.t..",
     "................",
 ];
 
@@ -2443,6 +2509,8 @@ mod tests {
             ("snowy owl", &OWL, SNOWY_OWL_LEGEND),
             ("crown", &CROWN, CROWN_LEGEND),
             ("starspawn", &STARSPAWN, STARSPAWN_LEGEND),
+            ("sporeling", &SPORELING, SPORELING_LEGEND),
+            ("mycelid shaman", &MYCELID, MYCELID_LEGEND),
             ("crater golem", &CRATER_GOLEM, GOLEM_LEGEND),
             ("heart", &HEART, HEART_LEGEND),
         ]

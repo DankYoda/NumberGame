@@ -47,6 +47,14 @@ pub const RETREAT_COST: u32 = 2;
 pub const POINT_BLANK_MULTIPLIER: f32 = 0.6;
 /// Each bite of a pounce.
 const POUNCE_POWER: f32 = 0.6;
+/// Each stack of a Mycelid's hex takes this much off the hero's blows, up to `MAX_HEX` stacks.
+pub const HEX_WEAKEN: f32 = 0.10;
+pub const MAX_HEX: u32 = 3;
+/// When a splitting monster falls, the smaller one that bursts out has this much of its HP and attack.
+const SPLIT_HP: f32 = 0.5;
+const SPLIT_ATTACK: f32 = 0.75;
+/// The smaller one is worth this much more XP, since the hero had to beat it twice.
+const SPLIT_XP: f32 = 1.5;
 /// A sandworm bursting up from underground.
 const ERUPT_POWER: f32 = 2.2;
 const ERUPT_ACCURACY: u32 = 90;
@@ -132,6 +140,8 @@ pub struct Battle {
     pub hits: Vec<Hit>,
     /// The hero fell under a siren's song and will lose their next turn.
     pub entranced: bool,
+    /// Stacks of a Mycelid's hex on the hero, each weakening their blows.
+    pub hexed: u32,
     /// Which wave of the Pit this is, if it's an arena bout rather than a fight out in the wild.
     pub arena: Option<u32>,
     /// Whose zone's mini boss this is (or the crater's Heart), if it's a boss fight.
@@ -160,6 +170,7 @@ impl Battle {
             distance: START_DISTANCE,
             hits: Vec::new(),
             entranced: false,
+            hexed: 0,
             arena: None,
             boss: None,
             defending: false,
@@ -289,6 +300,7 @@ impl Battle {
             * self.monster.weapon_multiplier(hero.weapon.as_ref())
             * if self.sharpened { WHETSTONE_BONUS } else { 1.0 }
             * keen
+            * (1.0 - HEX_WEAKEN * self.hexed as f32)
     }
 
     /// Power of a normal attack right now, counting weapon effectiveness, supplies, bracing and point-blank shots.
@@ -656,6 +668,17 @@ impl Battle {
         } else {
             format!("You take {damage} damage.")
         });
+        if self.monster.has(Quirk::Hex) {
+            if self.defending {
+                self.log.push("You ward off the hex behind your guard.".to_string());
+            } else if self.hexed < MAX_HEX {
+                self.hexed += 1;
+                self.log.push(format!(
+                    "The hex sinks into your arms. Your blows are {}% weaker!",
+                    (HEX_WEAKEN * self.hexed as f32 * 100.0).round()
+                ));
+            }
+        }
         if self.monster.has(Quirk::Venom) {
             if self.defending {
                 self.log.push("The sting skids off your guard.".to_string());
@@ -751,6 +774,17 @@ impl Battle {
         if hero.is_defeated() {
             self.outcome = Some(Outcome::Lost);
             self.log.push("You collapse...".to_string());
+        } else if self.monster.is_defeated() && self.monster.has(Quirk::Splits) && !self.monster.split {
+            // It bursts, and a smaller one carries on the fight.
+            let monster = &mut self.monster;
+            monster.split = true;
+            monster.max_hp = ((monster.max_hp as f32 * SPLIT_HP).round() as u32).max(1);
+            monster.hp = monster.max_hp;
+            monster.attack = ((monster.attack as f32 * SPLIT_ATTACK).round() as u32).max(1);
+            monster.xp = (monster.xp as f32 * SPLIT_XP).round() as u32;
+            monster.statuses = Default::default();
+            self.log.push(format!("The {} bursts in a cloud of spores, and a smaller one tumbles out!", monster.name));
+            return false;
         } else if self.monster.is_defeated() {
             self.outcome = Some(Outcome::Won);
             self.gold = self.monster.roll_gold(rng);
@@ -1071,6 +1105,43 @@ mod tests {
         battle.end_turn(&mut hero, &mut rng);
         assert_eq!(battle.monster.phase, 3);
         assert!(battle.monster.has(Quirk::Burrower));
+    }
+
+    #[test]
+    fn a_sporeling_splits_once_before_it_falls() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.monster = Monster::spawn(&["Sporeling"], 0, &mut rng);
+        let (full_hp, xp) = (battle.monster.max_hp, battle.monster.xp);
+        battle.monster.hp = 0;
+        assert!(!battle.check_outcome(&mut hero, &mut rng), "the fight goes on");
+        assert!(battle.monster.split && battle.monster.hp > 0 && battle.monster.max_hp < full_hp);
+        assert!(battle.monster.xp > xp, "beating it twice is worth more");
+        battle.monster.hp = 0;
+        assert!(battle.check_outcome(&mut hero, &mut rng), "the smaller one doesn't split again");
+        assert_eq!(battle.outcome, Some(Outcome::Won));
+    }
+
+    #[test]
+    fn a_mycelid_hex_weakens_unguarded_blows() {
+        let mut rng = rand::rng();
+        let mut hero = Hero::new(&mut rng);
+        let mut battle = sturdy_battle(&mut hero);
+        battle.monster = Monster::spawn(&["Mycelid Shaman"], 0, &mut rng);
+        let power = battle.strike_power(&hero);
+        battle.intent = Intent::Light;
+        for _ in 0..30 {
+            battle.defending = true;
+            battle.monster_acts(&mut hero, &mut rng);
+        }
+        assert_eq!(battle.hexed, 0, "a guard wards off the hex");
+        battle.defending = false;
+        for _ in 0..60 {
+            battle.monster_acts(&mut hero, &mut rng);
+        }
+        assert_eq!(battle.hexed, MAX_HEX, "it stacks, but only so far");
+        assert!(battle.strike_power(&hero) < power * 0.75);
     }
 
     #[test]

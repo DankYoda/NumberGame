@@ -41,6 +41,7 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 | Sunken Ruins (south of the Darkwood, or east along the meadow road) | Skeleton, Orc Brute | +40% | Skeleton Warden |
 | Saltglass Coast (south of Greenhollow, down the meadow road) | Reefclaw, Siren | +50% | Reefclaw Matriarch |
 | Saltmarrow (east along the coast road) | none | safe | |
+| Glowcap Hollow (down a hollow stump in the Darkwood) | Sporeling, Mycelid Shaman | +60% | Elder Mycelid |
 | Troll Caverns (north of the Darkwood, through the mountains) | Cave Troll, Orc Brute | +70% | Elder Cave Troll |
 | Burrowdeep (west of the Troll Caverns, through a tunnel) | none | safe | |
 | Fenmire Marsh (east of the Darkwood) | Marsh Leech, Bog Wraith | +90% | Elder Bog Wraith |
@@ -98,6 +99,11 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 - **Ashen Wastes**: the ground burns. Every step across open ash costs 2% of your max HP (the heat never takes
   your last point). The cinder road is cool. Fire Imps burst into flame when they die, and Salamanders regrow
   what you cut off.
+- **Glowcap Hollow**: walk into the hollow stump in the western Darkwood to climb down. It's pitch dark: you see
+  only a few tiles around you, and glowcaps light their own small patches. Anything outside the light is hidden,
+  monsters included, and your minimap only fills in what you've lit. Sporelings burst when they fall and a
+  smaller one carries on the fight, and every unguarded hit from a Mycelid Shaman hexes you, weakening your blows
+  (up to 30%) for the rest of the fight.
 - **Saltglass Coast**: the tide comes and goes. At low tide you can wade across the tide flats to the sandbars;
   at high tide the flats are sea and nobody can step onto them, so watch the tide note on the map or you may be
   stranded until it goes out. Reefclaws sometimes pull into their shells, and while they're in, nothing gets
@@ -115,7 +121,7 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 - Each wild area has a **mini boss** standing guard somewhere far from its waystone. Mini bosses wear a crown,
   never wander or chase, and wait for you to walk up when you're ready. They're much tougher than the usual
   kind, pay far more, and stay beaten once you beat them.
-- **Starfall Crater** has no roads in or out. Beat all 9 mini bosses and its waystone wakes up, and you can
+- **Starfall Crater** has no roads in or out. Beat all 10 mini bosses and its waystone wakes up, and you can
   travel there from any lit waystone.
 - At the crater's center waits **The Crater's Heart**, the final boss. It fights in three phases, each borrowing
   tricks from monsters you've met: shells first, then songs and venom, then a burrowing, regenerating rage.

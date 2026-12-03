@@ -301,6 +301,7 @@ fn draw_backdrop(frame: &mut Frame, zone: Zone, w: f32, h: f32, ground_y: f32, t
         Zone::Greenhollow => backdrop_greenhollow(frame, w, h, ground_y, t),
         Zone::Darkwood => backdrop_darkwood(frame, w, h, ground_y, t),
         Zone::SunkenRuins => backdrop_sunken_ruins(frame, w, h, ground_y, t),
+        Zone::GlowcapHollow => backdrop_glowcap_hollow(frame, w, h, ground_y, t),
         // No monsters roam Saltmarrow, but if a fight ever happens there, it looks like the beach around it.
         Zone::SaltglassCoast | Zone::Saltmarrow => backdrop_saltglass_coast(frame, w, h, ground_y, t),
         // Bouts in the Pit are fought underground too.
@@ -794,6 +795,40 @@ fn backdrop_starfall_crater(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t:
         let x = ((i * 211 + 40) % 991) as f32 / 991.0 * w;
         let y = ground_y + 6.0 + ((i * 37) % 40) as f32;
         frame.fill_rectangle(Point::new(x, y), Size::new(2.0, 2.0), rgb(0xc4b5fd));
+    }
+}
+
+fn backdrop_glowcap_hollow(frame: &mut Frame, w: f32, h: f32, ground_y: f32, t: f32) {
+    // Near-black cave air, with a ceiling of rock hanging low overhead.
+    sky_bands(frame, w, ground_y, &[rgb(0x05040a), rgb(0x0a0814), rgb(0x110d1e), rgb(0x18132a)]);
+    for i in 0..9 {
+        let x = w * (i as f32 + 0.3) / 9.0;
+        let drop = 14.0 + ((i * 37) % 30) as f32;
+        frame.fill_rectangle(Point::new(x, 0.0), Size::new(14.0, drop), rgb(0x1f1a2b));
+        frame.fill_rectangle(Point::new(x + 4.0, drop), Size::new(6.0, 8.0), rgb(0x1f1a2b));
+    }
+    // Giant mushrooms at the edges, their caps glowing softly.
+    for &(frac, tall, cap) in &[(0.08, 80.0, 0x7c3aed), (0.2, 46.0, 0x2dd4bf), (0.82, 58.0, 0x2dd4bf), (0.93, 84.0, 0x7c3aed)] {
+        let x = w * frac;
+        let pulse = 0.18 + 0.08 * (t * 1.7 + frac * 9.0).sin();
+        frame.fill_rectangle(Point::new(x - 30.0, ground_y - tall - 26.0), Size::new(70.0, 40.0), rgba(cap, pulse));
+        frame.fill_rectangle(Point::new(x, ground_y - tall), Size::new(10.0, tall), rgb(0xd6d3d1));
+        frame.fill_rectangle(Point::new(x - 18.0, ground_y - tall - 12.0), Size::new(46.0, 14.0), rgb(cap));
+        frame.fill_rectangle(Point::new(x - 12.0, ground_y - tall - 18.0), Size::new(34.0, 8.0), rgb(cap));
+    }
+    // Glowing spores drifting upward.
+    for i in 0..18 {
+        let x = ((i * 113 + 30) as f32 + (t * 0.9 + i as f32).sin() * 12.0) % w;
+        let y = ground_y - ((t * (8.0 + (i % 4) as f32 * 3.0) + i as f32 * 23.0) % ground_y);
+        let glow = 0.3 + 0.5 * (t * 2.0 + i as f32).sin().abs();
+        frame.fill_rectangle(Point::new(x, y), Size::new(3.0, 3.0), rgba(0x99f6e4, glow));
+    }
+    // The mycelium floor, threaded with pale fungus.
+    frame.fill_rectangle(Point::new(0.0, ground_y), Size::new(w, h - ground_y), rgb(0x3a3448));
+    for i in 0..12 {
+        let x = ((i * 191 + 17) % 977) as f32 / 977.0 * w;
+        let y = ground_y + 6.0 + ((i * 41) % 40) as f32;
+        frame.fill_rectangle(Point::new(x, y), Size::new(18.0, 2.0), rgb(0x6b6480));
     }
 }
 
