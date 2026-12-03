@@ -9,10 +9,10 @@ use crate::battle::{
     POWER_ATTACK_COST, POWER_ATTACK_MULTIPLIER, RETREAT_COST,
 };
 use crate::gear::{Item, Rarity, Slot};
-use crate::hero::{Hero, Stats, HP_PER_LEVEL, STRENGTH_PER_LEVEL};
+use crate::hero::{GearSpot, Hero, Stats, HP_PER_LEVEL, STRENGTH_PER_LEVEL};
 use crate::monster::Intent;
 use crate::popups::Popups;
-use crate::shop::{sell_price, Supply, MAX_CARRY, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
+use crate::shop::{sell_price, temper_price, Supply, MAX_CARRY, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
 use crate::sprites;
 use crate::stage::BattleStage;
 use crate::tiles::{tiles_in_view, visible_tiles, MapView, Minimap, WorldMap};
@@ -53,6 +53,8 @@ pub enum Message {
     /// Sell a bag item to the shop.
     Sell(usize),
     Buy(Supply),
+    /// Pay the forge to temper a piece of gear one rarity higher.
+    Temper(GearSpot),
     NewGame,
     /// The map on screen appeared or changed size.
     MapResized(iced::Size),
@@ -214,6 +216,9 @@ impl Game {
                 self.hero.sell_from_bag(index);
             }
             Message::Buy(supply) => self.hero.buy(supply),
+            Message::Temper(spot) => {
+                self.hero.temper(spot);
+            }
             Message::NewGame => {
                 let view = self.world.view();
                 *self = Game::default();
@@ -325,6 +330,7 @@ impl Game {
             Screen::Bag => Some((bag_view(&self.hero, self.wins), MENU_WIDTH)),
             Screen::Inside(Building::Inn) => Some((inn_view(self.world.zone, &self.hero, self.wins), MENU_WIDTH)),
             Screen::Inside(Building::Shop) => Some((shop_view(self.world.zone, &self.hero), MENU_WIDTH)),
+            Screen::Inside(Building::Forge) => Some((forge_view(self.world.zone, &self.hero), MENU_WIDTH)),
             Screen::Map { travel, cursor } => Some((map_view(&self.world, *travel, *cursor), MAP_MENU_WIDTH)),
             _ => None,
         };
@@ -581,6 +587,47 @@ fn shop_view<'a>(zone: Zone, hero: &'a Hero) -> Element<'a, Message> {
     ]
     .spacing(18);
     scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+}
+
+fn forge_view<'a>(zone: Zone, hero: &'a Hero) -> Element<'a, Message> {
+    let worn: Vec<Element<'_, Message>> =
+        [Slot::Weapon, Slot::Armor, Slot::Helmet].into_iter().filter_map(|slot| temper_row(hero, GearSpot::Worn(slot))).collect();
+    let bag: Vec<Element<'_, Message>> = (0..hero.bag.len()).filter_map(|i| temper_row(hero, GearSpot::Bag(i))).collect();
+    let section = |title: &str, rows: Vec<Element<'a, Message>>, empty: &str| -> Element<'a, Message> {
+        let rows: Element<'a, Message> = if rows.is_empty() { text(empty.to_string()).size(14).into() } else { Column::with_children(rows).spacing(12).into() };
+        panel(column![text(title.to_string()).size(18), rows].spacing(8))
+    };
+    let page = column![
+        building_header(Building::Forge, zone, hero),
+        text(Building::Forge.welcome(zone)).size(14),
+        section("Worn", worn, "You're not wearing anything."),
+        section(&format!("Bag ({})", hero.bag.len()), bag, "Empty. Win battles to find loot."),
+        text("Tempering raises a piece of gear one rarity, up to Mythic. Weapons hit harder; armor protects better and lets you move more freely.")
+            .size(12),
+    ]
+    .spacing(18);
+    scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
+}
+
+/// One piece of gear at the forge: what it is, what tempering would make it, and the price.
+fn temper_row<'a>(hero: &Hero, spot: GearSpot) -> Option<Element<'a, Message>> {
+    let item = hero.gear_at(spot)?;
+    let (after, action): (Element<'a, Message>, Element<'a, Message>) = match (item.tempered(), temper_price(&item)) {
+        (Some(better), Some(price)) => (
+            text(format!("Tempered: {} · {}", better.rarity().name(), better.summary())).size(12).color(rarity_color(better.rarity())).into(),
+            button(text(format!("Temper {price}g")).size(12)).on_press_maybe(hero.can_temper(spot).then_some(Message::Temper(spot))).into(),
+        ),
+        _ => (text("Already Mythic. Nothing left to improve.").size(12).into(), space::horizontal().width(0).into()),
+    };
+    Some(
+        row![
+            column![item_name(&item, 15), text(format!("{} · {}", item.slot().name(), item.summary())).size(12), after].spacing(2).width(Fill),
+            action,
+        ]
+        .spacing(8)
+        .align_y(Center)
+        .into(),
+    )
 }
 
 /// The hero's sprite, level, stats and XP.

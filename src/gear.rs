@@ -52,6 +52,23 @@ impl Rarity {
         }
     }
 
+    /// One step rarer, or `None` for Mythic, the rarest there is.
+    pub fn next(self) -> Option<Rarity> {
+        match self {
+            Rarity::Common => Some(Rarity::Uncommon),
+            Rarity::Uncommon => Some(Rarity::Rare),
+            Rarity::Rare => Some(Rarity::Legendary),
+            Rarity::Legendary => Some(Rarity::Mythic),
+            Rarity::Mythic => None,
+        }
+    }
+
+    /// 1 for Common up to 5 for Mythic. Armor stats in the gear files are a base for each class
+    /// (light, medium, heavy) times this.
+    fn tier(self) -> f32 {
+        self as u8 as f32 + 1.0
+    }
+
     /// How likely an item of this rarity is to drop, relative to the others.
     pub fn drop_weight(self) -> f32 {
         match self {
@@ -174,6 +191,22 @@ impl Item {
             Item::Weapon(w) => w.summary(),
             Item::Armor(a) | Item::Helmet(a) => a.summary(),
         }
+    }
+
+    /// The same piece, reforged one rarity higher, or `None` if it's already Mythic. A weapon's
+    /// damage comes from its rarity, so it hits harder; armor's stats grow the way they do
+    /// between rarities in the gear files.
+    pub fn tempered(&self) -> Option<Item> {
+        let next = self.rarity().next()?;
+        let temper_armor = |a: &Armor| {
+            let grow = next.tier() / a.rarity.tier();
+            Armor { protection: a.protection * grow, movement: a.movement * grow, rarity: next, ..a.clone() }
+        };
+        Some(match self {
+            Item::Weapon(w) => Item::Weapon(Weapon { rarity: next, ..w.clone() }),
+            Item::Armor(a) => Item::Armor(temper_armor(a)),
+            Item::Helmet(a) => Item::Helmet(temper_armor(a)),
+        })
     }
 }
 
@@ -316,6 +349,40 @@ mod tests {
             rarity: Rarity::Common,
         };
         assert!(weapon(2).damage() > weapon(1).damage());
+    }
+
+    #[test]
+    fn tempering_climbs_one_rarity_at_a_time_and_stops_at_mythic() {
+        let mut item = Item::Weapon(Weapon {
+            name: "Test".into(),
+            kind: "Sword".into(),
+            hands: 1,
+            range: 0.0,
+            attack_speed: 1.0,
+            rarity: Rarity::Common,
+        });
+        let mut damage = 0;
+        for rarity in [Rarity::Uncommon, Rarity::Rare, Rarity::Legendary, Rarity::Mythic] {
+            item = item.tempered().expect("not Mythic yet");
+            assert_eq!(item.rarity(), rarity);
+            let Item::Weapon(w) = &item else { panic!("still a weapon") };
+            assert!(w.damage() > damage, "tempering to {} should add damage", rarity.name());
+            damage = w.damage();
+        }
+        assert_eq!(item.tempered(), None);
+    }
+
+    #[test]
+    fn tempered_armor_matches_armor_found_at_that_rarity() {
+        // A Common medium armor tempered up to Rare should be as good as a Rare medium helmet
+        // from the gear files (body armor and helmets share stats).
+        let common = CATALOG.armors.iter().find(|a| a.rarity == Rarity::Common && a.class == "medium").expect("a Common medium armor");
+        let rare = CATALOG.helmets.iter().find(|a| a.rarity == Rarity::Rare && a.class == "medium").expect("a Rare medium helmet");
+        let tempered = Item::Armor(common.clone()).tempered().and_then(|item| item.tempered());
+        let Some(Item::Armor(tempered)) = tempered else { panic!("tempering keeps armor as armor") };
+        assert_eq!(tempered.rarity, Rarity::Rare);
+        assert_eq!((tempered.protection, tempered.movement), (rare.protection, rare.movement));
+        assert_eq!(tempered.name, common.name);
     }
 
     #[test]

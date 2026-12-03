@@ -105,6 +105,7 @@ pub enum Tile {
     FlowerBed,
     InnDoor,
     ShopDoor,
+    ForgeDoor,
     CottageDoor,
     WakingDoor,
     Well,
@@ -125,7 +126,7 @@ impl Tile {
     /// `.` meadow, `,` flowers, `f` forest, `:` ruins, `c` caverns, `m` marsh, `b` bog, `s` snow,
     /// `i` ice, `a` ash: wild ground, where monsters roam.
     /// `=` road, `H` bridge, `B` boardwalk, `o` cobbles, `g` lawn, `p` flower bed: safe ground.
-    /// `I` inn door, `S` shop door: walk in (or press the action button) to go inside.
+    /// `I` inn door, `S` shop door, `K` forge door: walk in (or press the action button) to go inside.
     /// `h` cottage door, `A` the Waking Door, `O` well, `W` waystone: face them and press the action button.
     /// `T` tree, `~` water, `^` mountain, `#` ruin wall, `L` lava, `F` fence, `R` roof, `w` house wall: blocked.
     fn from_char(ch: char) -> Option<Tile> {
@@ -148,6 +149,7 @@ impl Tile {
             'p' => Tile::FlowerBed,
             'I' => Tile::InnDoor,
             'S' => Tile::ShopDoor,
+            'K' => Tile::ForgeDoor,
             'h' => Tile::CottageDoor,
             'A' => Tile::WakingDoor,
             'O' => Tile::Well,
@@ -196,7 +198,15 @@ impl Tile {
     fn in_village(self) -> bool {
         matches!(
             self,
-            Tile::Cobbles | Tile::Lawn | Tile::FlowerBed | Tile::InnDoor | Tile::ShopDoor | Tile::CottageDoor | Tile::WakingDoor | Tile::Well
+            Tile::Cobbles
+                | Tile::Lawn
+                | Tile::FlowerBed
+                | Tile::InnDoor
+                | Tile::ShopDoor
+                | Tile::ForgeDoor
+                | Tile::CottageDoor
+                | Tile::WakingDoor
+                | Tile::Well
         )
     }
 }
@@ -496,13 +506,15 @@ impl Zone {
     }
 }
 
-/// A place in a town you can go into. Every town has one of each, under its own name.
+/// A place in a town you can go into. Every town has an inn and a shop, under its own names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Building {
     /// Rest and change gear.
     Inn,
     /// Buy supplies and sell gear.
     Shop,
+    /// Temper gear to a higher rarity. Only Quillhaven has one.
+    Forge,
 }
 
 impl Building {
@@ -511,6 +523,7 @@ impl Building {
         match (self, zone) {
             (Building::Inn, Zone::Croakwater) => "The Drowsy Lily",
             (Building::Shop, Zone::Croakwater) => "The Reed Basket",
+            (Building::Forge, _) => "The Quillforge",
             (Building::Inn, Zone::Quillhaven) => "The Hearthstone",
             (Building::Shop, Zone::Quillhaven) => "Prickle's Provisions",
             (Building::Inn, _) => "The Sleeping Stag",
@@ -536,6 +549,10 @@ impl Building {
             (Building::Shop, Zone::Quillhaven) => {
                 "Shelves of jars and bundles climb to the rafters. A porcupine in fingerless gloves looks up from the counter. \
                  \"Careful where you lean. Buying or selling?\""
+            }
+            (Building::Forge, _) => {
+                "Heat rolls out of the doorway. A broad-shouldered hedgehog in a scorched leather apron sets down her hammer. \
+                 \"Bring me what you've got and I'll make it better than it was. Good work isn't cheap, mind.\""
             }
             (Building::Inn, _) => {
                 "Mother Brisk sets down a bowl of stew and shoos you up to a feather bed. \
@@ -630,6 +647,7 @@ impl Villager {
                 "Look at you, frozen half solid! Into the Hearthstone with you, and don't argue.",
                 "Folk come down off the peaks blue in the face and leave pink as a radish. Soup and a fire, that's all it takes.",
                 "No sense hiking back down to the marsh for a bed. You rest here whenever the cold gets into your bones.",
+                "If your gear's letting you down, take it to the Quillforge across the square. The smith can make anything better, for a price.",
             ],
             Villager::Porcupine => &[
                 "Halt! ...Ah, you're not a Yeti. Carry on, then. Wipe your boots.",
@@ -799,6 +817,7 @@ impl World {
         match self.tile(target) {
             Tile::InnDoor => Event::Enter(Building::Inn),
             Tile::ShopDoor => Event::Enter(Building::Shop),
+            Tile::ForgeDoor => Event::Enter(Building::Forge),
             Tile::CottageDoor => say("The cottage door is latched. From inside comes the smell of baking and the sound of someone humming."),
             Tile::WakingDoor => say("The Waking Door: an old stone arch standing on its own. Through it you see only the square, but the air inside it shimmers faintly, like a memory of home."),
             Tile::Well => say("The village well. Someone has carved a stag's antlers into the stone rim."),
@@ -828,8 +847,8 @@ impl World {
             return Event::Blocked;
         }
         match self.tile(target) {
-            // Shop and inn doors open as you walk into them.
-            Tile::InnDoor | Tile::ShopDoor => return self.interact(),
+            // Shop, inn and forge doors open as you walk into them.
+            Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor => return self.interact(),
             tile if !tile.walkable() => return Event::Blocked,
             _ => {}
         }
@@ -1387,6 +1406,10 @@ mod tests {
         world.hero = shop.step(Dir::Down);
         assert!(matches!(world.step(Dir::Up, &mut rng), Event::Enter(Building::Shop)));
         assert_ne!(Building::Shop.name(Zone::Quillhaven), Building::Shop.name(Zone::Bramblewick));
+
+        let forge = town.find(Tile::ForgeDoor).expect("Quillhaven has a forge");
+        world.hero = forge.step(Dir::Down);
+        assert!(matches!(world.step(Dir::Up, &mut rng), Event::Enter(Building::Forge)));
     }
 
     #[test]

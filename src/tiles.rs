@@ -360,7 +360,7 @@ fn map_color(tile: Tile) -> Color {
         Tile::Road => 0xb89462,
         Tile::Bridge => 0x9a6a3a,
         Tile::Cobbles | Tile::Well => 0x8f877b,
-        Tile::InnDoor | Tile::ShopDoor | Tile::CottageDoor | Tile::HouseWall => 0xe8dcc0,
+        Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::CottageDoor | Tile::HouseWall => 0xe8dcc0,
         Tile::Roof => 0xa0402e,
         Tile::Fence => 0x8b5a2b,
         Tile::WakingDoor => 0xa78bfa,
@@ -551,7 +551,7 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, pos
             p.rect(7, 5, 1, 5, beam);
             p.rect(3, 11, 10, 1, rgb(0x7c502b));
         }
-        Tile::InnDoor | Tile::ShopDoor | Tile::CottageDoor => {
+        Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::CottageDoor => {
             house_wall(&mut p);
             p.rect(5, 3, 6, 1, rgb(0x5c3a1e));
             p.rect(4, 4, 8, 12, rgb(0x6b4423));
@@ -571,6 +571,14 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, pos
                 Tile::ShopDoor => {
                     p.rect(12, 1, 4, 4, rgb(0xb45309));
                     p.rect(13, 2, 2, 2, rgb(0xfacc15));
+                }
+                // Forge-light spilling from the doorway, and a hanging sign with an anvil on it.
+                Tile::ForgeDoor => {
+                    p.rect(5, 12, 6, 4, rgba(0xf97316, 0.45));
+                    p.rect(6, 14, 4, 2, rgba(0xfde047, 0.5));
+                    p.rect(11, 1, 5, 4, rgb(0x57534e));
+                    p.rect(12, 2, 3, 1, rgb(0xd6d3d1));
+                    p.rect(13, 3, 1, 1, rgb(0xd6d3d1));
                 }
                 _ => {}
             }
@@ -613,7 +621,7 @@ fn draw_tile(surface: &mut dyn Surface, map: &'static ZoneMap, biome: Biome, pos
 fn casts_shadow(tile: Tile) -> bool {
     matches!(
         tile,
-        Tile::HouseWall | Tile::InnDoor | Tile::ShopDoor | Tile::CottageDoor | Tile::Roof | Tile::Wall | Tile::Mountain
+        Tile::HouseWall | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::CottageDoor | Tile::Roof | Tile::Wall | Tile::Mountain
     )
 }
 
@@ -706,7 +714,7 @@ fn house_wall(p: &mut Painter) {
     p.rect(0, 1, 16, 2, rgba(0x1f140d, 0.24));
     p.rect(0, 14, 16, 2, rgb(0x78716c));
     p.rect(0, 14, 16, 1, rgb(0x918983));
-    let is_wall = |t: Tile| matches!(t, Tile::HouseWall | Tile::InnDoor | Tile::ShopDoor | Tile::CottageDoor);
+    let is_wall = |t: Tile| matches!(t, Tile::HouseWall | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::CottageDoor);
     if !is_wall(p.neighbor(-1, 0)) {
         p.rect(0, 0, 2, 14, beam);
     }
@@ -819,7 +827,7 @@ fn draw_road(p: &mut Painter) {
     let is_path = |t: Tile| {
         matches!(
             t,
-            Tile::Road | Tile::Bridge | Tile::Cobbles | Tile::Waystone | Tile::InnDoor | Tile::ShopDoor | Tile::CottageDoor
+            Tile::Road | Tile::Bridge | Tile::Cobbles | Tile::Waystone | Tile::InnDoor | Tile::ShopDoor | Tile::ForgeDoor | Tile::CottageDoor
         )
     };
     let (tn, ts, tw, te) = (p.neighbor(0, -1), p.neighbor(0, 1), p.neighbor(-1, 0), p.neighbor(1, 0));

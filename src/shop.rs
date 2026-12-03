@@ -113,6 +113,18 @@ pub fn sell_price(item: &Item) -> u32 {
     }
 }
 
+/// Gold the Quillforge charges to temper a piece of gear up to the next rarity, or `None` if
+/// it's already Mythic.
+pub fn temper_price(item: &Item) -> Option<u32> {
+    Some(match item.rarity().next()? {
+        Rarity::Common => unreachable!("nothing tempers down to Common"),
+        Rarity::Uncommon => 40,
+        Rarity::Rare => 100,
+        Rarity::Legendary => 220,
+        Rarity::Mythic => 400,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

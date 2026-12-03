@@ -1,7 +1,7 @@
 use rand::Rng;
 
 use crate::gear::{Armor, Item, Slot, Weapon, CATALOG};
-use crate::shop::{sell_price, Pack, Supply};
+use crate::shop::{sell_price, temper_price, Pack, Supply};
 
 const BASE_HP: u32 = 60;
 const BASE_STRENGTH: u32 = 4;
@@ -13,6 +13,13 @@ pub const HP_PER_LEVEL: u32 = 8;
 pub const STRENGTH_PER_LEVEL: u32 = 2;
 /// Fraction of max HP the heat of the Ashen Wastes burns away with each step across open ash.
 pub const HEAT_BURN: f32 = 0.02;
+
+/// Where a piece of the hero's gear is: worn, or in the bag at an index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GearSpot {
+    Worn(Slot),
+    Bag(usize),
+}
 
 /// XP needed to go from `level` to `level + 1`.
 pub fn xp_to_next_level(level: u32) -> u32 {
@@ -149,6 +156,39 @@ impl Hero {
         price
     }
 
+    pub fn gear_at(&self, spot: GearSpot) -> Option<Item> {
+        match spot {
+            GearSpot::Worn(slot) => self.equipped(slot),
+            GearSpot::Bag(index) => self.bag.get(index).cloned(),
+        }
+    }
+
+    /// Whether the forge can temper the gear at `spot`: it's there, it isn't Mythic yet, and the
+    /// hero can afford it.
+    pub fn can_temper(&self, spot: GearSpot) -> bool {
+        self.gear_at(spot).and_then(|item| temper_price(&item)).is_some_and(|price| self.gold >= price)
+    }
+
+    /// Pays the forge to temper the gear at `spot` one rarity higher, right where it is. Returns
+    /// whether it happened.
+    pub fn temper(&mut self, spot: GearSpot) -> bool {
+        if !self.can_temper(spot) {
+            return false;
+        }
+        let item = self.gear_at(spot).expect("can_temper checked it's there");
+        let (Some(price), Some(better)) = (temper_price(&item), item.tempered()) else {
+            return false;
+        };
+        self.gold -= price;
+        match (spot, better) {
+            (GearSpot::Bag(index), better) => self.bag[index] = better,
+            (GearSpot::Worn(_), Item::Weapon(w)) => self.weapon = Some(w),
+            (GearSpot::Worn(_), Item::Armor(a)) => self.armor = Some(a),
+            (GearSpot::Worn(_), Item::Helmet(h)) => self.helmet = Some(h),
+        }
+        true
+    }
+
     pub fn can_buy(&self, supply: Supply) -> bool {
         self.gold >= supply.price() && self.pack.has_room_for(supply)
     }
@@ -190,6 +230,35 @@ impl Hero {
 mod tests {
     use super::*;
     use crate::gear::Rarity;
+
+    #[test]
+    fn tempering_costs_gold_and_upgrades_gear_where_it_is() {
+        let mut hero = Hero::new(&mut rand::rng());
+        let weapon = hero.weapon.clone().expect("heroes start with a weapon");
+        assert_eq!(weapon.rarity, Rarity::Common);
+        let attack = hero.stats().attack;
+
+        hero.gold = 39;
+        assert!(!hero.can_temper(GearSpot::Worn(Slot::Weapon)), "40g to temper to Uncommon");
+        assert!(!hero.temper(GearSpot::Worn(Slot::Weapon)));
+        hero.gold = 50;
+        assert!(hero.temper(GearSpot::Worn(Slot::Weapon)));
+        assert_eq!(hero.gold, 10);
+        assert_eq!(hero.weapon.as_ref().map(|w| w.rarity), Some(Rarity::Uncommon));
+        assert!(hero.stats().attack > attack);
+
+        // Gear in the bag is tempered in place.
+        hero.bag.push(Item::Weapon(weapon));
+        hero.gold = 40;
+        assert!(hero.temper(GearSpot::Bag(0)));
+        assert_eq!(hero.bag[0].rarity(), Rarity::Uncommon);
+
+        // Nothing to temper in an empty slot or past the end of the bag.
+        hero.gold = 1000;
+        hero.helmet = None;
+        assert!(!hero.can_temper(GearSpot::Worn(Slot::Helmet)));
+        assert!(!hero.can_temper(GearSpot::Bag(5)));
+    }
 
     #[test]
     fn heat_wears_you_down_but_never_kills() {

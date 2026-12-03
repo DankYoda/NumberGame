@@ -38,6 +38,16 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
 - **Quillhaven** is a walled town of hedgehogs and porcupines in the snow east of the Frostspine Peaks. It has
   an inn (**The Hearthstone**), a shop (**Prickle's Provisions**), a waystone, and villagers (Old Nettle the
   hedgehog, Sergeant Spindle the porcupine, and Wisp the ermine).
+  Quillhaven also has the only forge in Eldmere, **the Quillforge**: pay to temper any piece of gear, worn or in
+  your bag, one rarity higher (up to Mythic). Tempered weapons hit harder, and tempered armor gains protection
+  and movement to match its new rarity.
+
+| Temper to | Price |
+| --- | --- |
+| Uncommon | 40 |
+| Rare | 100 |
+| Legendary | 220 |
+| Mythic | 400 |
 - In Fenmire Marsh, keep to the boardwalks if you can. Wading through bog is so slow that monsters
   get two moves for every step you take. Marsh Leeches heal by draining you, and a quarter of your
   blows pass straight through a Bog Wraith.
