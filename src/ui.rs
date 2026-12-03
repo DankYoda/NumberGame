@@ -4,6 +4,7 @@ use iced::keyboard::{self, key::Named, Key};
 use iced::widget::{opaque, responsive, sensor, stack};
 use iced::{Center, Color, Element, Fill, Subscription, Theme};
 
+use crate::dialogue::Dialogue;
 use crate::battle::{
     Action, Battle, Outcome, ATTACK_STAMINA_GAIN, BRACE_BONUS, DEFEND_STAMINA_GAIN, MAX_STAMINA, POWER_ATTACK_ACCURACY,
     POWER_ATTACK_COST, POWER_ATTACK_MULTIPLIER, RETREAT_COST,
@@ -72,6 +73,8 @@ pub enum Screen {
     /// Looking at the world map. `travel` is true when the hero is at a waystone and can travel;
     /// `cursor` is which lit waystone is chosen.
     Map { travel: bool, cursor: usize },
+    /// A villager is talking, or the hero is looking at something. The map stays on screen.
+    Talking(Dialogue),
     Battle(Battle),
 }
 
@@ -119,12 +122,19 @@ impl Game {
                 }
             }
             Message::StopWalking(dir) => self.walk.release(dir),
-            Message::Interact => {
-                if matches!(self.screen, Screen::World) {
+            Message::Interact => match &mut self.screen {
+                Screen::World => {
                     let event = self.world.interact();
                     self.handle_world_event(event);
                 }
-            }
+                Screen::Talking(talk) => {
+                    self.now = Instant::now();
+                    if !talk.advance(self.now) {
+                        self.screen = Screen::World;
+                    }
+                }
+                _ => {}
+            },
             Message::Leave => {
                 if matches!(self.screen, Screen::Inside(_)) {
                     self.screen = Screen::World;
@@ -258,7 +268,10 @@ impl Game {
     fn handle_world_event(&mut self, event: Event) {
         match event {
             Event::Blocked | Event::Moved => {}
-            Event::Talk(line) => self.world_log.push(line),
+            Event::Talk { speaker, line } => {
+                self.now = Instant::now();
+                self.screen = Screen::Talking(Dialogue::new(speaker, line, self.now));
+            }
             Event::Arrived(zone) => {
                 let line = match zone {
                     Zone::Bramblewick => "You're back in Bramblewick.".to_string(),
@@ -308,7 +321,8 @@ impl Game {
     pub fn subscription(&self) -> Subscription<Message> {
         let walking = matches!(self.screen, Screen::World) && self.walk.busy(Instant::now());
         let in_battle = matches!(self.screen, Screen::Battle(_));
-        let animation = if in_battle || self.popups.is_active() || walking {
+        let typing = matches!(&self.screen, Screen::Talking(talk) if !talk.typed(Instant::now()));
+        let animation = if in_battle || self.popups.is_active() || walking || typing {
             // About 60 frames a second.
             time::every(Duration::from_millis(16)).map(Message::Tick)
         } else {
@@ -319,6 +333,7 @@ impl Game {
             Screen::Map { .. } => keyboard::listen().filter_map(map_key),
             Screen::Bag => keyboard::listen().filter_map(bag_key),
             Screen::Inside(_) => keyboard::listen().filter_map(building_key),
+            Screen::Talking(_) => keyboard::listen().filter_map(talk_key),
             _ => Subscription::none(),
         };
         Subscription::batch([animation, movement])
@@ -336,7 +351,8 @@ impl Game {
         };
         let content = match &self.screen {
             Screen::Battle(battle) => battle_view(self.world.zone, &self.hero, battle, self.wins, &self.popups, self.now),
-            _ => world_view(&self.hero, &self.world, &self.world_log, &self.walk, self.now),
+            Screen::Talking(talk) => world_view(&self.hero, &self.world, &self.world_log, &self.walk, Some(talk), self.now),
+            _ => world_view(&self.hero, &self.world, &self.world_log, &self.walk, None, self.now),
         };
         // The world map runs right to the edges of the window; other screens get a margin.
         let padding = if matches!(self.screen, Screen::Battle(_)) { 24 } else { 0 };
@@ -405,6 +421,14 @@ fn bag_key(event: keyboard::Event) -> Option<Message> {
     }
 }
 
+/// While someone's talking: space or enter finishes the page, turns to the next one, or closes the box.
+fn talk_key(event: keyboard::Event) -> Option<Message> {
+    let keyboard::Event::KeyPressed { key, repeat: false, .. } = event else {
+        return None;
+    };
+    matches!(key.as_ref(), Key::Named(Named::Space | Named::Enter)).then_some(Message::Interact)
+}
+
 /// Inside the inn or shop: Escape steps back out.
 fn building_key(event: keyboard::Event) -> Option<Message> {
     let keyboard::Event::KeyPressed { key, .. } = event else {
@@ -435,7 +459,14 @@ fn overlay<'a>(menu: Element<'a, Message>, max_width: f32) -> Element<'a, Messag
     opaque(scrim)
 }
 
-fn world_view<'a>(hero: &'a Hero, world: &'a World, log: &'a [String], walk: &'a Walk, now: Instant) -> Element<'a, Message> {
+fn world_view<'a>(
+    hero: &'a Hero,
+    world: &'a World,
+    log: &'a [String],
+    walk: &'a Walk,
+    talk: Option<&'a Dialogue>,
+    now: Instant,
+) -> Element<'a, Message> {
     let danger: Element<'_, Message> = match world.wilds() {
         Some(zone) => {
             let color = match zone.danger() {
@@ -481,31 +512,52 @@ fn world_view<'a>(hero: &'a Hero, world: &'a World, log: &'a [String], walk: &'a
         let minimap = container(Minimap::new(world, visible).view()).padding(4).style(hud_box);
         container(minimap).padding(8).width(Fill).align_right(Fill).into()
     });
-    // The place name sits in the bottom-left corner of the map and the hero's level, HP, gold and XP in the bottom-right.
-    let map = stack![
+    let mut map = stack![
         MapView::gliding(world, sprites::hero_facing(hero, world.facing), walk.hero(world, now), walk.roamers(world, now)).view(),
         minimap,
-        container(container(place).padding([6, 10]).style(hud_box)).padding(8).width(Fill).height(Fill).align_left(Fill).align_bottom(Fill),
-        container(container(vitals).padding([6, 10]).style(hud_box)).padding(8).width(Fill).height(Fill).align_right(Fill).align_bottom(Fill),
     ];
+    // While someone's talking, their speech box takes the bottom of the map. Otherwise the place name sits in the
+    // bottom-left corner and the hero's level, HP, gold and XP in the bottom-right.
+    map = match talk {
+        Some(talk) => map.push(container(speech_box(talk, now)).padding(16).width(Fill).height(Fill).center_x(Fill).align_bottom(Fill)),
+        None => map
+            .push(container(container(place).padding([6, 10]).style(hud_box)).padding(8).width(Fill).height(Fill).align_left(Fill).align_bottom(Fill))
+            .push(container(container(vitals).padding([6, 10]).style(hud_box)).padding(8).width(Fill).height(Fill).align_right(Fill).align_bottom(Fill)),
+    };
     // Exploring reveals whatever's on screen, so the world needs to know how much fits.
     let map = sensor(map).on_show(Message::MapResized).on_resize(Message::MapResized);
 
     let lines = log.iter().rev().take(WORLD_LOG_LINES_SHOWN).rev().map(|line| text(line).size(13).into());
     let log = container(Column::with_children(lines).spacing(2)).padding(10).width(Fill).style(container::bordered_box);
 
-    let hint = text(
-        "Arrow keys or WASD to move, space to interact. Walk into a monster to fight it, and watch out: nearby monsters give chase. \
-         Roads are safe. Press space to talk to the villager you're facing or look at things, and walk into doors to go inside. Rest at the inn to heal. \
-         Follow a road off the edge of the map to reach the next area. Press M for the world map and I for your bag. Press space at a waystone to light it, and travel between lit waystones. \
-         Bog is slow going: monsters get two moves for each step you take through it. \
-         Ice is slippery: step onto it and you slide until something stops you. \
-         Ash is scorching: each step across it burns a little HP, though the heat never finishes you off.",
-    )
-    .size(12);
+    column![map, container(log).padding(12)].into()
+}
 
-    let below = column![log, hint].spacing(12).padding(12);
-    column![map, below].into()
+/// What a villager is saying, typing out a page at a time, with their name on top. An arrow in the corner
+/// shows when the page is done: pointing down when there's more to come, a square on the last page.
+fn speech_box<'a>(talk: &'a Dialogue, now: Instant) -> Element<'a, Message> {
+    let mut body = Column::new().spacing(6);
+    if let Some(name) = talk.speaker {
+        body = body.push(text(name).size(15).color(GOLD));
+    }
+    let marker = match (talk.typed(now), talk.more()) {
+        (false, _) => "",
+        (true, true) => "▼",
+        (true, false) => "■",
+    };
+    body = body
+        .push(text(talk.shown(now)).size(18).color(Color::WHITE).line_height(1.35).width(Fill).height(Fill))
+        .push(row![space::horizontal(), text(marker).size(14).color(GOLD)]);
+    container(body)
+        .padding([12, 18])
+        .max_width(720)
+        .height(150)
+        .style(|_| container::Style {
+            background: Some(Color { a: 0.92, ..Color::from_rgb8(0x10, 0x0e, 0x0c) }.into()),
+            border: iced::Border { color: Color::from_rgb8(0xd8, 0xcf, 0xbf), width: 3.0, radius: 8.0.into() },
+            ..container::Style::default()
+        })
+        .into()
 }
 
 /// A dark, see-through box for things drawn over the map.

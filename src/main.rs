@@ -1,4 +1,5 @@
 mod battle;
+mod dialogue;
 mod gear;
 mod hero;
 mod monster;

@@ -688,8 +688,8 @@ pub enum Event {
     /// The hero walked off the edge of one zone and into another.
     Arrived(Zone),
     Enter(Building),
-    /// Someone (or something) has something to say.
-    Talk(String),
+    /// A villager speaks (`speaker` is their name), or the hero looks at something (`speaker` is `None`).
+    Talk { speaker: Option<&'static str>, line: &'static str },
     /// The hero is at a waystone and can travel. `newly_lit` is true the first time.
     Waystone { newly_lit: bool },
     /// A battle starts. `ambush` is true when the monster caught the hero, not the other way around.
@@ -811,9 +811,9 @@ impl World {
             let lines = npc.villager.lines();
             let line = lines[npc.said % lines.len()];
             npc.said += 1;
-            return Event::Talk(format!("{}: \"{line}\"", npc.villager.name()));
+            return Event::Talk { speaker: Some(npc.villager.name()), line };
         }
-        let say = |line: &str| Event::Talk(line.to_string());
+        let say = |line: &'static str| Event::Talk { speaker: None, line };
         match self.tile(target) {
             Tile::InnDoor => Event::Enter(Building::Inn),
             Tile::ShopDoor => Event::Enter(Building::Shop),
@@ -1441,7 +1441,10 @@ mod tests {
         let mut heard = Vec::new();
         for _ in 0..villager.lines().len() + 1 {
             match world.interact() {
-                Event::Talk(line) => heard.push(line),
+                Event::Talk { speaker, line } => {
+                    assert_eq!(speaker, Some(villager.name()));
+                    heard.push(line);
+                }
                 _ => panic!("expected the villager to talk"),
             }
         }
