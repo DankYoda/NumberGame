@@ -72,12 +72,23 @@ pub enum Target {
     Monster,
 }
 
+/// What kind of attack or effect produced a [`Hit`], used to pick its stage animation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HitKind {
+    Melee,
+    Power,
+    Ranged,
+    Bleed,
+    Burst,
+}
+
 /// One landed hit, in the order it happened this turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hit {
     pub target: Target,
     pub damage: u32,
     pub critical: bool,
+    pub kind: HitKind,
 }
 
 pub struct Battle {
@@ -265,19 +276,29 @@ impl Battle {
                 let scales = self.monster.strike_multiplier(action == Action::PowerAttack);
                 let power = self.strike_power(hero) * scales;
                 let effectiveness = effectiveness * scales;
+                let was_braced = self.braced;
                 if self.braced {
                     self.braced = false;
                     self.log.push("You strike from a braced stance!".to_string());
                 }
+                let ranged = Battle::reach(hero) > 0;
                 let landed = if action == Action::Attack {
                     self.gain_stamina(ATTACK_STAMINA_GAIN);
-                    let verb = if Battle::reach(hero) > 0 { "shoot" } else { "strike" };
-                    self.hero_strike(format!("You {verb} with your {weapon_name}."), power, 95, effectiveness, rng)
+                    let verb = if ranged { "shoot" } else { "strike" };
+                    let kind = if ranged {
+                        HitKind::Ranged
+                    } else if was_braced {
+                        HitKind::Power
+                    } else {
+                        HitKind::Melee
+                    };
+                    self.hero_strike(format!("You {verb} with your {weapon_name}."), power, 95, effectiveness, kind, rng)
                 } else {
                     self.stamina -= POWER_ATTACK_COST;
                     let message = format!("You wind up a power attack with your {weapon_name}!");
                     let power = power * POWER_ATTACK_MULTIPLIER;
-                    self.hero_strike(message, power, POWER_ATTACK_ACCURACY, effectiveness, rng)
+                    let kind = if ranged { HitKind::Ranged } else { HitKind::Power };
+                    self.hero_strike(message, power, POWER_ATTACK_ACCURACY, effectiveness, kind, rng)
                 };
                 if landed && !self.monster.is_defeated() {
                     let chance_multiplier = if action == Action::PowerAttack { POWER_ATTACK_EFFECT_MULTIPLIER } else { 1.0 };
@@ -330,7 +351,7 @@ impl Battle {
     }
 
     /// Returns whether the strike landed.
-    fn hero_strike(&mut self, message: String, power: f32, accuracy: u32, effectiveness: f32, rng: &mut impl Rng) -> bool {
+    fn hero_strike(&mut self, message: String, power: f32, accuracy: u32, effectiveness: f32, kind: HitKind, rng: &mut impl Rng) -> bool {
         self.log.push(message);
         if rng.random_range(1..=100) > accuracy {
             self.log.push("You miss!".to_string());
@@ -342,7 +363,7 @@ impl Battle {
         }
         let critical = rng.random_bool(CRIT_CHANCE);
         let damage = self.damage_to_monster(if critical { power * 1.5 } else { power }, rng);
-        self.hit_monster(damage, critical);
+        self.hit_monster(damage, critical, kind);
         if critical {
             self.log.push("A critical hit!".to_string());
         }
@@ -392,7 +413,7 @@ impl Battle {
         }
         let power = self.base_power(hero) * RIPOSTE_POWER;
         let damage = self.damage_to_monster(power, rng);
-        self.hit_monster(damage, false);
+        self.hit_monster(damage, false, HitKind::Melee);
         self.log.push(format!("You riposte for {damage} damage!"));
     }
 
@@ -481,7 +502,8 @@ impl Battle {
             damage *= if self.intent == Intent::Heavy { HEAVY_GUARD } else { GUARD };
         }
         let damage = damage.round().max(1.0) as u32;
-        self.hit_hero(hero, damage);
+        let kind = if self.intent == Intent::Heavy { HitKind::Power } else { HitKind::Melee };
+        self.hit_hero(hero, damage, kind);
         self.log.push(if self.defending {
             format!("Your guard holds. You take {damage} damage.")
         } else {
@@ -495,14 +517,14 @@ impl Battle {
         }
     }
 
-    fn hit_monster(&mut self, damage: u32, critical: bool) {
+    fn hit_monster(&mut self, damage: u32, critical: bool, kind: HitKind) {
         self.monster.take_damage(damage);
-        self.hits.push(Hit { target: Target::Monster, damage, critical });
+        self.hits.push(Hit { target: Target::Monster, damage, critical, kind });
     }
 
-    fn hit_hero(&mut self, hero: &mut Hero, damage: u32) {
+    fn hit_hero(&mut self, hero: &mut Hero, damage: u32, kind: HitKind) {
         hero.take_damage(damage);
-        self.hits.push(Hit { target: Target::Hero, damage, critical: false });
+        self.hits.push(Hit { target: Target::Hero, damage, critical: false, kind });
     }
 
     /// Status effects and monster passives, then pick (and telegraph) the next move.
@@ -514,7 +536,7 @@ impl Battle {
 
         let bleed = self.monster.statuses.bleed_tick();
         if bleed > 0 {
-            self.hit_monster(bleed, false);
+            self.hit_monster(bleed, false, HitKind::Bleed);
             self.log.push(format!("The {} bleeds for {bleed} damage.", self.monster.name));
         }
         self.monster.statuses.tick_down();
@@ -551,7 +573,7 @@ impl Battle {
                 // The burst singes but never kills: the fight is already won.
                 let burst = ((self.monster.attack as f32 * VOLATILE_BURST).round() as u32).min(hero.hp.saturating_sub(1));
                 if burst > 0 {
-                    self.hit_hero(hero, burst);
+                    self.hit_hero(hero, burst, HitKind::Burst);
                     self.log.push(format!("The {} bursts into flame as it falls! You take {burst} damage.", self.monster.name));
                 }
             }
@@ -714,7 +736,7 @@ mod tests {
         let mut battle = Battle::new(&hero, Monster::spawn(&["Bog Wraith"], 0, &mut rng), Pack::default());
         battle.monster.max_hp = 1_000_000;
         battle.monster.hp = 1_000_000;
-        let landed = (0..400).filter(|_| battle.hero_strike(String::new(), 10.0, 100, 1.0, &mut rng)).count();
+        let landed = (0..400).filter(|_| battle.hero_strike(String::new(), 10.0, 100, 1.0, HitKind::Melee, &mut rng)).count();
         assert!((200..380).contains(&landed), "{landed} of 400 landed");
     }
 

@@ -5,7 +5,7 @@ use iced::widget::{opaque, stack};
 use iced::{Center, Color, Element, Fill, Subscription, Theme};
 
 use crate::battle::{
-    Action, Battle, Outcome, Target, ATTACK_STAMINA_GAIN, BRACE_BONUS, DEFEND_STAMINA_GAIN, MAX_STAMINA, POWER_ATTACK_ACCURACY,
+    Action, Battle, Outcome, ATTACK_STAMINA_GAIN, BRACE_BONUS, DEFEND_STAMINA_GAIN, MAX_STAMINA, POWER_ATTACK_ACCURACY,
     POWER_ATTACK_COST, POWER_ATTACK_MULTIPLIER, RETREAT_COST,
 };
 use crate::gear::{Item, Rarity, Slot};
@@ -13,16 +13,16 @@ use crate::hero::{Hero, Stats, HP_PER_LEVEL, STRENGTH_PER_LEVEL};
 use crate::monster::Intent;
 use crate::popups::Popups;
 use crate::shop::{sell_price, Supply, MAX_CARRY, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
-use crate::sprites::{self, Sprite, VIEW_SIZE};
+use crate::sprites;
+use crate::stage::BattleStage;
 use crate::tiles::{MapView, Minimap, WorldMap};
 use crate::walk::Walk;
 use crate::world::{Building, Dir, Event, World, Zone};
 
-const LOG_LINES_SHOWN: usize = 9;
+const LOG_LINES_SHOWN: usize = 7;
 const WORLD_LOG_LINES_SHOWN: usize = 4;
 /// Screen pixels per sprite pixel.
 const SPRITE_SCALE: f32 = 5.0;
-const COMBATANT_WIDTH: f32 = 380.0;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -176,9 +176,10 @@ impl Game {
             }
             Message::Act(action) => {
                 if let Screen::Battle(battle) = &mut self.screen {
+                    let prev_distance = battle.distance;
                     battle.take_turn(&mut self.hero, action);
                     self.now = Instant::now();
-                    self.popups.add_hits(&battle.hits, self.now);
+                    self.popups.on_turn(&battle.hits, prev_distance, battle.distance, battle.outcome.is_some(), self.now);
                 }
             }
             Message::Continue => {
@@ -276,6 +277,8 @@ impl Game {
                 let pack = std::mem::take(&mut self.hero.pack);
                 let mut battle = Battle::new(&self.hero, monster, pack);
                 battle.log.insert(0, opener);
+                self.now = Instant::now();
+                self.popups.start_battle(battle.distance, self.now);
                 self.screen = Screen::Battle(battle);
             }
         }
@@ -290,7 +293,8 @@ impl Game {
 
     pub fn subscription(&self) -> Subscription<Message> {
         let walking = matches!(self.screen, Screen::World) && self.walk.busy(Instant::now());
-        let animation = if self.popups.is_active() || walking {
+        let in_battle = matches!(self.screen, Screen::Battle(_));
+        let animation = if in_battle || self.popups.is_active() || walking {
             // About 60 frames a second.
             time::every(Duration::from_millis(16)).map(Message::Tick)
         } else {
@@ -316,7 +320,7 @@ impl Game {
             _ => None,
         };
         let content = match &self.screen {
-            Screen::Battle(battle) => battle_view(&self.hero, battle, self.wins, &self.popups, self.now),
+            Screen::Battle(battle) => battle_view(self.world.zone, &self.hero, battle, self.wins, &self.popups, self.now),
             _ => world_view(&self.hero, &self.world, &self.world_log, &self.walk, self.now),
         };
         let page = container(content).padding(24).width(Fill).height(Fill);
@@ -727,39 +731,13 @@ fn stat_changes(current: &Stats, new: &Stats) -> String {
 // Battle
 // ============================================================================
 
-fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32, popups: &Popups, now: Instant) -> Element<'a, Message> {
-    let monster = &battle.monster;
-    let mut monster_info = format!("Battle {} · {} XP\n{}", wins + 1, monster.xp, monster.quirk.description());
-    if monster.enraged {
-        monster_info += "\nENRAGED: hits harder, more heavy attacks";
-    }
-    let statuses = monster.statuses.labels();
-    if !statuses.is_empty() {
-        monster_info += &format!("\n{}", statuses.join(" · "));
-    }
-    let monster_sprite = sprites::monster(&monster.name).map(|sprite| {
-        let sprite = if monster.enraged { sprite.tint(Color::from_rgb8(0xdc, 0x26, 0x26), 0.35) } else { sprite };
-        animated_sprite(sprite, Target::Monster, popups, now)
-    });
-    let monster_panel = combatant_panel(monster.name.clone(), monster_info, monster.hp, monster.max_hp, monster_sprite, true);
-    let monster_side: Element<'_, Message> = if battle.outcome.is_none() {
-        let color = match battle.intent {
-            _ if monster.statuses.stunned => Color::from_rgb8(0x3f, 0xb9, 0x50),
-            Intent::Light | Intent::Advance => Color::from_rgb8(0x9a, 0x9a, 0x9a),
-            Intent::Steal => Color::from_rgb8(0xf5, 0x9e, 0x0b),
-            Intent::Heavy | Intent::Pounce => Color::from_rgb8(0xef, 0x44, 0x44),
-        };
-        let intent = text(format!("Next: {}", monster.telegraph(battle.intent))).size(15).color(color);
-        let intent = column![intent, distance_line(hero, battle)].spacing(4);
-        column![monster_panel, intent].spacing(6).width(COMBATANT_WIDTH).into()
-    } else {
-        monster_panel
-    };
+fn battle_view<'a>(zone: Zone, hero: &'a Hero, battle: &'a Battle, wins: u32, popups: &Popups, now: Instant) -> Element<'a, Message> {
+    let stage = BattleStage::new(zone, hero, battle, popups, now).view();
 
     let weapon = hero.weapon.as_ref().map_or("Unarmed".to_string(), |w| w.name.clone());
     let hero_name = format!("You · Lv. {}", hero.level);
     let pips: String = (0..MAX_STAMINA).map(|i| if i < battle.stamina { '●' } else { '○' }).collect();
-    let mut hero_info = format!("{weapon}\nStamina {pips} {}/{MAX_STAMINA}", battle.stamina);
+    let mut hero_info = format!("{weapon} · Stamina {pips} {}/{MAX_STAMINA}", battle.stamina);
     if battle.braced {
         hero_info += &format!("\nBraced: next strike +{:.0}%", (BRACE_BONUS - 1.0) * 100.0);
     }
@@ -770,13 +748,35 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32, popups: &Popup
     if !buffs.is_empty() {
         hero_info += &format!("\n{}", buffs.join(" · "));
     }
-    let hero_panel = combatant_panel(hero_name, hero_info, hero.hp, hero.max_hp, Some(animated_sprite(sprites::hero(hero), Target::Hero, popups, now)), false);
+    let hero_hud = combatant_hud(hero_name, hero_info, hero.hp, hero.max_hp, None);
 
-    let log_lines = battle.log.iter().rev().take(LOG_LINES_SHOWN).rev().map(|line| text(line).size(14).into());
+    let monster = &battle.monster;
+    let mut monster_info = format!("Battle {} · {} XP · {}", wins + 1, monster.xp, monster.quirk.description());
+    if monster.enraged {
+        monster_info += "\nENRAGED: hits harder, more heavy attacks";
+    }
+    let statuses = monster.statuses.labels();
+    if !statuses.is_empty() {
+        monster_info += &format!("\n{}", statuses.join(" · "));
+    }
+    let monster_intent = if battle.outcome.is_none() {
+        let color = match battle.intent {
+            _ if monster.statuses.stunned => Color::from_rgb8(0x3f, 0xb9, 0x50),
+            Intent::Light | Intent::Advance => Color::from_rgb8(0x9a, 0x9a, 0x9a),
+            Intent::Steal => Color::from_rgb8(0xf5, 0x9e, 0x0b),
+            Intent::Heavy | Intent::Pounce => Color::from_rgb8(0xef, 0x44, 0x44),
+        };
+        Some(text(format!("Next: {}", monster.telegraph(battle.intent))).size(13).color(color).into())
+    } else {
+        None
+    };
+    let monster_hud = combatant_hud(monster.name.clone(), monster_info, monster.hp, monster.max_hp, monster_intent);
+
+    let log_lines = battle.log.iter().rev().take(LOG_LINES_SHOWN).rev().map(|line| text(line).size(13).into());
     let log = container(Column::with_children(log_lines).spacing(2))
-        .padding(12)
+        .padding(10)
         .width(Fill)
-        .height(210)
+        .height(155)
         .style(container::bordered_box);
 
     let controls: Element<'_, Message> = match battle.outcome {
@@ -880,37 +880,22 @@ fn battle_view<'a>(hero: &'a Hero, battle: &'a Battle, wins: u32, popups: &Popup
     };
 
     column![
-        row![space::horizontal(), monster_side],
-        row![hero_panel, space::horizontal()],
+        stage,
+        row![hero_hud, monster_hud].spacing(12),
         log,
         controls,
     ]
-    .spacing(14)
+    .spacing(12)
     .into()
 }
 
-/// Name, info and HP bar, with an optional sprite beside them. The hero's sprite goes on the
-/// right and the monster's on the left, so they face each other across the screen.
-/// "Distance 2 · You o----o Goblin · in bow range"
-fn distance_line<'a>(hero: &Hero, battle: &Battle) -> Element<'a, Message> {
-    let gap = if battle.distance == 0 { "x".to_string() } else { "-".repeat(battle.distance as usize * 3) };
-    let status = if battle.distance == 0 {
-        "melee"
-    } else if battle.can_attack(hero) {
-        "in bow range"
-    } else {
-        "out of reach"
-    };
-    text(format!("Distance {} · You {gap} {} · {status}", battle.distance, battle.monster.name)).size(13).into()
-}
-
-fn combatant_panel<'a>(
+/// Compact battle HUD card for either the hero or the monster, framing the battle stage.
+fn combatant_hud<'a>(
     name: String,
     subtitle: String,
     hp: u32,
     max_hp: u32,
-    sprite: Option<Element<'a, Message>>,
-    sprite_on_left: bool,
+    footer: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     let ratio = hp as f32 / max_hp as f32;
     let bar_style: fn(&Theme) -> progress_bar::Style = if ratio > 0.5 {
@@ -921,32 +906,23 @@ fn combatant_panel<'a>(
         progress_bar::danger
     };
 
-    let content = column![
-        text(name).size(20),
+    let header = row![text(name).size(17), space::horizontal(), text(format!("HP {hp}/{max_hp}")).size(13)].align_y(Center);
+    let mut content = column![
+        header,
+        progress_bar(0.0..=max_hp as f32, hp as f32).girth(9).style(bar_style),
         text(subtitle).size(12),
-        progress_bar(0.0..=max_hp as f32, hp as f32).girth(10).style(bar_style),
-        text(format!("HP {hp}/{max_hp}")).size(14),
     ]
-    .spacing(6)
+    .spacing(5)
     .width(Fill);
-
-    let content: Element<'a, Message> = match sprite {
-        Some(sprite) if sprite_on_left => row![sprite, content].spacing(12).align_y(Center).into(),
-        Some(sprite) => row![content, sprite].spacing(12).align_y(Center).into(),
-        None => content.into(),
-    };
-    container(content).padding(12).width(COMBATANT_WIDTH).style(container::rounded_box).into()
+    if let Some(footer) = footer {
+        content = content.push(footer);
+    }
+    panel(content)
 }
 
 // ============================================================================
 // Shared pieces
 // ============================================================================
-
-/// A battle sprite with its hit flash and floating damage numbers on top.
-fn animated_sprite<'a>(sprite: Sprite, target: Target, popups: &Popups, now: Instant) -> Element<'a, Message> {
-    let sprite = if popups.flashing(target, now) { sprite.tint(Color::WHITE, 0.85) } else { sprite };
-    stack![sprite.view(SPRITE_SCALE), popups.view(target, now, VIEW_SIZE as f32 * SPRITE_SCALE)].into()
-}
 
 const GOLD: Color = Color::from_rgb8(0xf5, 0xc5, 0x18);
 

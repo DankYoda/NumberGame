@@ -5,6 +5,7 @@ mod monster;
 mod png;
 mod popups;
 mod shop;
+mod stage;
 mod status;
 mod sprites;
 mod tiles;
