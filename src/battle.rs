@@ -11,8 +11,9 @@ pub const STARTING_POTIONS: u32 = 3;
 /// Potions restore this fraction of max HP.
 const POTION_HEAL: f32 = 0.35;
 const CRIT_CHANCE: f64 = 0.10;
-/// Chance of a second piece of loot after a win (higher for Rare Elites).
-const BONUS_LOOT_CHANCE: f64 = 0.35;
+/// Chance of a piece of loot after beating a regular monster. Rare Elites and bosses always drop one.
+const LOOT_CHANCE: f64 = 0.5;
+/// Chance of a second piece of loot after beating a Rare Elite.
 const ELITE_BONUS_LOOT_CHANCE: f64 = 0.75;
 /// Shrine blessing combat modifiers.
 const KEENNESS_ATTACK_BONUS: f32 = 1.15;
@@ -871,16 +872,14 @@ impl Battle {
                     self.log.push(format!("The Shrine of Mending restores {healed} HP."));
                 }
             }
-            if self.monster.elite {
-                self.loot.push(CATALOG.roll_loot_min_rarity(Rarity::Rare, rng));
-                if rng.random_bool(ELITE_BONUS_LOOT_CHANCE) {
-                    self.loot.push(CATALOG.roll_loot(rng));
+            let danger = self.monster.danger;
+            if self.monster.elite || self.monster.boss {
+                self.loot.push(CATALOG.roll_loot_min_rarity(Rarity::Rare, danger, rng));
+                if self.monster.elite && rng.random_bool(ELITE_BONUS_LOOT_CHANCE) {
+                    self.loot.push(CATALOG.roll_loot(danger, rng));
                 }
-            } else {
-                self.loot.push(CATALOG.roll_loot(rng));
-                if rng.random_bool(BONUS_LOOT_CHANCE) {
-                    self.loot.push(CATALOG.roll_loot(rng));
-                }
+            } else if rng.random_bool(LOOT_CHANCE) {
+                self.loot.push(CATALOG.roll_loot(danger, rng));
             }
         }
         self.outcome.is_some()
@@ -926,14 +925,36 @@ mod tests {
     #[test]
     fn battle_ends_and_winning_drops_loot() {
         let mut rng = rand::rng();
-        let mut hero = Hero::new(&mut rng);
-        let mut battle = Battle::new(&hero, meadow_monster(), Pack::default());
-        fight(&mut battle, &mut hero);
+        let mut drops = 0;
+        for _ in 0..100 {
+            let mut hero = Hero::new(&mut rng);
+            let mut battle = Battle::new(&hero, meadow_monster(), Pack::default());
+            fight(&mut battle, &mut hero);
+            match battle.outcome {
+                Some(Outcome::Won) => {
+                    assert!(battle.loot.len() <= 1, "a regular monster drops one piece at most");
+                    drops += battle.loot.len();
+                }
+                Some(Outcome::Lost | Outcome::Fled) => assert!(battle.loot.is_empty()),
+                None => panic!("battle never ended"),
+            }
+        }
+        assert!((20..=80).contains(&drops), "about half of wins drop loot, got {drops} in 100");
+    }
 
-        match battle.outcome {
-            Some(Outcome::Won) => assert!(!battle.loot.is_empty()),
-            Some(Outcome::Lost | Outcome::Fled) => assert!(battle.loot.is_empty()),
-            None => panic!("battle never ended"),
+    #[test]
+    fn elites_and_bosses_always_drop_rare_or_better() {
+        let mut rng = rand::rng();
+        for monster in
+            [Monster::spawn_elite(&["Goblin"], 0, &mut rng), Monster::spawn_boss("Goblin", "Goblin Chieftain", 0, (0.1, 0.1), &mut rng)]
+        {
+            let mut hero = Hero::new(&mut rng);
+            hero.max_hp = 10_000;
+            hero.hp = hero.max_hp;
+            let mut battle = Battle::new(&hero, monster, Pack::default());
+            fight(&mut battle, &mut hero);
+            assert_eq!(battle.outcome, Some(Outcome::Won));
+            assert!(!battle.loot.is_empty() && battle.loot.iter().all(|item| item.rarity() >= Rarity::Rare));
         }
     }
 

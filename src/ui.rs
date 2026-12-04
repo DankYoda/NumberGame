@@ -377,13 +377,11 @@ impl Game {
                             let (boss_zone, boss_name) = (battle.boss, battle.monster.name.clone());
                             let found = std::mem::take(&mut battle.loot);
                             let names: Vec<String> = found.iter().map(|item| item.name().to_string()).collect();
+                            let found_line = if names.is_empty() { String::new() } else { format!(" Found {}.", names.join(" and ")) };
                             self.notices.push(
                                 format!(
-                                    "Defeated the {}: +{} XP, +{} gold. Found {}.",
-                                    battle.monster.name,
-                                    battle.monster.xp,
-                                    battle.gold,
-                                    names.join(" and ")
+                                    "Defeated the {}: +{} XP, +{} gold.{found_line}",
+                                    battle.monster.name, battle.monster.xp, battle.gold
                                 ),
                                 Instant::now(),
                             );
@@ -2405,7 +2403,12 @@ fn battle_view<'a>(game: &'a Game, battle: &'a Battle) -> Element<'a, Message> {
             let loot = battle.loot.iter().map(|item| item_name(item, 15));
             column![
                 text("Victory!").size(28),
-                text(format!("+{} XP · +{} gold · You found:", battle.monster.xp, battle.gold)).size(14),
+                text(if battle.loot.is_empty() {
+                    format!("+{} XP · +{} gold", battle.monster.xp, battle.gold)
+                } else {
+                    format!("+{} XP · +{} gold · You found:", battle.monster.xp, battle.gold)
+                })
+                .size(14),
                 text(
                     battle
                         .arena

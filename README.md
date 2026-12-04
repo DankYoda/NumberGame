@@ -201,8 +201,20 @@ waystone, and three villagers to talk to. See `docs/friendly-npcs.md` for everyo
 - Stamina starts at 2 and tops out at 4.
 - Weapons can trigger an effect on a hit: daggers make monsters **bleed**, swords **weaken** them, greatsword blows
   **sunder** their defenses, hammers **stun** them, and arrows **pin** them in place.
-- Winning drops a piece of loot (sometimes two) plus gold. Equip it at an inn or from your bag, or sell it at a
-  shop. Each bag item shows how your stats would change if you equipped it.
+- Winning drops gold, and half the time a piece of loot. Rare Elites and mini bosses always drop Rare or better
+  gear. Equip it at an inn or from your bag, or sell it at a shop. Each bag item shows how your stats would change
+  if you equipped it.
+- Loot gets better the deeper you go. The first zones drop mostly Common and Uncommon gear, and Starfall Crater
+  drops nothing below Rare:
+
+| Danger | Zones | Common | Uncommon | Rare | Legendary | Mythic |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 to 3 | Greenhollow, Darkwood | 70% | 25% | 5% | | |
+| 4 to 6 | Sunken Ruins, Saltglass Coast, Glowcap Hollow | 45% | 40% | 13% | 2% | |
+| 7 to 10 | Troll Caverns, Fenmire Marsh, Mirrormere | 20% | 45% | 30% | 5% | |
+| 11 to 14 | Frostspine Peaks, Windscour Mesa, Ashen Wastes | 5% | 30% | 45% | 18% | 2% |
+| 15 and 16 | Sunscorch Dunes, Rustworks | | 12% | 43% | 37% | 8% |
+| 17 | Starfall Crater | | | 30% | 50% | 20% |
 
 ## Gold and supplies
 
@@ -243,7 +255,7 @@ How the stats turn into combat numbers (see `src/gear.rs` and `src/hero.rs`):
 | Weapon `attack_range` | Bows can shoot from that many steps away |
 | Armor/helmet `protection` | Reduces damage taken |
 | Armor/helmet `movement` | Dodge chance (2% per point, max 30%) |
-| `rarity` | Rarer items drop less often and are colored by rarity |
+| `rarity` | Colored by rarity. A drop rolls its rarity first, then picks gear of that rarity; when a gear file has none (every helmet in it is Rare), a piece of another rarity is reforged to it, with armor stats scaled to match |
 
 ## Run
 

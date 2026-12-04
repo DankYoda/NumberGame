@@ -223,6 +223,8 @@ pub struct Monster {
     pub elite: bool,
     /// Which of its three phases The Crater's Heart is in; 0 for every other monster.
     pub phase: u8,
+    /// How dangerous the place it was found is, which decides how good its loot is.
+    pub danger: u32,
     /// A splitting monster that has already split once, so this is the smaller one.
     pub split: bool,
 }
@@ -253,6 +255,7 @@ impl Monster {
             boss: false,
             elite: false,
             phase: 0,
+            danger,
             split: false,
             statuses: Statuses::default(),
         }

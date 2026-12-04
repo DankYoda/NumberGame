@@ -1750,7 +1750,7 @@ impl World {
         }
         self.opened_chests.push((self.zone, pos));
         let min_rarity = if self.zone.danger() >= 13 { Rarity::Legendary } else { Rarity::Rare };
-        let item = CATALOG.roll_loot_min_rarity(min_rarity, rng);
+        let item = CATALOG.roll_loot_min_rarity(min_rarity, self.zone.danger(), rng);
         let gold = 35 + self.zone.danger() * 12;
         let supplies = [Supply::Potion, Supply::Whetstone, Supply::IronbarkTonic, Supply::StaminaDraught];
         let supply = supplies[rng.random_range(0..supplies.len())];

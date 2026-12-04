@@ -69,15 +69,33 @@ impl Rarity {
         self as u8 as f32 + 1.0
     }
 
-    /// How likely an item of this rarity is to drop, relative to the others.
-    pub fn drop_weight(self) -> f32 {
-        match self {
-            Rarity::Common => 10.0,
-            Rarity::Uncommon => 6.0,
-            Rarity::Rare => 3.0,
-            Rarity::Legendary => 1.5,
-            Rarity::Mythic => 1.0,
+    pub const ALL: [Rarity; 5] = [Rarity::Common, Rarity::Uncommon, Rarity::Rare, Rarity::Legendary, Rarity::Mythic];
+
+    /// How likely each rarity is to drop in a zone of `danger`, relative to the others, from
+    /// Common to Mythic. Loot gets better the deeper into Eldmere you go, roughly keeping pace
+    /// with the gear the balance report assumes a hero has found by each zone's level.
+    pub fn drop_weights(danger: u32) -> [f32; 5] {
+        match danger {
+            0..=3 => [70.0, 25.0, 5.0, 0.0, 0.0],
+            4..=6 => [45.0, 40.0, 13.0, 2.0, 0.0],
+            7..=10 => [20.0, 45.0, 30.0, 5.0, 0.0],
+            11..=14 => [5.0, 30.0, 45.0, 18.0, 2.0],
+            15..=16 => [0.0, 12.0, 43.0, 37.0, 8.0],
+            _ => [0.0, 0.0, 30.0, 50.0, 20.0],
         }
+    }
+
+    /// A random rarity for a drop in a zone of `danger`.
+    pub fn roll(danger: u32, rng: &mut impl Rng) -> Rarity {
+        let weights = Rarity::drop_weights(danger);
+        let mut roll = rng.random_range(0.0..weights.iter().sum::<f32>());
+        for (rarity, weight) in Rarity::ALL.into_iter().zip(weights) {
+            roll -= weight;
+            if roll < 0.0 {
+                return rarity;
+            }
+        }
+        Rarity::Common // only reachable through float rounding
     }
 }
 
@@ -197,16 +215,21 @@ impl Item {
     /// damage comes from its rarity, so it hits harder; armor's stats grow the way they do
     /// between rarities in the gear files.
     pub fn tempered(&self) -> Option<Item> {
-        let next = self.rarity().next()?;
-        let temper_armor = |a: &Armor| {
-            let grow = next.tier() / a.rarity.tier();
-            Armor { protection: a.protection * grow, movement: a.movement * grow, rarity: next, ..a.clone() }
+        Some(self.at_rarity(self.rarity().next()?))
+    }
+
+    /// The same piece at `rarity`, higher or lower. Armor's stats are a base for its class times
+    /// its rarity's tier, so they scale to match.
+    pub fn at_rarity(&self, rarity: Rarity) -> Item {
+        let rescale = |a: &Armor| {
+            let scale = |stat: f32| (stat / a.rarity.tier() * rarity.tier() * 100.0).round() / 100.0;
+            Armor { protection: scale(a.protection), movement: scale(a.movement), rarity, ..a.clone() }
         };
-        Some(match self {
-            Item::Weapon(w) => Item::Weapon(Weapon { rarity: next, ..w.clone() }),
-            Item::Armor(a) => Item::Armor(temper_armor(a)),
-            Item::Helmet(a) => Item::Helmet(temper_armor(a)),
-        })
+        match self {
+            Item::Weapon(w) => Item::Weapon(Weapon { rarity, ..w.clone() }),
+            Item::Armor(a) => Item::Armor(rescale(a)),
+            Item::Helmet(a) => Item::Helmet(rescale(a)),
+        }
     }
 }
 
@@ -290,51 +313,27 @@ impl Catalog {
         Ok(catalog)
     }
 
-    /// A random drop: picks a slot, then an item weighted by rarity (rarer = less likely).
-    pub fn roll_loot(&self, rng: &mut impl Rng) -> Item {
-        match rng.random_range(0..10) {
-            0..=3 => Item::Weapon(pick_weighted(&self.weapons, |w| w.rarity, rng).clone()),
-            4..=6 => Item::Armor(pick_weighted(&self.armors, |a| a.rarity, rng).clone()),
-            _ => Item::Helmet(pick_weighted(&self.helmets, |a| a.rarity, rng).clone()),
-        }
+    /// A random drop for a zone of `danger`: rolls a rarity for the zone, then a piece of gear.
+    pub fn roll_loot(&self, danger: u32, rng: &mut impl Rng) -> Item {
+        self.roll_loot_min_rarity(Rarity::Common, danger, rng)
     }
 
-    /// A random drop guaranteed to be at least `min` rarity (used for treasure chests and Rare Elites).
-    /// If a slot has no catalog items at or above `min`, tempers a rolled item up to `min`.
-    pub fn roll_loot_min_rarity(&self, min: Rarity, rng: &mut impl Rng) -> Item {
-        let mut item = match rng.random_range(0..10) {
-            0..=3 => {
-                let pool: Vec<&Weapon> = self.weapons.iter().filter(|w| w.rarity >= min).collect();
-                if pool.is_empty() {
-                    self.roll_loot(rng)
-                } else {
-                    Item::Weapon((*pick_weighted(&pool, |w| w.rarity, rng)).clone())
-                }
-            }
-            4..=6 => {
-                let pool: Vec<&Armor> = self.armors.iter().filter(|a| a.rarity >= min).collect();
-                if pool.is_empty() {
-                    self.roll_loot(rng)
-                } else {
-                    Item::Armor((*pick_weighted(&pool, |a| a.rarity, rng)).clone())
-                }
-            }
-            _ => {
-                let pool: Vec<&Armor> = self.helmets.iter().filter(|a| a.rarity >= min).collect();
-                if pool.is_empty() {
-                    self.roll_loot(rng)
-                } else {
-                    Item::Helmet((*pick_weighted(&pool, |a| a.rarity, rng)).clone())
-                }
-            }
+    /// A random drop for a zone of `danger`, at least `min` rarity (for treasure chests, Rare
+    /// Elites and mini bosses).
+    pub fn roll_loot_min_rarity(&self, min: Rarity, danger: u32, rng: &mut impl Rng) -> Item {
+        self.item_of(Rarity::roll(danger, rng).max(min), rng)
+    }
+
+    /// A random piece of gear of `rarity`. The gear files don't have every rarity in every slot
+    /// (every helmet in them is Rare, for one), so when a slot has none of that rarity, a piece
+    /// of another rarity is reforged to it.
+    pub fn item_of(&self, rarity: Rarity, rng: &mut impl Rng) -> Item {
+        let item = match rng.random_range(0..10) {
+            0..=3 => Item::Weapon(pick_of(&self.weapons, |w| w.rarity, rarity, rng).clone()),
+            4..=6 => Item::Armor(pick_of(&self.armors, |a| a.rarity, rarity, rng).clone()),
+            _ => Item::Helmet(pick_of(&self.helmets, |a| a.rarity, rarity, rng).clone()),
         };
-        while item.rarity() < min {
-            match item.tempered() {
-                Some(better) => item = better,
-                None => break,
-            }
-        }
-        item
+        item.at_rarity(rarity)
     }
 
     /// A random Common weapon and Common armor to start a new hero with.
@@ -353,16 +352,14 @@ fn pick_random<'a, T>(items: &[&'a T], rng: &mut impl Rng) -> Option<&'a T> {
     }
 }
 
-fn pick_weighted<'a, T>(items: &'a [T], rarity: impl Fn(&T) -> Rarity, rng: &mut impl Rng) -> &'a T {
-    let total: f32 = items.iter().map(|item| rarity(item).drop_weight()).sum();
-    let mut roll = rng.random_range(0.0..total);
-    for item in items {
-        roll -= rarity(item).drop_weight();
-        if roll < 0.0 {
-            return item;
-        }
+/// A random one of `items` of `rarity`, or any of them if none are.
+fn pick_of<'a, T>(items: &'a [T], rarity_of: impl Fn(&T) -> Rarity, rarity: Rarity, rng: &mut impl Rng) -> &'a T {
+    let matching: Vec<&T> = items.iter().filter(|item| rarity_of(item) == rarity).collect();
+    if matching.is_empty() {
+        &items[rng.random_range(0..items.len())]
+    } else {
+        matching[rng.random_range(0..matching.len())]
     }
-    &items[items.len() - 1] // only reachable through float rounding
 }
 
 #[cfg(test)]
@@ -420,7 +417,7 @@ mod tests {
     #[test]
     fn loot_rolls_cover_every_slot() {
         let mut rng = rand::rng();
-        let slots: Vec<Slot> = (0..500).map(|_| CATALOG.roll_loot(&mut rng).slot()).collect();
+        let slots: Vec<Slot> = (0..500).map(|_| CATALOG.roll_loot(0, &mut rng).slot()).collect();
         for slot in [Slot::Weapon, Slot::Armor, Slot::Helmet] {
             assert!(slots.contains(&slot), "never rolled a {}", slot.name());
         }
@@ -430,8 +427,33 @@ mod tests {
     fn min_rarity_loot_rolls_always_meet_the_floor() {
         let mut rng = rand::rng();
         for _ in 0..100 {
-            assert!(CATALOG.roll_loot_min_rarity(Rarity::Rare, &mut rng).rarity() >= Rarity::Rare);
-            assert!(CATALOG.roll_loot_min_rarity(Rarity::Legendary, &mut rng).rarity() >= Rarity::Legendary);
+            assert!(CATALOG.roll_loot_min_rarity(Rarity::Rare, 0, &mut rng).rarity() >= Rarity::Rare);
+            assert!(CATALOG.roll_loot_min_rarity(Rarity::Legendary, 0, &mut rng).rarity() >= Rarity::Legendary);
         }
+    }
+
+    #[test]
+    fn every_rarity_drops_in_every_slot() {
+        let mut rng = rand::rng();
+        for rarity in Rarity::ALL {
+            for _ in 0..30 {
+                let item = CATALOG.item_of(rarity, &mut rng);
+                assert_eq!(item.rarity(), rarity);
+            }
+        }
+        // The gear files only have Rare helmets, but a Common one scales down to a Common's stats.
+        let helmet = Armor { name: "Helm".into(), class: "medium".into(), movement: 3.0, protection: 3.0, rarity: Rarity::Rare };
+        let Item::Helmet(common) = Item::Helmet(helmet).at_rarity(Rarity::Common) else { unreachable!() };
+        assert_eq!((common.protection, common.movement), (1.0, 1.0));
+    }
+
+    #[test]
+    fn deeper_zones_drop_better_loot() {
+        let mut rng = rand::rng();
+        let mut average = |danger| (0..2000).map(|_| Rarity::roll(danger, &mut rng) as u32).sum::<u32>() as f32 / 2000.0;
+        let (meadow, marsh, crater) = (average(0), average(9), average(17));
+        assert!(meadow < marsh && marsh < crater, "{meadow} {marsh} {crater}");
+        assert!(Rarity::drop_weights(0)[4] == 0.0, "no Mythic drops in the first zones");
+        assert!(Rarity::drop_weights(17)[0] == 0.0, "no Common drops in the crater");
     }
 }
