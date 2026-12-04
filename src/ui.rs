@@ -737,7 +737,7 @@ impl Game {
             }
             Event::OpenChest { item, gold, supply } => {
                 let now = Instant::now();
-                let item_label = format!("{} [{}]", item.name(), item.rarity().name());
+                let item_label = format!("{} [{}]", item.name(), item.grade());
                 self.hero.bag.push(item);
                 self.hero.gold += gold;
                 let extra = if self.hero.pack.has_room_for(supply) {
@@ -1976,10 +1976,7 @@ fn temper_row<'a>(hero: &Hero, spot: GearSpot) -> Option<Element<'a, Message>> {
     let item = hero.gear_at(spot)?;
     let (after, action): (Element<'a, Message>, Element<'a, Message>) = match (item.tempered(), temper_price(&item)) {
         (Some(better), Some(price)) => (
-            text(format!("Tempered: {} · {}", better.rarity().name(), better.summary()))
-                .size(12)
-                .color(rarity_color(better.rarity()))
-                .into(),
+            text(format!("Tempered: {} · {}", better.grade(), better.summary())).size(12).color(rarity_color(better.rarity())).into(),
             button(text(format!("Temper {price}g")).size(12)).on_press_maybe(hero.can_temper(spot).then_some(Message::Temper(spot))).into(),
         ),
         _ => (text("Already Mythic. Nothing left to improve.").size(12).into(), space::horizontal().width(0).into()),
@@ -2577,7 +2574,7 @@ fn stats_line<'a>(max_hp: u32, stats: &Stats) -> Element<'a, Message> {
 
 /// An item's name, colored by rarity, with the rarity next to it.
 fn item_name<'a>(item: &Item, size: u32) -> Element<'a, Message> {
-    text(format!("{} [{}]", item.name(), item.rarity().name())).size(size).color(rarity_color(item.rarity())).into()
+    text(format!("{} [{}]", item.name(), item.grade())).size(size).color(rarity_color(item.rarity())).into()
 }
 
 pub fn rarity_color(rarity: Rarity) -> Color {

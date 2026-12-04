@@ -100,6 +100,73 @@ impl Rarity {
 }
 
 // ============================================================================
+// Quality
+// ============================================================================
+
+/// How well a piece of gear was made, on top of its rarity: two pieces of the same rarity can
+/// differ by up to 30%. A weapon's quality scales its damage, and armor's its protection.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Quality {
+    Crude,
+    #[default]
+    Standard,
+    Fine,
+    Masterwork,
+}
+
+impl Quality {
+    pub const ALL: [Quality; 4] = [Quality::Crude, Quality::Standard, Quality::Fine, Quality::Masterwork];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Quality::Crude => "Crude",
+            Quality::Standard => "Standard",
+            Quality::Fine => "Fine",
+            Quality::Masterwork => "Masterwork",
+        }
+    }
+
+    /// What it multiplies a weapon's damage or armor's protection by.
+    pub fn multiplier(self) -> f32 {
+        match self {
+            Quality::Crude => 0.85,
+            Quality::Standard => 1.0,
+            Quality::Fine => 1.08,
+            Quality::Masterwork => 1.15,
+        }
+    }
+
+    /// How likely each quality is to drop, relative to the others.
+    fn drop_weight(self) -> f32 {
+        match self {
+            Quality::Crude => 20.0,
+            Quality::Standard => 50.0,
+            Quality::Fine => 22.0,
+            Quality::Masterwork => 8.0,
+        }
+    }
+
+    /// A random quality for a drop.
+    pub fn roll(rng: &mut impl Rng) -> Quality {
+        let mut roll = rng.random_range(0.0..Quality::ALL.iter().map(|q| q.drop_weight()).sum::<f32>());
+        for quality in Quality::ALL {
+            roll -= quality.drop_weight();
+            if roll < 0.0 {
+                return quality;
+            }
+        }
+        Quality::Standard // only reachable through float rounding
+    }
+}
+
+/// Takes rarity words out of a name from the gear files. Their names sometimes claim one rarity
+/// ("The Legendary Shortbow of ...") while the item is another, and a piece's rarity can change
+/// at the forge anyway, so the name leaves it out: the rarity is shown beside it.
+pub fn strip_rarity_words(name: &str) -> String {
+    name.split(' ').filter(|word| !Rarity::ALL.iter().any(|rarity| rarity.name() == *word)).collect::<Vec<_>>().join(" ")
+}
+
+// ============================================================================
 // Items
 // ============================================================================
 
@@ -113,13 +180,16 @@ pub struct Weapon {
     pub range: f32,
     pub attack_speed: f32,
     pub rarity: Rarity,
+    /// Older saves have none, so their gear is Standard.
+    #[serde(default)]
+    pub quality: Quality,
 }
 
 impl Weapon {
-    /// The JSON has no damage stat, so it comes from hands and rarity.
+    /// The JSON has no damage stat, so it comes from hands, rarity and quality.
     pub fn damage(&self) -> u32 {
         let hands = if self.hands >= 2 { 1.5 } else { 1.0 };
-        (8.0 * hands * self.rarity.damage_multiplier()).round() as u32
+        (8.0 * hands * self.rarity.damage_multiplier() * self.quality.multiplier()).round() as u32
     }
 
     pub fn is_ranged(&self) -> bool {
@@ -146,9 +216,12 @@ pub struct Armor {
     pub class: String,
     /// Each point adds dodge chance.
     pub movement: f32,
-    /// Each point reduces incoming damage.
+    /// Each point reduces incoming damage. Already includes its quality.
     pub protection: f32,
     pub rarity: Rarity,
+    /// Older saves have none, so their gear is Standard.
+    #[serde(default)]
+    pub quality: Quality,
 }
 
 impl Armor {
@@ -193,6 +266,41 @@ impl Item {
         match self {
             Item::Weapon(w) => w.rarity,
             Item::Armor(a) | Item::Helmet(a) => a.rarity,
+        }
+    }
+
+    pub fn quality(&self) -> Quality {
+        match self {
+            Item::Weapon(w) => w.quality,
+            Item::Armor(a) | Item::Helmet(a) => a.quality,
+        }
+    }
+
+    /// Its rarity, with its quality in front unless it's Standard: "Rare", "Masterwork Rare".
+    pub fn grade(&self) -> String {
+        match self.quality() {
+            Quality::Standard => self.rarity().name().to_string(),
+            quality => format!("{} {}", quality.name(), self.rarity().name()),
+        }
+    }
+
+    /// The same piece made at `quality` instead of Standard. A weapon's damage takes its quality
+    /// into account, and armor's protection is scaled here.
+    fn made_at(self, quality: Quality) -> Item {
+        let scale = quality.multiplier() / self.quality().multiplier();
+        let remake = |a: Armor| Armor { protection: (a.protection * scale * 100.0).round() / 100.0, quality, ..a };
+        match self {
+            Item::Weapon(w) => Item::Weapon(Weapon { quality, ..w }),
+            Item::Armor(a) => Item::Armor(remake(a)),
+            Item::Helmet(a) => Item::Helmet(remake(a)),
+        }
+    }
+
+    /// Takes rarity words out of the item's name (see [`strip_rarity_words`]).
+    pub fn strip_rarity_words(&mut self) {
+        match self {
+            Item::Weapon(w) => w.name = strip_rarity_words(&w.name),
+            Item::Armor(a) | Item::Helmet(a) => a.name = strip_rarity_words(&a.name),
         }
     }
 
@@ -270,7 +378,14 @@ struct RawArmor {
 
 impl From<RawArmor> for Armor {
     fn from(raw: RawArmor) -> Self {
-        Armor { name: raw.name, class: raw.class, movement: raw.movement, protection: raw.protection, rarity: raw.rarity }
+        Armor {
+            name: strip_rarity_words(&raw.name),
+            class: raw.class,
+            movement: raw.movement,
+            protection: raw.protection,
+            rarity: raw.rarity,
+            quality: Quality::Standard,
+        }
     }
 }
 
@@ -291,12 +406,13 @@ impl Catalog {
             .map(|raw| {
                 let hands = raw.hands.trim().parse().map_err(|_| format!("{}: bad hands value {:?}", raw.name, raw.hands))?;
                 Ok(Weapon {
-                    name: raw.name,
+                    name: strip_rarity_words(&raw.name),
                     kind: raw.kind,
                     hands,
                     range: raw.attack_range,
                     attack_speed: raw.attack_speed,
                     rarity: raw.rarity,
+                    quality: Quality::Standard,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -324,7 +440,7 @@ impl Catalog {
         self.item_of(Rarity::roll(danger, rng).max(min), rng)
     }
 
-    /// A random piece of gear of `rarity`. The gear files don't have every rarity in every slot
+    /// A random piece of gear of `rarity`, of a random quality. The gear files don't have every rarity in every slot
     /// (every helmet in them is Rare, for one), so when a slot has none of that rarity, a piece
     /// of another rarity is reforged to it.
     pub fn item_of(&self, rarity: Rarity, rng: &mut impl Rng) -> Item {
@@ -333,7 +449,7 @@ impl Catalog {
             4..=6 => Item::Armor(pick_of(&self.armors, |a| a.rarity, rarity, rng).clone()),
             _ => Item::Helmet(pick_of(&self.helmets, |a| a.rarity, rarity, rng).clone()),
         };
-        item.at_rarity(rarity)
+        item.at_rarity(rarity).made_at(Quality::roll(rng))
     }
 
     /// A random Common weapon and Common armor to start a new hero with.
@@ -375,8 +491,15 @@ mod tests {
 
     #[test]
     fn two_handed_weapons_hit_harder() {
-        let weapon =
-            |hands| Weapon { name: "Test".into(), kind: "Sword".into(), hands, range: 0.0, attack_speed: 1.0, rarity: Rarity::Common };
+        let weapon = |hands| Weapon {
+            name: "Test".into(),
+            kind: "Sword".into(),
+            hands,
+            range: 0.0,
+            attack_speed: 1.0,
+            rarity: Rarity::Common,
+            quality: Quality::Standard,
+        };
         assert!(weapon(2).damage() > weapon(1).damage());
     }
 
@@ -389,6 +512,7 @@ mod tests {
             range: 0.0,
             attack_speed: 1.0,
             rarity: Rarity::Common,
+            quality: Quality::Standard,
         });
         let mut damage = 0;
         for rarity in [Rarity::Uncommon, Rarity::Rare, Rarity::Legendary, Rarity::Mythic] {
@@ -442,7 +566,14 @@ mod tests {
             }
         }
         // The gear files only have Rare helmets, but a Common one scales down to a Common's stats.
-        let helmet = Armor { name: "Helm".into(), class: "medium".into(), movement: 3.0, protection: 3.0, rarity: Rarity::Rare };
+        let helmet = Armor {
+            name: "Helm".into(),
+            class: "medium".into(),
+            movement: 3.0,
+            protection: 3.0,
+            rarity: Rarity::Rare,
+            quality: Quality::Standard,
+        };
         let Item::Helmet(common) = Item::Helmet(helmet).at_rarity(Rarity::Common) else { unreachable!() };
         assert_eq!((common.protection, common.movement), (1.0, 1.0));
     }
@@ -455,5 +586,55 @@ mod tests {
         assert!(meadow < marsh && marsh < crater, "{meadow} {marsh} {crater}");
         assert!(Rarity::drop_weights(0)[4] == 0.0, "no Mythic drops in the first zones");
         assert!(Rarity::drop_weights(17)[0] == 0.0, "no Common drops in the crater");
+    }
+
+    #[test]
+    fn quality_makes_gear_of_one_rarity_differ() {
+        let sword = |quality| Weapon {
+            name: "Test".into(),
+            kind: "Sword".into(),
+            hands: 1,
+            range: 0.0,
+            attack_speed: 1.0,
+            rarity: Rarity::Rare,
+            quality,
+        };
+        let damage: Vec<u32> = Quality::ALL.into_iter().map(|q| sword(q).damage()).collect();
+        assert_eq!(damage, [10, 12, 13, 14]);
+
+        let helmet = Armor {
+            name: "Helm".into(),
+            class: "medium".into(),
+            movement: 3.0,
+            protection: 3.0,
+            rarity: Rarity::Rare,
+            quality: Quality::Standard,
+        };
+        let Item::Helmet(fine) = Item::Helmet(helmet).made_at(Quality::Masterwork) else { unreachable!() };
+        assert_eq!((fine.protection, fine.movement), (3.45, 3.0), "quality scales protection, not movement");
+
+        // Tempering keeps the quality, and its bonus.
+        let Some(Item::Helmet(tempered)) = Item::Helmet(fine).tempered() else { unreachable!() };
+        assert_eq!((tempered.quality, tempered.protection), (Quality::Masterwork, 4.6));
+        assert_eq!(Item::Helmet(tempered).grade(), "Masterwork Legendary");
+    }
+
+    #[test]
+    fn drops_come_in_every_quality() {
+        let mut rng = rand::rng();
+        let found: Vec<Quality> = (0..500).map(|_| CATALOG.roll_loot(9, &mut rng).quality()).collect();
+        for quality in Quality::ALL {
+            assert!(found.contains(&quality), "never found a {} piece", quality.name());
+        }
+    }
+
+    #[test]
+    fn gear_names_never_claim_a_rarity() {
+        assert_eq!(strip_rarity_words("The Legendary Shortbow of Morrik Blackthorn"), "The Shortbow of Morrik Blackthorn");
+        assert_eq!(strip_rarity_words("The Savage Armor of Orin Deepwater"), "The Savage Armor of Orin Deepwater");
+        let names = CATALOG.weapons.iter().map(|w| &w.name).chain(CATALOG.armors.iter().chain(&CATALOG.helmets).map(|a| &a.name));
+        for name in names {
+            assert_eq!(&strip_rarity_words(name), name);
+        }
     }
 }

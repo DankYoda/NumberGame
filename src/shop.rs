@@ -115,15 +115,16 @@ impl Pack {
     }
 }
 
-/// Gold the shop pays for a piece of gear.
+/// Gold the shop pays for a piece of gear: more for rarer and better-made pieces.
 pub fn sell_price(item: &Item) -> u32 {
-    match item.rarity() {
-        Rarity::Common => 5,
-        Rarity::Uncommon => 12,
-        Rarity::Rare => 25,
-        Rarity::Legendary => 50,
-        Rarity::Mythic => 80,
-    }
+    let base = match item.rarity() {
+        Rarity::Common => 5.0,
+        Rarity::Uncommon => 12.0,
+        Rarity::Rare => 25.0,
+        Rarity::Legendary => 50.0,
+        Rarity::Mythic => 80.0,
+    };
+    (base * item.quality().multiplier()).round() as u32
 }
 
 /// Gold the Quillforge charges to temper a piece of gear up to the next rarity, or `None` if

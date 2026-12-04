@@ -15,7 +15,7 @@
 use rand::Rng;
 
 use crate::battle::{Action, Battle, Outcome};
-use crate::gear::{Armor, Rarity};
+use crate::gear::{Armor, Quality, Rarity};
 use crate::hero::Hero;
 use crate::monster::{Intent, Monster};
 use crate::shop::Pack;
@@ -41,7 +41,14 @@ pub fn hero_at(level: u32, rng: &mut impl Rng) -> Hero {
     if let Some(weapon) = hero.weapon.as_mut() {
         weapon.rarity = rarity;
     }
-    let medium = |name: &str| Armor { name: name.into(), class: "medium".into(), movement: tier, protection: tier, rarity };
+    let medium = |name: &str| Armor {
+        name: name.into(),
+        class: "medium".into(),
+        movement: tier,
+        protection: tier,
+        rarity,
+        quality: Quality::Standard,
+    };
     hero.armor = Some(medium("Armor"));
     if level >= 4 {
         hero.helmet = Some(medium("Helmet"));

@@ -178,6 +178,19 @@ impl SaveStore {
             return SlotState::Corrupted(format!("unsupported save version {}", data.version));
         }
         data.hero.max_hp = data.hero.max_hp.max(1);
+        // Gear saved before rarity words came out of gear names.
+        for item in &mut data.hero.bag {
+            item.strip_rarity_words();
+        }
+        for name in data
+            .hero
+            .weapon
+            .iter_mut()
+            .map(|w| &mut w.name)
+            .chain(data.hero.armor.iter_mut().chain(&mut data.hero.helmet).map(|a| &mut a.name))
+        {
+            *name = crate::gear::strip_rarity_words(name);
+        }
         data.hero.hp = data.hero.hp.clamp(1, data.hero.max_hp);
         SlotState::Occupied(Box::new(data))
     }

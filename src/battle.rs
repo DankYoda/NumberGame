@@ -954,7 +954,8 @@ mod tests {
             let mut battle = Battle::new(&hero, monster, Pack::default());
             fight(&mut battle, &mut hero);
             assert_eq!(battle.outcome, Some(Outcome::Won));
-            assert!(!battle.loot.is_empty() && battle.loot.iter().all(|item| item.rarity() >= Rarity::Rare));
+            // The first piece is guaranteed Rare or better. An elite's bonus piece rolls like any other drop.
+            assert!(battle.loot.first().is_some_and(|item| item.rarity() >= Rarity::Rare));
         }
     }
 
@@ -1486,7 +1487,7 @@ mod tests {
 
     #[test]
     fn melee_needs_to_be_adjacent_but_bows_shoot_from_range() {
-        use crate::gear::{Rarity, Weapon};
+        use crate::gear::{Quality, Rarity, Weapon};
         let mut rng = rand::rng();
         let mut hero = Hero::new(&mut rng);
         let mut battle = sturdy_battle(&mut hero);
@@ -1498,6 +1499,7 @@ mod tests {
             range,
             attack_speed: 1.0,
             rarity: Rarity::Common,
+            quality: Quality::Standard,
         };
 
         hero.weapon = Some(weapon("Greatsword", 0.0));

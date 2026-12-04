@@ -424,7 +424,7 @@ impl Hero {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gear::Rarity;
+    use crate::gear::{Quality, Rarity};
 
     #[test]
     fn the_bestiary_counts_kinds_and_bosses_apart() {
@@ -511,7 +511,15 @@ mod tests {
     }
 
     fn sword(name: &str) -> Weapon {
-        Weapon { name: name.into(), kind: "Sword".into(), hands: 1, range: 0.0, attack_speed: 1.0, rarity: Rarity::Common }
+        Weapon {
+            name: name.into(),
+            kind: "Sword".into(),
+            hands: 1,
+            range: 0.0,
+            attack_speed: 1.0,
+            rarity: Rarity::Common,
+            quality: Quality::Standard,
+        }
     }
 
     fn bare_hero() -> Hero {

@@ -216,9 +216,21 @@ waystone, and three villagers to talk to. See `docs/friendly-npcs.md` for everyo
 | 15 and 16 | Sunscorch Dunes, Rustworks | | 12% | 43% | 37% | 8% |
 | 17 | Starfall Crater | | | 30% | 50% | 20% |
 
+- Gear also comes in four **qualities**, so two pieces of the same rarity can differ. Quality scales a weapon's
+  damage or a piece of armor's protection, keeps through tempering, and sells for a little more or less. Standard
+  pieces don't show their quality:
+
+| Quality | Chance | Damage or protection |
+| --- | --- | --- |
+| Crude | 20% | x0.85 |
+| Standard | 50% | x1 |
+| Fine | 22% | x1.08 |
+| Masterwork | 8% | x1.15 |
+
 ## Gold and supplies
 
-- Every monster drops gold (tougher ones drop more). Spare gear sells for 5 to 80 gold by rarity.
+- Every monster drops gold (tougher ones drop more). Spare gear sells for 5 to 80 gold by rarity, a little more or
+  less by quality.
 - Every shop sells supplies for your pack (carry up to 3 of each). Unused supplies stay in your pack between
   battles:
 
@@ -250,7 +262,8 @@ How the stats turn into combat numbers (see `src/gear.rs` and `src/hero.rs`):
 
 | Stat | Effect |
 | --- | --- |
-| Weapon `hands` + `rarity` | Damage: 8 base, x1.5 if two-handed, x1 to x2.5 by rarity |
+| `name` | Shown without any rarity word ("The Legendary Shortbow of ..." becomes "The Shortbow of ..."), since the rarity is shown beside it |
+| Weapon `hands` + `rarity` | Damage: 8 base, x1.5 if two-handed, x1 to x2.5 by rarity, x0.85 to x1.15 by quality |
 | Weapon `attack_speed` | Adds to your speed. Faster side acts first each turn |
 | Weapon `attack_range` | Bows can shoot from that many steps away |
 | Armor/helmet `protection` | Reduces damage taken |
