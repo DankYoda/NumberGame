@@ -15,7 +15,7 @@ use crate::hero::{Blessing, GearSpot, Gender, Hero, Stats, BLESSING_BATTLES, HP_
 use crate::monster::{self, Intent, HEART};
 use crate::notices::Notices;
 use crate::popups::Popups;
-use crate::save::{SaveData, SaveStore, SlotState, SLOT_COUNT};
+use crate::save::{format_playtime, Playtime, SaveData, SaveStore, SlotState, SLOT_COUNT};
 use crate::shop::{sell_price, temper_price, Supply, MAX_CARRY, SALVE_PRICE, SALVE_STEPS, TONIC_DAMAGE_TAKEN, WHETSTONE_BONUS};
 use crate::sprites;
 use crate::stage::BattleStage;
@@ -191,6 +191,10 @@ pub struct Game {
     last_roam_tick: Instant,
     /// Gold in the Deepcoin Vault. It outlives the hero: a new hero can draw on it.
     bank: u32,
+    /// How long this adventure has been played, and when it was beaten. Saved with it.
+    playtime: Playtime,
+    /// When the playtime clock last ticked.
+    last_play_tick: Instant,
     /// Waves of the Pit beaten in the current run. Leaving the Pit ends the run.
     arena_streak: u32,
     /// Where save slots live on disk, and the latest snapshot of each slot.
@@ -225,6 +229,8 @@ impl Default for Game {
             now,
             last_roam_tick: now,
             bank: 0,
+            playtime: Playtime::default(),
+            last_play_tick: now,
             arena_streak: 0,
             saves,
             slots,
@@ -595,6 +601,11 @@ impl Game {
             }
             Message::MapResized(size) => self.world.set_view(tiles_in_view(size)),
             Message::Tick(now) => {
+                // Only time spent in an adventure counts: not the title screen, character creation, or the pause menu.
+                if !matches!(self.screen, Screen::Title { .. } | Screen::NewHero { .. } | Screen::Menu { .. }) {
+                    self.playtime.add(now.saturating_duration_since(self.last_play_tick));
+                }
+                self.last_play_tick = now;
                 self.now = now;
                 self.popups.tick(now);
                 if matches!(self.screen, Screen::World) {
@@ -753,6 +764,7 @@ impl Game {
     fn boss_won(&mut self, zone: Zone, name: &str) {
         let opened = self.world.defeat_boss(zone);
         if zone == Zone::StarfallCrater {
+            self.playtime.clear();
             self.screen = Screen::Ending;
             return;
         }
@@ -807,6 +819,8 @@ impl Game {
         self.hero = Hero::with_gender(gender, &mut rng);
         self.wins = 0;
         self.bank = carry_bank;
+        self.playtime = Playtime::default();
+        self.last_play_tick = now;
         self.arena_streak = 0;
         self.popups.clear();
         self.walk = Walk::new(&world, now);
@@ -830,7 +844,7 @@ impl Game {
     }
 
     fn save_to(&mut self, slot: usize) -> Result<(), String> {
-        let data = SaveData::capture(&self.hero, self.wins, self.bank, &self.world);
+        let data = SaveData::capture(&self.hero, self.wins, self.bank, self.playtime, &self.world);
         self.saves.save(slot, &data)?;
         self.active_slot = slot;
         self.slots[slot] = SlotState::Occupied(Box::new(data));
@@ -857,6 +871,8 @@ impl Game {
         self.hero = data.hero.clone();
         self.wins = data.wins;
         self.bank = data.bank;
+        self.playtime = data.playtime();
+        self.last_play_tick = now;
         self.arena_streak = 0;
         self.popups.clear();
         self.walk = Walk::new(&world, now);
@@ -924,7 +940,7 @@ impl Game {
             Screen::Inside(Building::Library) => {
                 Some((library_view(self.world.zone, &self.hero, self.world.mirrormere_found()), MENU_WIDTH))
             }
-            Screen::Ending => Some((ending_view(&self.hero, self.wins, self.bank), MENU_WIDTH)),
+            Screen::Ending => Some((ending_view(&self.hero, self.wins, self.bank, self.playtime), MENU_WIDTH)),
             Screen::Map { travel, cursor } => Some((map_view(&self.world, *travel, *cursor), MAP_MENU_WIDTH)),
             _ => None,
         };
@@ -1542,10 +1558,15 @@ fn slot_card<'a>(slot: usize, state: &'a SlotState, mode: SlotCardMode, is_activ
                 format!("{}/{} bosses", save.world.mini_bosses_beaten(), WorldSave::total_mini_bosses())
             };
             let vault = if save.bank > 0 { format!(" · {}g in vault", save.bank) } else { String::new() };
+            let playtime = save.playtime();
+            let played = match playtime.cleared {
+                Some(cleared) => format!("{} played, beaten in {}", format_playtime(playtime.played), format_playtime(cleared)),
+                None => format!("{} played", format_playtime(playtime.played)),
+            };
             let details = column![
                 text(format!("{slot_tag} · Level {} · {}{title}", save.hero.level, save.hero.gender.name())).size(16),
                 text(format!("{} · {} battle(s) won · {bosses}", save.world.zone.name(), save.wins)).size(13),
-                text(format!("HP {}/{} · {}g{vault}", save.hero.hp, save.hero.max_hp, save.hero.gold)).size(12).color(GOLD),
+                text(format!("HP {}/{} · {}g{vault} · {played}", save.hero.hp, save.hero.max_hp, save.hero.gold)).size(12).color(GOLD),
             ]
             .spacing(3)
             .width(Fill);
@@ -1733,9 +1754,10 @@ fn shop_view<'a>(zone: Zone, hero: &'a Hero) -> Element<'a, Message> {
     scrollable(page.padding(iced::Padding::ZERO.right(12))).height(Fill).into()
 }
 
-fn ending_view<'a>(hero: &'a Hero, wins: u32, bank: u32) -> Element<'a, Message> {
+fn ending_view<'a>(hero: &'a Hero, wins: u32, bank: u32, playtime: Playtime) -> Element<'a, Message> {
     let title = arena::title(hero.arena_best).map_or(String::new(), |title| format!(", {title}"));
     let stats = [
+        format!("Beaten in {}", format_playtime(playtime.cleared.unwrap_or(playtime.played))),
         format!("Level {}{title}", hero.level),
         format!("{wins} battles won"),
         format!("{} gold in hand, {bank} in the Deepcoin Vault", hero.gold),

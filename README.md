@@ -9,6 +9,8 @@ A small turn-based fantasy battle game I'm using to learn Rust and iced.
   talking beasts in the land of Eldmere, having stumbled through the Waking Door from another world, with a
   random Common weapon and armor.
 - Progress **autosaves** as you play. **F5** quick-saves, and **Esc** opens the pause and save menu.
+- Each save counts its **playtime** (not the title screen or the pause menu) and shows it on its slot. Beat the
+  game and the slot and ending screen also show how long it took.
 - If your hero falls, you start over with a new one in the same slot. Gold in the Deepcoin Vault (see
   Burrowdeep) is still there for them.
 - Press **H** out in the world for a help screen with all the controls.

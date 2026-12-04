@@ -7,6 +7,7 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -26,12 +27,63 @@ pub struct SaveData {
     pub wins: u32,
     #[serde(default)]
     pub bank: u32,
+    /// How long this adventure has been played, in whole seconds. Older saves start at zero.
+    #[serde(default)]
+    pub playtime_secs: u64,
+    /// The playtime, in seconds, when The Crater's Heart fell, if it has.
+    #[serde(default)]
+    pub cleared_secs: Option<u64>,
     pub world: WorldSave,
 }
 
 impl SaveData {
-    pub fn capture(hero: &Hero, wins: u32, bank: u32, world: &World) -> Self {
-        SaveData { version: SAVE_VERSION, hero: hero.clone(), wins, bank, world: world.to_save() }
+    pub fn capture(hero: &Hero, wins: u32, bank: u32, playtime: Playtime, world: &World) -> Self {
+        SaveData {
+            version: SAVE_VERSION,
+            hero: hero.clone(),
+            wins,
+            bank,
+            playtime_secs: playtime.played.as_secs(),
+            cleared_secs: playtime.cleared.map(|cleared| cleared.as_secs()),
+            world: world.to_save(),
+        }
+    }
+
+    pub fn playtime(&self) -> Playtime {
+        Playtime { played: Duration::from_secs(self.playtime_secs), cleared: self.cleared_secs.map(Duration::from_secs) }
+    }
+}
+
+/// How long an adventure has been played, and how long it took to beat the game.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Playtime {
+    pub played: Duration,
+    /// The playtime when The Crater's Heart fell, if it has.
+    pub cleared: Option<Duration>,
+}
+
+impl Playtime {
+    /// The longest gap between two clock ticks that still counts as play. Anything longer means
+    /// the computer slept or the game stalled, and only this much of it is counted.
+    pub const MAX_TICK: Duration = Duration::from_secs(1);
+
+    /// Counts `elapsed` as play, up to [`Self::MAX_TICK`].
+    pub fn add(&mut self, elapsed: Duration) {
+        self.played += elapsed.min(Self::MAX_TICK);
+    }
+
+    /// Notes that the game was just beaten, unless it already had been.
+    pub fn clear(&mut self) {
+        self.cleared.get_or_insert(self.played);
+    }
+}
+
+/// A playtime the way a player reads it: "45m", "3h 07m".
+pub fn format_playtime(time: Duration) -> String {
+    let minutes = time.as_secs() / 60;
+    match minutes / 60 {
+        0 => format!("{minutes}m"),
+        hours => format!("{hours}h {:02}m", minutes % 60),
     }
 }
 
@@ -194,7 +246,8 @@ mod tests {
         world.facing = Dir::Up;
         world.interact();
 
-        let original = SaveData::capture(&hero, 9, 450, &world);
+        let playtime = Playtime { played: Duration::from_secs(3 * 3600 + 7 * 60 + 5), cleared: Some(Duration::from_secs(9000)) };
+        let original = SaveData::capture(&hero, 9, 450, playtime, &world);
         store.save(1, &original).expect("save succeeds");
 
         let SlotState::Occupied(loaded) = store.load(1) else {
@@ -204,6 +257,7 @@ mod tests {
         assert_eq!(loaded.hero.gender, Gender::Female);
         assert_eq!(loaded.bank, 450);
         assert_eq!(loaded.wins, 9);
+        assert_eq!(loaded.playtime(), playtime);
 
         let restored = World::from_save(&loaded.world, &mut rng);
         assert_eq!(restored.zone, world.zone);
@@ -241,7 +295,7 @@ mod tests {
         let mut hero = Hero::with_gender(Gender::Male, &mut rng);
         hero.hp = 0;
         let world = World::new(&mut rng);
-        let data = SaveData::capture(&hero, 0, 0, &world);
+        let data = SaveData::capture(&hero, 0, 0, Playtime::default(), &world);
         store.save(0, &data).unwrap();
 
         let SlotState::Occupied(loaded) = store.load(0) else {
@@ -257,5 +311,46 @@ mod tests {
         assert_eq!(restored.hero, World::start());
 
         let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn saves_from_before_the_playtime_counter_load_with_none_played() {
+        let store = temp_store("old-playtime");
+        let mut rng = StdRng::seed_from_u64(3);
+        let data = SaveData::capture(&Hero::new(&mut rng), 0, 0, Playtime::default(), &World::new(&mut rng));
+        let mut json = serde_json::to_value(&data).unwrap();
+        let fields = json.as_object_mut().unwrap();
+        fields.remove("playtime_secs");
+        fields.remove("cleared_secs");
+        fs::create_dir_all(&store.dir).unwrap();
+        fs::write(store.slot_path(0), json.to_string()).unwrap();
+
+        let SlotState::Occupied(loaded) = store.load(0) else {
+            panic!("expected occupied slot");
+        };
+        assert_eq!(loaded.playtime(), Playtime::default());
+
+        let _ = fs::remove_dir_all(&store.dir);
+    }
+
+    #[test]
+    fn playtime_counts_ticks_but_not_long_stalls_and_clears_only_once() {
+        let mut playtime = Playtime::default();
+        playtime.add(Duration::from_millis(33));
+        playtime.add(Duration::from_secs(600));
+        assert_eq!(playtime.played, Duration::from_millis(33) + Playtime::MAX_TICK);
+
+        playtime.clear();
+        let cleared = playtime.played;
+        playtime.add(Duration::from_millis(500));
+        playtime.clear();
+        assert_eq!(playtime.cleared, Some(cleared));
+    }
+
+    #[test]
+    fn playtime_reads_in_hours_and_minutes() {
+        assert_eq!(format_playtime(Duration::from_secs(59)), "0m");
+        assert_eq!(format_playtime(Duration::from_secs(45 * 60)), "45m");
+        assert_eq!(format_playtime(Duration::from_secs(3 * 3600 + 7 * 60 + 59)), "3h 07m");
     }
 }
